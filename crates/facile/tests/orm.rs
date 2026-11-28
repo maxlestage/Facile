@@ -226,6 +226,48 @@ fn what_is_read_from_the_database_is_not_kept() {
     }
 }
 
+/// The health check asks each database in its own way, and names it.
+fn health(url: &str, kind: &str) {
+    let kind = kind.to_string();
+    with_app(url, move |rt| {
+        let (s, b) = get(rt, "/health");
+        let j: serde_json::Value = serde_json::from_str(&b).unwrap();
+        assert_eq!((s, &j["database"]), (200, &serde_json::json!({"kind": kind, "ok": true})), "{b}");
+    });
+}
+
+#[test]
+fn the_health_check_names_each_database() {
+    health("memory://", "memory");
+    let file = std::env::temp_dir().join(format!("facile-orm-health-{}", std::process::id())).join("base.facile");
+    health(&format!("memory://{}", file.display()), "memory");
+    facile::orm::memory::close(&file);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    if let Some(url) = server("FACILE_TEST_REDIS") {
+        let _alone = alone();
+        health(&url, "redis");
+    }
+    #[cfg(feature = "mongodb")]
+    if let Some(url) = server("FACILE_TEST_MONGODB") {
+        let _alone = alone();
+        health(&url, "mongodb");
+    }
+    let Some(url) = server("FACILE_TEST_MYSQL") else { return };
+    let _alone = alone();
+    health(&url, "mysql");
+    // A connection the server closed: said once, then a new one is opened.
+    with_app(&url, |rt| {
+        assert_eq!(get(rt, "/health").0, 200);
+        let _ = get(rt, "/coupe");
+        let (s, b) = get(rt, "/health");
+        assert!(s == 503 && b.contains(r#""database":{"kind":"mysql","ok":false}"#), "{s} {b}");
+        let (s, b) = get(rt, "/health");
+        assert_eq!(s, 200, "{b}");
+        let (s, b) = get(rt, "/soldes");
+        assert_eq!(s, 200, "{b}");
+    });
+}
+
 #[test]
 fn a_file_of_something_else_is_refused() {
     let file = std::env::temp_dir().join(format!("facile-orm-other-{}.txt", std::process::id()));

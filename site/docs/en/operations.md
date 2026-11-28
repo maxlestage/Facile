@@ -25,7 +25,7 @@ app("Tasks") |> health("/healthz")  # another path
 {"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.1.4"}
 ```
 
-and `503`, with `"status": "error"` and `"ok": false`, when the database does not answer: the worker that receives the request asks its own connection (`SELECT 1` on SQLite and PostgreSQL). Without a database, or with the one in memory, nothing can fail: `"kind": "memory"`, `"ok": true`.
+and `503`, with `"status": "error"` and `"ok": false`, when the database does not answer: the worker that receives the request asks its own connection (`SELECT 1` on SQLite, PostgreSQL and MySQL, `PING` on Redis, `ping` on MongoDB). `kind` is `memory`, `sqlite`, `postgres`, `mysql`, `redis` or `mongodb`. Without a database, or with the one in memory (kept in a file or not), nothing can fail: `"kind": "memory"`, `"ok": true`.
 
 Point load balancers, Kubernetes probes or uptime monitors at it. The response is never kept by the cache of pure responses, and it tells browsers and proxies not to keep it either (`Cache-Control: no-store`). `HEAD /health` answers the status alone.
 

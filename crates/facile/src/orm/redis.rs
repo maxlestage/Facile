@@ -912,6 +912,29 @@ mod tests {
         assert!(read(b"+OK").is_err());
     }
 
+    /// With a server (`FACILE_TEST_REDIS`): a connection that was lost is opened again.
+    #[test]
+    fn a_lost_connection_is_opened_again() {
+        let Ok(url) = std::env::var("FACILE_TEST_REDIS") else {
+            eprintln!("FACILE_TEST_REDIS is not set: not tested");
+            return;
+        };
+        let mut db = Redis::open(&url).unwrap();
+        db.ping().unwrap();
+        match db.conn.stream.get_ref() {
+            Stream::Plain(tcp) => tcp.shutdown(std::net::Shutdown::Both).unwrap(),
+            #[cfg(feature = "tls")]
+            Stream::Tls(s) => s.sock.shutdown(std::net::Shutdown::Both).unwrap(),
+        }
+        // The command fails on the dead connection, and is sent again on a new one.
+        db.ping().unwrap();
+        assert!(!db.conn.apply.is_empty(), "the script of writes is known to the new connection");
+        // An error of the server is not a lost connection: said, and the connection goes on.
+        let e = db.conn.call(&[b"HGET", b"facile:tables", b"x"]).unwrap().ok().unwrap_err();
+        assert!(e.starts_with("Redis: WRONGTYPE"), "{e}");
+        db.ping().unwrap();
+    }
+
     fn model() -> Model {
         let field = |name: &str, kind, unique| Field {
             name: name.into(),

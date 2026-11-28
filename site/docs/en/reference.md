@@ -25,7 +25,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `on_error(app handler)` | The handler called with the request and the error message when a handler fails. |
 | `on_start(app function)` | A function called once when the server starts (to fill a database, say). |
 | `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page). |
-| `database(app url)` | The database: `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` wins when it is set. |
+| `database(app url)` | The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` wins when it is set. |
 
 ## Operations
 
@@ -131,8 +131,9 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `field(kind options)` | A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. |
 | `belongs_to(table options)` | A relation to a row of another table: `projet: belongs_to("projets")` stores `projet_id`; `include(q :projet)` adds the row. |
 | `has_many(table field)` | The rows of another table that refer to this one: `taches: has_many("taches" :projet)`; `include(q :taches)` adds them. |
-| `where(query field operator value)` | Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:in`... |
-| `where_any(query conditions)` | Keeps the rows that meet one of the conditions: `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. |
+| `where(query field operator value)` | Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
+| `where_not(query field operator value)` | Keeps the rows for which the condition is false: `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])`. With a list of conditions, the rows that do not meet them all. A row whose field is empty is not kept (as in SQL): add `where_any` with `:is_null` to keep it. |
+| `where_any(query conditions)` | Keeps the rows that meet one of the conditions: `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. A condition can be a list of conditions that must all hold (`[[:a 1] [:b 2]]`), or the opposite of one (`[:not [:a 1]]`). |
 | `search(query fields text)` | The rows where one of the fields contains the text (case ignored). |
 | `order_by(query field direction)` | Sorts the rows by a field, :asc (the default) or :desc; several calls sort by several fields. |
 | `limit(query n)` | At most n rows. |
@@ -162,8 +163,8 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.delete(model id)` | Deletes a row: whether it existed. |
 | `db.delete_where(query)` | Deletes the rows of a query: how many. |
 | `db.paginate(query page per_page)` | A page of rows: `{items page per_page total pages}` (20 per page unless given). |
-| `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. |
-| `db.sql(sql parameters)` | SQL written by hand, with `?` for the parameters: `Ok(records)` or `Err(message)`. |
+| `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all. |
+| `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL), with `?` for the parameters: `Ok(records)` or `Err(message)`. |
 | `db.validate(model record)` | Checks a record by the rules of the fields, without writing it. |
 
 ## HTML elements

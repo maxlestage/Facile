@@ -36,6 +36,10 @@ More databases, and more to ask of them, to do what Paquets does:
   a busy SQLite database, a Redis table changed by another client. Five
   attempts in all, then an error; the function may therefore run more
   than once.
+- **`health`** names the new databases (`"kind": "mysql"`, `"redis"`,
+  `"mongodb"`) and asks each one in its own way (`SELECT 1`, `PING`,
+  `ping`). A MySQL connection the server closed is opened again at the
+  next request.
 - Errors of PostgreSQL now carry what the server said (`db error: ERROR:
   deadlock detected`), and `db.find` in memory no longer reads every row.
 

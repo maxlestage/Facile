@@ -25,7 +25,7 @@ app("Tâches") |> health("/healthz")  # un autre chemin
 {"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.1.4"}
 ```
 
-et `503`, avec `"status": "error"` et `"ok": false`, quand la base ne répond pas : le worker qui reçoit la requête interroge sa propre connexion (`SELECT 1` sur SQLite et PostgreSQL). Sans base, ou avec celle en mémoire, rien ne peut échouer : `"kind": "memory"`, `"ok": true`.
+et `503`, avec `"status": "error"` et `"ok": false`, quand la base ne répond pas : le worker qui reçoit la requête interroge sa propre connexion (`SELECT 1` sur SQLite, PostgreSQL et MySQL, `PING` sur Redis, `ping` sur MongoDB). `kind` vaut `memory`, `sqlite`, `postgres`, `mysql`, `redis` ou `mongodb`. Sans base, ou avec celle en mémoire (gardée dans un fichier ou non), rien ne peut échouer : `"kind": "memory"`, `"ok": true`.
 
 Pointez dessus les répartiteurs de charge, les sondes de Kubernetes ou les moniteurs de disponibilité. La réponse n'est jamais gardée par le cache des réponses pures, et elle dit aux navigateurs et aux proxys de ne pas la garder non plus (`Cache-Control: no-store`). `HEAD /health` répond le statut seul.
 

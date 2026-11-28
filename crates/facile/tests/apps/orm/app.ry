@@ -208,6 +208,9 @@ fn depart(req)
 end
 
 fn soldes(req) = comptes |> order_by(:id) |> db.all |> map(fn(c) = c.solde)
+# The connection of this worker, closed by the server it talks to.
+fn coupe(req) = db.sql("KILL CONNECTION_ID()")
+
 fn positifs(req) = comptes |> where_not(:solde "<" 0) |> where(:solde :between [0 9]) |> where(:id :not_null) |> db.count
 
 # What the documentation of the conditions says is refused, and how.
@@ -230,5 +233,7 @@ app("ORM")
   |> on_get("/depart" depart)
   |> on_get("/soldes" soldes)
   |> on_get("/positifs" positifs)
+  |> on_get("/coupe" coupe)
+  |> health()
   |> on_get("/refus" refus)
   |> resource("/api/taches" taches)

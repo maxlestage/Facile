@@ -754,29 +754,43 @@ mod my {
         used: Instant,
         /// Inside a transaction: the connection is the transaction, never replaced.
         in_transaction: bool,
+        /// The last statement failed on the connection itself, not on what it asked.
+        lost: bool,
     }
 
     impl Mysql {
         pub fn open(url: &str) -> Result<Mysql, String> {
             let opts = options(url)?;
             let conn = Conn::new(opts.clone()).map_err(err)?;
-            Ok(Mysql { conn, opts, used: Instant::now(), in_transaction: false })
+            Ok(Mysql { conn, opts, used: Instant::now(), in_transaction: false, lost: false })
         }
 
-        /// The connection, opened again when the server closed it while it was idle.
+        /// The connection, opened again when it was lost, or when the server
+        /// closed it while it was idle.
         fn conn(&mut self) -> Result<&mut Conn, String> {
-            if !self.in_transaction && self.used.elapsed() > IDLE && self.conn.ping().is_err() {
+            if !self.in_transaction && (self.lost || (self.used.elapsed() > IDLE && self.conn.ping().is_err())) {
                 self.conn = Conn::new(self.opts.clone()).map_err(err)?;
+                self.lost = false;
             }
             self.used = Instant::now();
             Ok(&mut self.conn)
         }
 
+        /// The message of an error; an error of the connection is noted, for the next statement.
+        fn failed(&mut self, e: mysql::Error) -> String {
+            self.lost |= !matches!(e, mysql::Error::MySqlError(_));
+            err(e)
+        }
+
         /// Runs a statement: the names of its columns, its rows, how many rows it touched, the id it made.
         fn run(&mut self, text: &str, params: &[Cell], kinds: Option<&[Option<Kind>]>) -> Result<Answer, String> {
-            let conn = self.conn()?;
             let params = if params.is_empty() { Params::Empty } else { Params::Positional(params.iter().map(value).collect()) };
-            let mut result = conn.exec_iter(text, params).map_err(err)?;
+            let answer = Self::read_all(self.conn()?, text, params, kinds);
+            answer.map_err(|e| self.failed(e))
+        }
+
+        fn read_all(conn: &mut Conn, text: &str, params: Params, kinds: Option<&[Option<Kind>]>) -> mysql::Result<Answer> {
+            let mut result = conn.exec_iter(text, params)?;
             let columns = result.columns();
             let names: Vec<String> = columns.as_ref().iter().map(|c| c.name_str().into_owned()).collect();
             let decimal: Vec<bool> = columns
@@ -788,7 +802,7 @@ mod my {
             let (affected, last_id) = (result.affected_rows() as i64, result.last_insert_id().unwrap_or(0) as i64);
             let mut rows = Vec::new();
             for row in result.by_ref() {
-                let row = row.map_err(err)?;
+                let row = row?;
                 let cells = row
                     .unwrap()
                     .into_iter()
@@ -802,7 +816,8 @@ mod my {
 
         /// A statement without parameters nor rows (tables, transactions).
         fn plain(&mut self, text: &str) -> Result<(), String> {
-            self.conn()?.query_drop(text).map_err(err)
+            let done = self.conn()?.query_drop(text);
+            done.map_err(|e| self.failed(e))
         }
     }
 
@@ -924,7 +939,7 @@ mod my {
             if depth == 0 {
                 self.in_transaction = false;
             }
-            finish_sql(depth, commit).iter().try_for_each(|s| self.conn.query_drop(s).map_err(err))
+            finish_sql(depth, commit).iter().try_for_each(|s| self.conn.query_drop(s)).map_err(|e| self.failed(e))
         }
 
         fn ping(&mut self) -> Result<(), String> {

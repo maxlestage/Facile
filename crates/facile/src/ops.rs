@@ -112,12 +112,10 @@ pub fn prepare(app: &Value) -> Result<Operations, String> {
 
 // ----- the health check ---------------------------------------------------
 
-/// Whether this thread's database answers.
+/// Whether this thread's database answers: each one is asked in its own
+/// way (`SELECT 1`, `PING`...), and the one in memory always does.
 pub fn database_ok() -> bool {
-    match crate::orm::kind() {
-        "memory" => true,
-        _ => crate::orm::raw("SELECT 1", Vec::new()).is_ok(),
-    }
+    crate::orm::ping().is_ok()
 }
 
 /// The status and the JSON of the health check.

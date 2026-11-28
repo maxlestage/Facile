@@ -25,7 +25,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `on_error(app handler)` | Le handler appelé avec la requête et le message d'erreur quand un handler échoue. |
 | `on_start(app function)` | Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). |
 | `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (le thème intégré sur chaque page). |
-| `database(app url)` | La base de données : `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` l'emporte s'il est défini. |
+| `database(app url)` | La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` l'emporte s'il est défini. |
 
 ## Exploitation
 
@@ -131,8 +131,9 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `field(kind options)` | Un champ avec des règles : `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. |
 | `belongs_to(table options)` | Une relation vers une ligne d'une autre table : `projet: belongs_to("projets")` enregistre `projet_id` ; `include(q :projet)` ajoute la ligne. |
 | `has_many(table field)` | Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many("taches" :projet)` ; `include(q :taches)` les ajoute. |
-| `where(query field operator value)` | Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:in`... |
-| `where_any(query conditions)` | Garde les lignes qui remplissent l'une des conditions : `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. |
+| `where(query field operator value)` | Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (sans la casse), `:like` et `:ilike` (`%` un texte quelconque, `_` un caractère), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
+| `where_not(query field operator value)` | Garde les lignes pour lesquelles la condition est fausse : `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])`. Avec une liste de conditions, les lignes qui ne les remplissent pas toutes. Une ligne dont le champ est vide n'est pas gardée (comme en SQL) : ajoutez `where_any` avec `:is_null` pour la garder. |
+| `where_any(query conditions)` | Garde les lignes qui remplissent l'une des conditions : `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. Une condition peut être une liste de conditions à remplir toutes (`[[:a 1] [:b 2]]`), ou le contraire d'une condition (`[:not [:a 1]]`). |
 | `search(query fields text)` | Les lignes où l'un des champs contient le texte (sans tenir compte de la casse). |
 | `order_by(query field direction)` | Trie les lignes selon un champ, :asc (par défaut) ou :desc ; plusieurs appels trient selon plusieurs champs. |
 | `limit(query n)` | Au plus n lignes. |
@@ -162,8 +163,8 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.delete(model id)` | Supprime une ligne : si elle existait. |
 | `db.delete_where(query)` | Supprime les lignes d'une requête : combien. |
 | `db.paginate(query page per_page)` | Une page de lignes : `{items page per_page total pages}` (20 par page sauf indication). |
-| `db.transaction(function)` | Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. |
-| `db.sql(sql parameters)` | Du SQL écrit à la main, avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`. |
+| `db.transaction(function)` | Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. Quand la base signale un conflit avec une autre transaction (un interblocage, un échec de sérialisation), la fonction est exécutée de nouveau, cinq fois en tout. |
+| `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`. |
 | `db.validate(model record)` | Vérifie un enregistrement selon les règles des champs, sans l'écrire. |
 
 ## Éléments HTML
