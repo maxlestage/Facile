@@ -28,6 +28,8 @@ app("Boutique")
 
 `on_get(app chemin handler)` est `route(app :get chemin handler)`. Sans route à elle, une requête `OPTIONS` sur un chemin connu reçoit `204` avec l'en-tête `Allow` : les méthodes que le chemin accepte.
 
+Un chemin peut aussi ouvrir un WebSocket : `on_ws(app "/chat/:nom" chat)`, dont le handler reçoit les événements de chaque socket (voir [WebSocket](/docs/websocket)).
+
 ## Paramètres de chemin
 
 ```rythme

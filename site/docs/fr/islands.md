@@ -86,8 +86,50 @@ end
 | `load(cle F)` | `F(Some(valeur))` ou `F(None)` |
 | `navigate(url)` | va sur une autre page |
 | `focus("#champ")` | met le focus sur un élément |
+| `ws_open(url F)` | ouvre le WebSocket de l'îlot ; puis `F({type text code reason})` à chaque événement |
+| `ws_send(message)` | envoie un message sur ce socket : un texte tel quel, toute autre valeur en JSON |
+| `ws_close()` | le ferme pour de bon |
 
 Sur le serveur, au premier rendu, les effets sont ignorés : seul l'état compte.
+
+## Vivre sur un socket
+
+Avec `ws_open`, un îlot reçoit ce que le serveur envoie, quand il l'envoie : les messages d'une discussion, un prix qui bouge, une notification. Chaque événement du socket arrive à `update` par la fonction donnée à `ws_open`, sous la forme d'un enregistrement `{type text code reason}` où `type` vaut `:open`, `:message` ou `:close` :
+
+```rythme
+# client/discussion.ry
+type Message = Socket(event) | Saisie(texte) | Envoyer
+
+fn init(props) = with_effects({lignes: [] saisie: "" en_ligne: false} [ws_open("/chat/{props.nom}" Socket)])
+
+fn update(etat message) = match message
+  Socket(event) -> match event.type
+    :open -> {..etat en_ligne: true}
+    :message -> {..etat lignes: etat.lignes + [event.text]}
+    _ -> {..etat en_ligne: false}
+  end
+  Saisie(texte) -> {..etat saisie: texte}
+  Envoyer -> with_effects({..etat saisie: ""} [ws_send(etat.saisie)])
+end
+
+fn view(etat) = div([
+  p(if etat.en_ligne then "en ligne" else "connexion…")
+  ul(etat.lignes.map(fn(ligne) = li(ligne)))
+  form({on_submit: Envoyer} [
+    h("input" {name: "message" value: etat.saisie on_input: Saisie})
+    button("Envoyer")
+  ])
+])
+
+component = {name: "discussion" init update view}
+```
+
+- L'adresse est un chemin du site (`"/chat/ada"`, ouvert en `wss://` quand la page est venue par `https://`) ou une adresse `ws://` ou `wss://` entière.
+- Une connexion qui tombe est **rouverte toute seule**, en attendant plus longtemps à chaque fois (environ 1 s, 2 s, 4 s... jusqu'à 30 s) : l'îlot reçoit `:close` (avec le `code` et la `reason`), puis `:open` quand il est revenu. `ws_close()` ferme pour de bon.
+- Un `ws_send` avant l'ouverture du socket n'est pas perdu : le message part à l'ouverture. Un message JSON se lit avec `parse_json(event.text)`.
+- Un îlot a un socket : un nouveau `ws_open` ferme le premier.
+
+Le côté serveur (`on_ws`, les salons, qui peut se connecter) est sur la page [WebSocket](/docs/websocket).
 
 ## Ce qui tourne dans le navigateur
 

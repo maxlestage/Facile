@@ -86,8 +86,50 @@ end
 | `load(key F)` | `F(Some(value))` or `F(None)` |
 | `navigate(url)` | goes to another page |
 | `focus("#field")` | puts the focus on an element |
+| `ws_open(url F)` | opens the island's WebSocket; then `F({type text code reason})` at each event |
+| `ws_send(message)` | sends a message on that socket: a text as it is, any other value as JSON |
+| `ws_close()` | closes it for good |
 
 On the server, for the first view, effects are left out: only the state counts.
+
+## Living on a socket
+
+With `ws_open`, an island gets what the server sends, when it sends it: the messages of a chat, a price that moves, a notification. Each event of the socket goes to `update` through the function given to `ws_open`, as a record `{type text code reason}` where `type` is `:open`, `:message` or `:close`:
+
+```rythme
+# client/live.ry
+type Message = Socket(event) | Typed(text) | Send
+
+fn init(props) = with_effects({lines: [] draft: "" online: false} [ws_open("/chat/{props.name}" Socket)])
+
+fn update(state message) = match message
+  Socket(event) -> match event.type
+    :open -> {..state online: true}
+    :message -> {..state lines: state.lines + [event.text]}
+    _ -> {..state online: false}
+  end
+  Typed(text) -> {..state draft: text}
+  Send -> with_effects({..state draft: ""} [ws_send(state.draft)])
+end
+
+fn view(state) = div([
+  p(if state.online then "online" else "connecting…")
+  ul(state.lines.map(fn(line) = li(line)))
+  form({on_submit: Send} [
+    h("input" {name: "message" value: state.draft on_input: Typed})
+    button("Send")
+  ])
+])
+
+component = {name: "live" init update view}
+```
+
+- The address is a path of the site (`"/chat/ada"`, opened with `wss://` when the page came by `https://`) or a whole `ws://` or `wss://` address.
+- A connection that drops is **opened again by itself**, waiting longer each time (about 1 s, 2 s, 4 s... up to 30 s): the island gets `:close` (with the `code` and the `reason`), then `:open` when it is back. `ws_close()` closes for good.
+- `ws_send` before the socket is open is not lost: the message leaves when it opens. A JSON message is read with `parse_json(event.text)`.
+- An island has one socket: `ws_open` again closes the first one.
+
+The server side (`on_ws`, rooms, who may connect) is on the [WebSocket](/en/docs/websocket) page.
 
 ## What runs in the browser
 

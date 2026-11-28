@@ -112,6 +112,22 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `mw.idempotency(options)` | Un POST ou PATCH portant un en-tête `Idempotency-Key` ne s'exécute qu'une fois : renvoyé, il reçoit la première réponse, marquée `Idempotent-Replayed: true`. Gardée 24 heures (`{ttl: secondes}`), partagée par les workers. La même clé avec une autre requête : 422 ; pendant que la première s'exécute : 409. |
 | `mw.shield(options)` | Toutes les protections d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes par minute, compression, identifiants de requête. Options : `{preset: :strict}` (HTTPS, bannissements automatiques, limites et en-têtes plus stricts) ou `{preset: :api}` (JSON seulement, sans CSRF), `{without: [:block_bots]}`, `{rate_limit: 600}`, `{body_limit: 1000000}`, `{csp: "..."}`, `{log: true}` (une ligne par requête refusée). |
 
+## WebSocket
+
+| Fonction | Effet |
+|---|---|
+| `on_ws(app path handler options)` | L'application avec une route WebSocket : `on_ws(app "/chat/:nom" chat)`. Le handler reçoit chaque événement d'un socket, `{type id req rooms text binary data code reason json}` où `type` vaut `:open`, `:message` ou `:close`, et renvoie la liste de ce qu'il faut faire, construite avec `ws` (`[ws.send("bonjour")]`, ou `[]`). En option : `{origins: ["https://chat.example.com"]}` (les sites dont les pages peuvent se connecter : l'adresse de l'application elle-même par défaut, `:any` pour tous), `{max_message: 65536}` (en octets, 1 Mio par défaut), `{idle: 90}` (un socket silencieux pendant ce nombre de secondes est fermé), `{ping: 30}` (un socket silencieux reçoit un ping à cet intervalle ; 0 pour jamais), `{max_connections: 10000}`, `{protocols: ["chat.v1"]}`, `{middlewares: [auth.login_required]}`. |
+| `event.json()` | Le texte d'un message lu comme du JSON : `Ok(valeur)` ou `Err(message)`. |
+| `ws.send(message)` | Une action pour le handler d'un socket : envoie un message au socket de l'événement. Un texte part tel quel, toute autre valeur en JSON. |
+| `ws.send_json(value)` | Une action : envoie une valeur en JSON au socket de l'événement (un texte aussi : `"salut"` part avec ses guillemets). |
+| `ws.send_binary(bytes)` | Une action : envoie un message binaire, une liste d'octets (`bytes("texte")`, `[137 80 78 71]`). |
+| `ws.join(room)` | Une action : met le socket de l'événement dans un salon. Il reçoit alors ce qui y est diffusé ou publié, sur n'importe quel worker. Un socket quitte ses salons quand il se ferme. |
+| `ws.leave(room)` | Une action : sort le socket de l'événement d'un salon. |
+| `ws.broadcast(room message options)` | Une action : envoie un message à tous les sockets d'un salon, l'émetteur aussi s'il y est. En option : `{except: event.id}` (tous sauf ce socket), `{binary: true}` (le message est une liste d'octets). |
+| `ws.close(code reason)` | Une action : ferme le socket de l'événement, avec un code (1000 par défaut ; les vôtres vont de 3000 à 4999) et une courte raison. Ce qui la suit dans la liste n'est pas envoyé. |
+| `ws.publish(room message options)` | Envoie un message à tous les sockets d'un salon, tout de suite, depuis n'importe quel handler (une route ordinaire après un `POST`, `on_start`, une tâche) : `ws.publish("commandes" {id: 42 etat: "payee"})`. Renvoie le nombre de sockets du salon. Même message et mêmes options que `ws.broadcast`. |
+| `ws.count(room)` | Le nombre de sockets d'un salon, sur tous les workers. |
+
 ## Pages et vues
 
 | Fonction | Effet |
@@ -142,6 +158,9 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `load(key to_message)` | Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`. |
 | `navigate(url)` | Va sur une autre page. |
 | `focus(selector)` | Met le focus sur un élément de la page (`"#nom"`). |
+| `ws_open(url to_message)` | Ouvre le WebSocket de l'îlot (`"/chat/ada"`, ou une adresse `wss://` entière). Chaque événement arrive à `update` comme `to_message({type text code reason})`, où `type` vaut `:open`, `:message` ou `:close`. Une connexion qui tombe est rouverte, en attendant plus longtemps à chaque fois (1 s, 2 s, 4 s... jusqu'à 30 s). Un îlot a un socket : en ouvrir un autre ferme le premier. |
+| `ws_send(message)` | Envoie un message sur le socket de l'îlot : un texte tel quel, toute autre valeur en JSON. Ce qui est envoyé avant l'ouverture du socket part à son ouverture. |
+| `ws_close()` | Ferme le socket de l'îlot, pour de bon : il n'est pas rouvert. |
 | `evaluate(code)` | Exécute un programme Rythme à part : `{ok output errors}`. Il s'arrête après quelques millions d'appels. |
 
 ## Modèles et requêtes

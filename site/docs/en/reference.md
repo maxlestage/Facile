@@ -112,6 +112,22 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `mw.idempotency(options)` | A POST or PATCH carrying an `Idempotency-Key` header runs once: sent again, it gets the first answer, marked `Idempotent-Replayed: true`. Kept 24 hours (`{ttl: seconds}`), shared by the workers. The same key with another request: 422; while the first one runs: 409. |
 | `mw.shield(options)` | All the protections at once: WAF, robots, security headers, CSRF, 300 requests a minute, compression, request ids. Options: `{preset: :strict}` (HTTPS, automatic bans, tighter limits and headers) or `{preset: :api}` (JSON only, no CSRF), `{without: [:block_bots]}`, `{rate_limit: 600}`, `{body_limit: 1000000}`, `{csp: "..."}`, `{log: true}` (a line per refused request). |
 
+## WebSocket
+
+| Function | Effect |
+|---|---|
+| `on_ws(app path handler options)` | The application with a WebSocket route: `on_ws(app "/chat/:name" chat)`. The handler gets each event of a socket, `{type id req rooms text binary data code reason json}` where `type` is `:open`, `:message` or `:close`, and returns the list of what to do, made with `ws` (`[ws.send("hello")]`, or `[]`). Optional: `{origins: ["https://chat.example.com"]}` (the sites whose pages may connect: the application's own address when not given, `:any` for all), `{max_message: 65536}` (bytes, 1 MiB when not given), `{idle: 90}` (a socket silent for that many seconds is closed), `{ping: 30}` (a silent socket is pinged this often; 0 for never), `{max_connections: 10000}`, `{protocols: ["chat.v1"]}`, `{middlewares: [auth.login_required]}`. |
+| `event.json()` | The text of a message read as JSON: `Ok(value)` or `Err(message)`. |
+| `ws.send(message)` | An action for the handler of a socket: sends a message to the socket of the event. A text is sent as it is, any other value as JSON. |
+| `ws.send_json(value)` | An action: sends a value as JSON to the socket of the event (a text too: `"hi"` is sent with its quotes). |
+| `ws.send_binary(bytes)` | An action: sends a binary message, a list of bytes (`bytes("text")`, `[137 80 78 71]`). |
+| `ws.join(room)` | An action: puts the socket of the event in a room. It then gets what is broadcast or published there, on whichever worker. A socket leaves its rooms when it closes. |
+| `ws.leave(room)` | An action: takes the socket of the event out of a room. |
+| `ws.broadcast(room message options)` | An action: sends a message to every socket of a room, the sender too if it is in it. Optional: `{except: event.id}` (all but this socket), `{binary: true}` (the message is a list of bytes). |
+| `ws.close(code reason)` | An action: closes the socket of the event, with a code (1000 when not given; yours go from 3000 to 4999) and a short reason. What follows it in the list is not sent. |
+| `ws.publish(room message options)` | Sends a message to every socket of a room, at once, from any handler (an ordinary route after a `POST`, `on_start`, a task): `ws.publish("orders" {id: 42 state: "paid"})`. Returns how many sockets are in the room. Same message and options as `ws.broadcast`. |
+| `ws.count(room)` | How many sockets are in a room, on every worker. |
+
 ## Pages and views
 
 | Function | Effect |
@@ -142,6 +158,9 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `load(key to_message)` | Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`. |
 | `navigate(url)` | Goes to another page. |
 | `focus(selector)` | Puts the focus on an element of the page (`"#nom"`). |
+| `ws_open(url to_message)` | Opens the island's WebSocket (`"/chat/ada"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first. |
+| `ws_send(message)` | Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens. |
+| `ws_close()` | Closes the island's socket, for good: it is not opened again. |
 | `evaluate(code)` | Runs a Rythme program apart: `{ok output errors}`. It stops after a few million calls. |
 
 ## Models and queries

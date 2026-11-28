@@ -50,6 +50,7 @@ chaque requête.
 | 🧅 **Middlewares** | En Rythme (`fn(req next)`), ou natifs en Rust avec `mw` : WAF, robots, en-têtes de sécurité et CSP, CSRF, CORS, limite de débit, Basic/Bearer, clés d'idempotence, gzip, identifiants, journaux. Pour toute l'application, un groupe (`mount`) ou une seule route. |
 | 🗄️ **Un ORM qui gère tout** | Modèles, requêtes composables, validation, relations (`include`), agrégats, pagination, transactions (points de sauvegarde), SQL à la main, migrations automatiques et versionnées, données de départ, stockage clé-valeur (`kv`), API REST en une ligne. En mémoire (gardée dans un fichier si vous voulez), SQLite, PostgreSQL, MySQL/MariaDB, Redis, MongoDB ou Nuage DB (un dossier en développement, un serveur en production) : la base est une URL. |
 | 🏝️ **Front en WebAssembly** | Les composants s'écrivent en Rythme (`init`, `update`, `view`, effets) et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; seule la partie qui change est réécrite. |
+| 🔌 **WebSocket** | `on_ws(app "/chat/:nom" chat)` : le handler reçoit chaque événement d'un socket et renvoie ce qu'il faut faire (`ws.send`, `ws.join`, `ws.broadcast`, `ws.close`). Les salons sont partagés entre les workers, une route ordinaire leur parle avec `ws.publish`, et un îlot vit sur un socket avec `ws_open`. La poignée de main passe par le bouclier, et seules vos propres pages peuvent se connecter. |
 | 🔎 **Pages et SEO** | `page({...})` écrit tout le `<head>` : titre, description, canonique, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` rend la documentation, avec le code Rythme coloré. |
 | 📈 **Exploitation** | `health()`, `metrics()` (Prometheus) et `api_docs()` (OpenAPI 3.1 et Swagger UI, à partir de vos routes et de vos modèles) tiennent chacun en une ligne ; `pwa()` rend l'application installable et utilisable hors ligne ; les pages ont un thème intégré, des transitions et le préchargement, sous une Content-Security-Policy qui autorise exactement ce qu'elles écrivent. |
 | 🔑 **Sessions et comptes** | `req.session()` garde un enregistrement dans un cookie signé. `auth.accounts()` ajoute les pages d'inscription, de connexion, de mot de passe oublié et de codes à deux facteurs, `req.user()`, `auth.login_required` et `auth.admin_required` : Argon2id, échecs comptés, liens signés à usage unique, secrets chiffrés dans la base. |
@@ -76,7 +77,7 @@ cd mon-app && facile dev
 | `facile nuage create` | crée la base de l'application sur un serveur Nuage DB |
 | `facile reference` | toutes les fonctions de Facile, en Markdown |
 
-La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
+La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [WebSocket](site/docs/fr/websocket.md), [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
 
 ## Performances
 
@@ -100,7 +101,7 @@ Contre actix-web et axum, l'écart est net : de +3 à +26 % face à actix-web, d
 
 | Dossier | Contenu |
 |---|---|
-| [`crates/facile`](crates/facile) | le serveur et la commande `facile` : le moteur ([`server`](crates/facile/src/server/mod.rs)), le runtime qui exécute les applications Rythme, les fonctions ajoutées à Rythme ([`host`](crates/facile/src/host)), les middlewares natifs, l'ORM ([`orm`](crates/facile/src/orm)) |
+| [`crates/facile`](crates/facile) | le serveur et la commande `facile` : le moteur ([`server`](crates/facile/src/server/mod.rs), avec [WebSocket](crates/facile/src/server/ws.rs)), le runtime qui exécute les applications Rythme, les fonctions ajoutées à Rythme ([`host`](crates/facile/src/host)), les middlewares natifs, l'ORM ([`orm`](crates/facile/src/orm)) |
 | [`crates/facile-client`](crates/facile-client) | le côté navigateur : l'interpréteur Rythme et le runtime des composants, compilés en WebAssembly ([`facile.js`](crates/facile/assets/facile.js) applique les vues au DOM) |
 | [`crates/facile-core`](crates/facile-core) | ce que les deux partagent : vues, JSON, Markdown, composants, effets |
 | [`site`](site) | le site de Facile, écrit en Rythme : animations 3D en WebGL écrites à la main, documentation en Markdown |
@@ -121,6 +122,7 @@ FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongod
 FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=jeton-dev cargo test --test orm --test store   # un serveur Nuage DB
 scripts/build-wasm.sh                        # après un changement du côté navigateur
 node tests/browser/islands.cjs http://localhost:3300         # les îlots dans Chromium (Playwright)
+node tests/browser/chat.cjs http://localhost:3302            # deux pages qui discutent par un WebSocket (crates/facile/tests/apps/chat)
 facile dev site                              # le site, http://localhost:3000
 ```
 

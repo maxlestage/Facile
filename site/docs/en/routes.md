@@ -28,6 +28,8 @@ app("Shop")
 
 `on_get(app path handler)` is `route(app :get path handler)`. Without a route of its own, an `OPTIONS` request on a known path is answered `204` with the `Allow` header: the methods the path takes.
 
+A path can also open a WebSocket: `on_ws(app "/chat/:name" chat)`, whose handler gets the events of each socket (see [WebSocket](/en/docs/websocket)).
+
 ## Path parameters
 
 ```rythme

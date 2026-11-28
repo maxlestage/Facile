@@ -10,6 +10,7 @@ Facile is safe by default where it can be, and gives the rest in one line: `midd
 - **No request smuggling**: a request with both `Content-Length` and `Transfer-Encoding: chunked` is refused; so are heads above 16 KB (431) and bodies that are too large (413).
 - **No path traversal**: `assets` and `send_file` refuse `..`.
 - **Slow clients** block nothing: a request must arrive whole within 30 seconds, an idle connection closes after 75.
+- **WebSockets for your own pages**: a handshake goes through the shield and the middlewares like any request, and a page of another site cannot open a socket with your visitors' cookies (the `Origin` is checked; see [WebSocket](/en/docs/websocket)). Messages have a largest size, silent sockets are closed.
 - **Safe cookies**: `HttpOnly`, `SameSite=Lax`, and `Secure` in production. Sessions and logins are signed: a cookie that was changed is ignored.
 - **Quiet errors** in production: the details stay in the logs.
 

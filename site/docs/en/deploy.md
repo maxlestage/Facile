@@ -30,6 +30,8 @@ Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS a
 
 Behind another proxy (Render, Fly.io, Cloudflare, Nginx), say where the visitor's address is: `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (see [Security](/en/docs/security)). Without it, every visitor has the proxy's address and shares one rate limit.
 
+WebSockets (`on_ws`) work on Heroku as they are, with `wss://` and the application's address: the server pings silent sockets every 30 seconds, under the 55 seconds of Heroku's router. Behind Nginx, the proxy must pass the upgrade and the `Host` header (see [WebSocket](/en/docs/websocket)). Rooms live in the memory of one server: with several dynos, a broadcast reaches the sockets of the dyno where it was made.
+
 With the Rust buildpack (`emk/rust`) instead of the container stack, Facile's repository shows the setup for its own site: `RustConfig` skips the default build and runs `heroku-build.sh`, which builds the `facile` command into `bin/`, and the `Procfile` serves the application:
 
 ```sh

@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+WebSocket, in the engine and in Rythme, to do what Paquets does:
+
+- **`on_ws(app "/chat/:name" chat)`** declares a WebSocket route. Its
+  handler is a function of one event, `{type id req rooms text binary data
+  code reason json}` where `type` is `:open`, `:message` or `:close`, and it
+  returns the list of what to do: `ws.send(message)` (a text as it is, any
+  other value as JSON), `ws.send_json`, `ws.send_binary(bytes)`,
+  `ws.join(room)`, `ws.leave(room)`, `ws.broadcast(room message)`
+  (`{except: event.id}` for all the others, `{binary: true}`) and
+  `ws.close(code reason)`. `event.json()` reads a message as JSON, and
+  `event.req` is the request of the handshake at every event: parameters,
+  headers, cookies, `event.req.session()`, `event.req.user()`. An echo
+  server is three lines, a chat room six.
+- **Rooms shared by the workers**: a socket lives on the worker that
+  accepted it, a broadcast reaches the sockets of every worker, and all the
+  sockets of a room get its messages in the same order.
+  `ws.publish(room message)` sends from any handler (an ordinary route after
+  a `POST`, `on_start`) and returns how many sockets are in the room;
+  `ws.count(room)` counts them. What publishes or counts is never kept by
+  the cache of pure responses.
+- **The protocol in the engine** (RFC 6455, no new dependency): the
+  handshake, messages in several frames, pings answered, closes with their
+  codes (`1002`, `1007`, `1009`, `1011`...), and a clean close (`1001`) of
+  every socket when the server stops. A plain request on a WebSocket route
+  gets `426`; `facile routes` shows these routes as `WS`. An application
+  without `on_ws` answers its requests exactly as before.
+- **Safe by default**: the handshake goes through the shield (firewall,
+  robots, rate limit, bans) and the middlewares, those of a group (`mount`)
+  and those of the route (`{middlewares: [auth.login_required]}`); only the
+  pages of the application's own address may open a socket (`{origins:
+  ["https://shop.example.com" :same]}`, `{origins: :any}`). Limits, as
+  options of `on_ws`: `max_message` (1 MiB), `idle` (a socket silent for 90
+  seconds is closed), `ping` (a silent socket is pinged every 30 seconds:
+  Heroku's router keeps it open), `max_connections` (10,000), `protocols`.
+  A client that does not read is not read, and is closed once 8 MiB of a
+  room's messages wait for it.
+- **Islands live on a socket**: the effects `ws_open(url to_message)`,
+  `ws_send(message)` and `ws_close()`. Events arrive in `update` as
+  `{type text code reason}`; a connection that drops is opened again,
+  waiting longer each time (1 s, 2 s, 4 s... up to 30 s). The policy of the
+  shield (`connect-src 'self'`) lets a page open sockets to its own site;
+  `with_csp(page "connect-src wss://other.example.com")` allows another.
+- A new page of the documentation, WebSocket (English and French, in the
+  menu of the site), and a browser test, `tests/browser/chat.cjs`: two
+  pages chatting in Chromium.
+
 An admin panel, to do what Paquets does:
 
 - **`admin_panel(app {models: [tasks projects auth.users]})`** gives the

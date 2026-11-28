@@ -195,7 +195,7 @@ fn main() -> ExitCode {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{admin, app, auth, chain, mw, ops, page, request, respond, session, store};
+    use facile::host::{admin, app, auth, chain, mw, ops, page, request, respond, session, store, ws};
     use facile_core::{effects, evaluate, markdown, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -231,6 +231,7 @@ fn reference() -> String {
     );
     section(&mut out, "Middlewares", &[&chain::NEXT], "");
     section(&mut out, "mw", &all(mw::MW), "");
+    section(&mut out, "WebSocket", &[all(ws::ON_WS), vec![&ws::EVENT_JSON], all(ws::WS)].concat(), "");
     section(
         &mut out,
         if fr { "Pages et vues" } else { "Pages and views" },

@@ -10,6 +10,7 @@ Facile est sûr par défaut là où il le peut, et donne le reste en une ligne :
 - **Pas de contrebande de requêtes** : une requête avec `Content-Length` et `Transfer-Encoding: chunked` est refusée ; les têtes de plus de 16 Ko (431) et les corps trop gros (413) aussi.
 - **Pas de remontée de dossiers** : `assets` et `send_file` refusent `..`.
 - **Des clients lents** n'immobilisent rien : une requête doit arriver entière en 30 secondes, une connexion inactive se ferme après 75.
+- **Des WebSockets pour vos propres pages** : une poignée de main passe par le bouclier et les middlewares comme toute requête, et une page d'un autre site ne peut pas ouvrir de socket avec les cookies de vos visiteurs (l'`Origin` est vérifiée ; voir [WebSocket](/docs/websocket)). Les messages ont une taille maximale, les sockets silencieux sont fermés.
 - **Des cookies sûrs** : `HttpOnly`, `SameSite=Lax`, et `Secure` en production. Les sessions et les connexions sont signées : un cookie modifié est ignoré.
 - **Des erreurs discrètes** en production : le détail reste dans les journaux.
 

@@ -49,6 +49,7 @@ Rythme compiled to WebAssembly, and a security shield in front of every request.
 | 🧅 **Middlewares** | In Rythme (`fn(req next)`), or native in Rust with `mw`: WAF, robots, security headers and CSP, CSRF, CORS, rate limits, Basic/Bearer, idempotency keys, gzip, request ids, logs. For the whole application, a group (`mount`) or one route. |
 | 🗄️ **An ORM that does it all** | Models, composable queries, validation, relations (`include`), aggregates, pages, transactions (savepoints), hand-written SQL, automatic and versioned migrations, seeds, a key-value store (`kv`), a REST API in one line. In memory (kept in a file if you wish), SQLite, PostgreSQL, MySQL/MariaDB, Redis, MongoDB or Nuage DB (a folder while you develop, a server in production): the database is a URL. |
 | 🏝️ **A WebAssembly front end** | Components are written in Rythme (`init`, `update`, `view`, effects) and run in the browser. The server sends their first view as HTML; only what changes is written again. |
+| 🔌 **WebSocket** | `on_ws(app "/chat/:name" chat)`: the handler gets each event of a socket and returns what to do (`ws.send`, `ws.join`, `ws.broadcast`, `ws.close`). Rooms are shared by the workers, an ordinary route talks to them with `ws.publish`, and an island lives on a socket with `ws_open`. The handshake goes through the shield, and only your own pages may connect. |
 | 🔎 **Pages and SEO** | `page({...})` writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` renders documentation, with Rythme code colored. |
 | 📈 **Operations** | `health()`, `metrics()` (Prometheus) and `api_docs()` (OpenAPI 3.1 and Swagger UI, from your routes and models) are one line each; `pwa()` makes the application installable and usable offline; pages get a built-in theme, view transitions and prefetching, under a Content-Security-Policy that allows exactly what they write. |
 | 🔑 **Sessions and accounts** | `req.session()` keeps a record in a signed cookie. `auth.accounts()` adds the pages to sign up, log in, reset a password and turn on two-factor codes, `req.user()`, `auth.login_required` and `auth.admin_required`: Argon2id, counted failures, signed single-use links, secrets encrypted at rest. |
@@ -75,7 +76,7 @@ cd my-app && facile dev
 | `facile nuage create` | makes the application's database on a Nuage DB server |
 | `facile reference` | every function of Facile, as Markdown |
 
-The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [authentication](site/docs/en/authentication.md), [admin panel](site/docs/en/admin.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
+The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [WebSocket](site/docs/en/websocket.md), [authentication](site/docs/en/authentication.md), [admin panel](site/docs/en/admin.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
 
 ## Performance
 
@@ -99,7 +100,7 @@ Against actix-web and axum the gap is clear: +3% to +26% over actix-web, +71% to
 
 | Folder | Content |
 |---|---|
-| [`crates/facile`](crates/facile) | the server and the `facile` command: the engine ([`server`](crates/facile/src/server/mod.rs)), the runtime that runs Rythme applications, the functions added to Rythme ([`host`](crates/facile/src/host)), the native middlewares, the ORM ([`orm`](crates/facile/src/orm)) |
+| [`crates/facile`](crates/facile) | the server and the `facile` command: the engine ([`server`](crates/facile/src/server/mod.rs), with [WebSocket](crates/facile/src/server/ws.rs)), the runtime that runs Rythme applications, the functions added to Rythme ([`host`](crates/facile/src/host)), the native middlewares, the ORM ([`orm`](crates/facile/src/orm)) |
 | [`crates/facile-client`](crates/facile-client) | the browser side: the Rythme interpreter and the components' runtime, compiled to WebAssembly ([`facile.js`](crates/facile/assets/facile.js) applies the views to the DOM) |
 | [`crates/facile-core`](crates/facile-core) | what both share: views, JSON, Markdown, components, effects |
 | [`site`](site) | the site of Facile, written in Rythme: 3D animations in hand-written WebGL, documentation in Markdown |
@@ -120,6 +121,7 @@ FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongod
 FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=dev-token cargo test --test orm --test store   # a Nuage DB server
 scripts/build-wasm.sh                        # after a change on the browser side
 node tests/browser/islands.cjs http://localhost:3300         # the islands in Chromium (Playwright)
+node tests/browser/chat.cjs http://localhost:3302            # two pages chatting over a WebSocket (crates/facile/tests/apps/chat)
 facile dev site                              # the site, http://localhost:3000
 ```
 

@@ -14,6 +14,7 @@ sujets = [
   ["nuage" "Nuage DB" "Nuage DB"]
   ["views" "Vues et SEO" "Views and SEO"]
   ["islands" "Îlots WebAssembly" "WebAssembly islands"]
+  ["websocket" "WebSocket" "WebSocket"]
   ["authentication" "Authentification" "Authentication"]
   ["admin" "Panneau d'administration" "Admin panel"]
   ["security" "Sécurité" "Security"]
