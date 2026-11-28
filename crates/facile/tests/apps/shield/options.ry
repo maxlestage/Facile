@@ -1,0 +1,14 @@
+# The default shield, changed by its options.
+
+fn ok(req) = "ok"
+
+app("Options")
+  |> on_get("/" ok)
+  |> on_post("/ecrire" ok)
+  |> middleware(mw.shield({
+    without: [:block_bots :csrf :request_id]
+    rate_limit: 3
+    body_limit: 10
+    csp: "default-src 'self'"
+    log: true
+  }))

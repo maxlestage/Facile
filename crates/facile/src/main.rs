@@ -26,24 +26,28 @@ fn usage() -> String {
 Usage:
   facile new NAME          create an application (a folder NAME)
   facile dev [APP]         serve with live reload and detailed errors
-  facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY)
+  facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL)
   facile check [APP]       check the application without serving it
   facile routes [APP]      list the routes
   facile version
 
 APP is a folder holding app.ry, or a .ry file (default: the current folder).
+A .env file in that folder (KEY=value lines) is read at startup; the
+variables the environment already has win.
 Options: --port N, --workers N, --lang fr|en|es|de|pt|zh",
         "Facile : des applications web écrites en Rythme.
 
 Utilisation :
   facile new NOM           crée une application (un dossier NOM)
   facile dev [APP]         sert avec rechargement et erreurs détaillées
-  facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY)
+  facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL)
   facile check [APP]       vérifie l'application sans la servir
   facile routes [APP]      liste les routes
   facile version
 
 APP est un dossier qui contient app.ry, ou un fichier .ry (par défaut : le dossier actuel).
+Un fichier .env dans ce dossier (des lignes CLE=valeur) est lu au démarrage ;
+les variables que l'environnement a déjà l'emportent.
 Options : --port N, --workers N, --lang fr|en|es|de|pt|zh",
     )
 }
@@ -104,6 +108,8 @@ fn set_global(file: &Path, production: bool) {
     // Paths written in the application (`read("docs/a.md")`, `sqlite://app.db`)
     // are read from its folder, wherever `facile` was started.
     let _ = std::env::set_current_dir(&root);
+    // Its `.env` file, before anything reads the environment (and before any thread starts).
+    runtime::load_env_file(&root);
     runtime::set_global(Global { root, entry: file.to_path_buf(), production, lang: rythme::lang::code().to_string() });
 }
 
@@ -255,15 +261,15 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
             }
             // The tables are made, and `on_start` runs, once, before the workers start.
             let started = r.start(true).err();
-            (r.settings.workers, r.settings.body_limit, r.name.clone(), started)
+            (r.settings.workers, r.settings.body_limit, r.name.clone(), started, r.settings.port, r.settings.quiet)
         })
     })
     .map_err(|e| e.0)?;
-    let (workers, body_limit, name, db_error) = settings;
+    let (workers, body_limit, name, db_error, port, quiet) = settings;
     if let Some(e) = db_error {
         return Err(e);
     }
-    let port = o.port.or_else(|| std::env::var("PORT").ok().and_then(|p| p.parse().ok())).unwrap_or(3000);
+    let port = runtime::choose_port(o.port, std::env::var("PORT").ok().as_deref(), port);
     let mut config = server::Config { addr: SocketAddr::from(([0, 0, 0, 0], port)), ..server::Config::default() };
     if let Some(w) = o.workers.or_else(|| std::env::var("WEB_CONCURRENCY").ok().and_then(|w| w.parse().ok())).or(workers) {
         config.workers = w.max(1);
@@ -272,13 +278,9 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
         config.max_body = b;
     }
     let mode = if production { "production".to_string() } else { tr("development", "développement") };
-    println!(
-        "{}",
-        tr(
-            &format!("Facile · {name} · http://localhost:{port} · {} workers · {mode}", config.workers),
-            &format!("Facile · {name} · http://localhost:{port} · {} workers · {mode}", config.workers),
-        )
-    );
+    if !quiet {
+        println!("Facile · {name} · http://localhost:{port} · {} workers · {mode}", config.workers);
+    }
     server::serve(config, move |w| {
         let mut rt = match Runtime::load(&file, true) {
             Ok(rt) => rt,
@@ -297,9 +299,9 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
     .map_err(|e| tr(&format!("cannot listen on port {port}: {e}"), &format!("impossible d'écouter sur le port {port} : {e}")))
 }
 
-/// The newest change among the application's files.
+/// The newest change among the application's files (and its `.env`).
 fn last_change(root: &Path) -> SystemTime {
-    let mut newest = SystemTime::UNIX_EPOCH;
+    let mut newest = std::fs::metadata(root.join(".env")).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };

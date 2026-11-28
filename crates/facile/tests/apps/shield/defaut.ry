@@ -1,0 +1,7 @@
+# `mw.shield()` without options, and with empty options: the same.
+
+fn ok(req) = "ok"
+
+nu = app("Nu") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({}))
+
+app("Défaut") |> on_get("/" ok) |> on_post("/" ok) |> mount("/vide" nu) |> middleware(mw.shield())

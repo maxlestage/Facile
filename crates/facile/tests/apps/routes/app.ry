@@ -1,0 +1,85 @@
+# Routes: every method, middlewares given to one route or to a group, and
+# every kind of response.
+
+fn ok(req) = "ok"
+fn tete(req) = "" |> with_header("x-tete" "oui")
+fn methodes(req) = no_content() |> with_header("allow" "GET, OPTIONS")
+fn tout(req) = "méthode {req.method}"
+
+## Lets in only those who know the word (it is in the query: a pure check).
+fn mot_de_passe(req next) = if req.query == {mot: "sesame"} then next(req) else problem(403 "non")
+
+## Lets in only those who carry the key (a header: checked at each request).
+fn cle(req next) = if req.header("x-cle") == Some("1") then next(req) else problem(401 "non")
+
+## Signs the responses that went through it.
+fn signe(req next) = next(req) |> with_header("x-signe" "oui")
+
+fn global(req next) = next(req) |> with_header("x-global" "oui")
+
+fn marque(req next) = next({..req vu: "oui"})
+fn vu(req) = unwrap_or(get(req "vu") "non")
+
+# Every kind of response.
+fn texte(req) = "en attente" |> status(202)
+fn page_html(req) = html("<p>Bonjour</p>")
+fn donnees(req) = json({ok: true} 201)
+fn vers(req) = redirect("/ailleurs" parse_int(req.params.code) |> unwrap_or(303))
+fn vers_defaut(req) = redirect("/ailleurs")
+fn rapport(req) = send_file("rapport.txt")
+fn facture(req) = send_file("rapport.txt" {download: "facture.txt"})
+fn recu(req) = send_file("rapport.txt" {download: "reçu été.txt"}) |> with_header("cache-control" "no-store")
+fn piece(req) = send_file("rapport.txt" {download: true})
+fn mauvais_nom(req) = send_file("rapport.txt" {download: "../rapport.txt"})
+fn entre(req) = "ok" |> with_cookie("session" "abc" {max_age: 3600})
+fn sortie(req) = "ok" |> with_cookie("session" "" {max_age: 0})
+fn rien(req) = no_content()
+fn refus(req) = problem(422 "le titre manque")
+
+admin = app("Admin")
+  |> on_get("/" ok)
+  |> on_get("/comptes" ok)
+  |> middleware(mw.basic_auth("ada" "lovelace"))
+
+api = app("API")
+  |> on_get("/" ok)
+  |> on_post("/" ok)
+  |> middleware(mw.bearer("0123456789abcdef0123"))
+  |> middleware(mw.cors(["https://ami.fr"]))
+
+app("Routes")
+  |> on_get("/" ok)
+  |> on_head("/tete" tete)
+  |> on_get("/tete" ok)
+  |> on_options("/options" methodes)
+  |> on_any("/tout" tout)
+  |> on_get("/prive" ok [mot_de_passe])
+  |> on_get("/cle" ok [cle])
+  |> on_get("/deux" vu [signe marque])
+  |> on_get("/un" vu signe)
+  |> on_post("/ecrire" ok [mw.bearer("0123456789abcdef0123")])
+  |> on_get("/ecrire" ok)
+  |> on_get("/coffre" ok [mw.basic_auth("ada" "lovelace") signe])
+  |> on_get("/coffre/ouvert" ok)
+  |> on_get("/coffre/:id" ok [mw.bearer("0123456789abcdef0123")])
+  |> route(:get "/limite" ok [mw.rate_limit(2)])
+  |> on_get("/entetes" ok [mw.headers({"x-route": "oui"}) mw.security_headers({csp: "default-src 'none'"})])
+  |> on_put("/ouvert" ok [mw.cors(["https://ami.fr"])])
+  |> on_get("/administrateurs" ok)
+  |> mount("/admin" admin)
+  |> mount("/api" api)
+  |> on_get("/texte" texte)
+  |> on_get("/html" page_html)
+  |> on_get("/json" donnees)
+  |> on_get("/vers/:code" vers)
+  |> on_get("/vers" vers_defaut)
+  |> on_get("/rapport" rapport)
+  |> on_get("/facture" facture)
+  |> on_get("/recu" recu)
+  |> on_get("/piece" piece)
+  |> on_get("/mauvais-nom" mauvais_nom)
+  |> on_get("/entre" entre)
+  |> on_get("/sort" sortie)
+  |> on_get("/rien" rien)
+  |> on_get("/refus" refus)
+  |> middleware(global)

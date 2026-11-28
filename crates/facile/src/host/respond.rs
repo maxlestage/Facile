@@ -28,6 +28,17 @@ thread_local! {
     static TYPED: [Value; 3] = [JSON, HTML, TEXT].map(|t| Value::list(vec![Value::list(vec![Value::text("content-type"), Value::text(t)])]));
 }
 
+thread_local! {
+    /// Whether cookies are `SameSite=Strict` unless they say otherwise
+    /// (the strict shield), while a handler of such an application runs.
+    static STRICT_COOKIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Set around the handlers of an application whose shield is strict.
+pub fn strict_cookies(on: bool) {
+    STRICT_COOKIES.with(|c| c.set(on));
+}
+
 pub fn is_response(r: &Record) -> bool {
     r.get("status").is_some() && r.get("headers").is_some() && r.get("body").is_some()
 }
@@ -49,6 +60,16 @@ fn record_of(status: u16, headers: Value, body: Value) -> Value {
 pub fn response_value(status: u16, headers: Vec<(String, String)>, body: &str) -> Value {
     let hs = headers.into_iter().map(|(k, v)| Value::list(vec![Value::text(&k), Value::text(&v)])).collect();
     record_of(status, Value::list(hs), Value::text(body))
+}
+
+/// A JSON response (200) with one more header whose value is a number:
+/// the rows of a REST list and their `X-Total-Count`.
+pub fn json_with_header(v: &Value, name: &str, n: i64) -> Value {
+    let headers = Value::list(vec![
+        Value::list(vec![Value::text("content-type"), Value::text(JSON)]),
+        Value::list(vec![Value::text(name), Value::text(&n.to_string())]),
+    ]);
+    record_of(200, headers, Value::Text(to_json_text(v).into()))
 }
 
 /// A response record of one of the three common types (0 JSON, 1 HTML, 2 text).
@@ -317,7 +338,8 @@ fn with_cookie(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     if !matches!(get("http_only"), Some(Value::Bool(false))) {
         c.push_str("; HttpOnly");
     }
-    let same = get("same_site").map(|s| s.display()).unwrap_or_else(|| "Lax".into());
+    let same =
+        get("same_site").map(|s| s.display()).unwrap_or_else(|| if STRICT_COOKIES.with(|c| c.get()) { "Strict" } else { "Lax" }.into());
     c.push_str(&format!("; SameSite={}", capitalize(&same)));
     let secure = match get("secure") {
         Some(Value::Bool(b)) => b,
@@ -357,11 +379,75 @@ fn send_file(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     if path.split(['/', '\\']).any(|p| p == "..") {
         return Err(error("send_file", tr("a path with `..` is refused", "un chemin avec `..` est refusé"), span));
     }
-    let mut r = response_value(200, vec![("content-type".into(), crate::http::content_type(path).into())], "");
+    let mut headers = vec![("content-type".to_string(), crate::http::content_type(path).to_string())];
+    match a.get(1) {
+        None => {}
+        Some(Value::Record(o)) => {
+            for (k, v) in o.iter() {
+                match (&**k, v) {
+                    ("download", Value::Text(name)) if file_name(name) => headers.push(("content-disposition".into(), attachment(name))),
+                    ("download", Value::Bool(true)) => headers.push(("content-disposition".into(), "attachment".into())),
+                    ("download", Value::Bool(false)) => {}
+                    ("download", _) => {
+                        return Err(error(
+                            "send_file",
+                            tr(
+                                "`download` is the name the browser saves the file under, without `/` nor quotes: `{download: \"invoice.pdf\"}`",
+                                "`download` est le nom sous lequel le navigateur enregistre le fichier, sans `/` ni guillemets : `{download: \"facture.pdf\"}`",
+                            ),
+                            span,
+                        ))
+                    }
+                    _ => {
+                        return Err(error(
+                            "send_file",
+                            tr("the only option is `download`: `send_file(path {download: \"invoice.pdf\"})`", "la seule option est `download` : `send_file(chemin {download: \"facture.pdf\"})`"),
+                            span,
+                        ))
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return Err(error(
+                "send_file",
+                tr(
+                    "the options are a record: `send_file(path {download: \"invoice.pdf\"})`",
+                    "les options sont un enregistrement : `send_file(chemin {download: \"facture.pdf\"})`",
+                ),
+                span,
+            ))
+        }
+    }
+    let mut r = response_value(200, headers, "");
     if let Value::Record(rec) = &r {
         r = util::with_field(rec, "file", Value::text(path));
     }
     Ok(r)
+}
+
+/// Whether a name can be given to the browser for a download: no path, no
+/// quote, nothing that would end the header.
+fn file_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 255 && !name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | '"'))
+}
+
+/// `Content-Disposition` for a download: the name in ASCII for every
+/// browser, and as UTF-8 (RFC 5987) when it has other letters.
+fn attachment(name: &str) -> String {
+    let ascii: String = name.chars().map(|c| if c.is_ascii() { c } else { '_' }).collect();
+    if name.is_ascii() {
+        return format!("attachment; filename=\"{ascii}\"");
+    }
+    let mut encoded = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
 fn no_content(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
@@ -428,8 +514,8 @@ pub static RESPOND: &[Builtin] =
             1,
             2,
             redirect,
-            "A redirection (303 See Other unless given: 301, 302, 307, 308).",
-            "Une redirection (303 See Other sauf si donné : 301, 302, 307, 308)."
+            "A redirection: 303 See Other (after a form) unless given: 301 (moved for good), 302, 307 and 308 (the method and the body are kept).",
+            "Une redirection : 303 See Other (après un formulaire) sauf si donné : 301 (déplacé pour de bon), 302, 307 et 308 (la méthode et le corps sont gardés)."
         ),
         host!(
             "with_header",
@@ -441,16 +527,16 @@ pub static RESPOND: &[Builtin] =
             "La réponse avec un en-tête."
         ),
         host!("with_cookie", "with_cookie(response name value options)", 3, 4, with_cookie,
-        "The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`.",
-        "La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}`."),
+        "The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it.",
+        "La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime."),
         host!(
             "send_file",
-            "send_file(path)",
+            "send_file(path options)",
             1,
-            1,
+            2,
             send_file,
-            "The content of a file, with its media type.",
-            "Le contenu d'un fichier, avec son type."
+            "The content of a file, with its media type. `{download: \"invoice.pdf\"}` asks the browser to save it under that name.",
+            "Le contenu d'un fichier, avec son type. `{download: \"facture.pdf\"}` demande au navigateur de l'enregistrer sous ce nom."
         ),
         host!("no_content", "no_content()", 0, 0, no_content, "An empty response (204).", "Une réponse vide (204)."),
         host!(

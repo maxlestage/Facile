@@ -7,6 +7,7 @@
 pub mod assets;
 pub mod host;
 pub mod http;
+pub mod idempotency;
 pub mod natives;
 pub mod orm;
 pub mod router;

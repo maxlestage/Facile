@@ -1,0 +1,5 @@
+# The shield of a JSON API used with tokens.
+
+fn ok(req) = {ok: true}
+
+app("API") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({preset: :api}))

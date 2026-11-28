@@ -126,11 +126,132 @@ fn cache_control(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(native("headers", vec![("headers", util::record(vec![("cache-control", Value::text(v))]))]))
 }
 
+/// The protections of `mw.shield`, by the names `without` takes.
+pub const GUARDS: [&str; 12] = [
+    "waf",
+    "block_bots",
+    "security_headers",
+    "csrf",
+    "rate_limit",
+    "compress",
+    "request_id",
+    "https",
+    "body_limit",
+    "content_type",
+    "auto_ban",
+    "cookies",
+];
+
 /// Everything a production site wants, in one: WAF, attack robots blocked,
-/// security headers, cross-site form checks, a rate limit, compression,
-/// request ids and logs.
-fn shield(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
-    Ok(native("shield", vec![]))
+/// security headers, cross-site form checks, a rate limit, compression and
+/// request ids. `{preset: :strict}` and `{preset: :api}` change the set.
+fn shield(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let wrong = |en: String, fr: String| Err(error("mw.shield", tr(&en, &fr), span));
+    let options = match a.first() {
+        None => return Ok(native("shield", vec![])),
+        Some(Value::Record(r)) => r,
+        Some(_) => {
+            return wrong(
+                "the options are a record: `mw.shield({preset: :strict rate_limit: 600})`".into(),
+                "les options sont un enregistrement : `mw.shield({preset: :strict rate_limit: 600})`".into(),
+            )
+        }
+    };
+    for (k, v) in options.iter() {
+        match (&**k, v) {
+            ("preset", Value::Symbol(s)) if ["recommended", "strict", "api"].contains(&&*s.name()) => {}
+            ("preset", _) => {
+                return wrong(
+                    "`preset` is :recommended (the default), :strict or :api".into(),
+                    "`preset` vaut :recommended (par défaut), :strict ou :api".into(),
+                )
+            }
+            ("without", Value::List(l)) => {
+                for g in l.iter() {
+                    let name = util::name_of(g).unwrap_or_else(|| g.display());
+                    if !GUARDS.contains(&name.as_str()) {
+                        let all = GUARDS.map(|g| format!(":{g}")).join(" ");
+                        return wrong(
+                            format!("`{name}` is not a protection of the shield: `without` takes {all}"),
+                            format!("`{name}` n'est pas une protection du bouclier : `without` prend {all}"),
+                        );
+                    }
+                }
+            }
+            ("without", _) => {
+                return wrong(
+                    "`without` is a list of protections to leave out: `{without: [:block_bots :csrf]}`".into(),
+                    "`without` est une liste de protections à retirer : `{without: [:block_bots :csrf]}`".into(),
+                )
+            }
+            ("rate_limit" | "body_limit", Value::Int(n)) if *n > 0 => {}
+            ("rate_limit", _) => {
+                return wrong(
+                    "`rate_limit` is a number of requests per minute and per address, above 0".into(),
+                    "`rate_limit` est un nombre de requêtes par minute et par adresse, au-dessus de 0".into(),
+                )
+            }
+            ("body_limit", _) => {
+                return wrong(
+                    "`body_limit` is a number of bytes, above 0: `{body_limit: 1000000}`".into(),
+                    "`body_limit` est un nombre d'octets, au-dessus de 0 : `{body_limit: 1000000}`".into(),
+                )
+            }
+            ("csp", Value::Text(t)) if !crate::http::breaks_line(t) => {}
+            ("csp", _) => {
+                return wrong(
+                    "`csp` is the Content-Security-Policy, as a text on one line".into(),
+                    "`csp` est la Content-Security-Policy, en texte sur une ligne".into(),
+                )
+            }
+            ("log", Value::Bool(_)) => {}
+            ("log", _) => return wrong("`log` is `true` or `false`".into(), "`log` vaut `true` ou `false`".into()),
+            (other, _) => return wrong(
+                format!(
+                    "`{other}` is not an option of the shield: it takes `preset`, `without`, `rate_limit`, `body_limit`, `csp` and `log`"
+                ),
+                format!(
+                    "`{other}` n'est pas une option du bouclier : il prend `preset`, `without`, `rate_limit`, `body_limit`, `csp` et `log`"
+                ),
+            ),
+        }
+    }
+    Ok(native("shield", vec![("options", a[0].clone())]))
+}
+
+/// `mw.idempotency({ttl: 3600})`: a POST or PATCH sent again with the same
+/// `Idempotency-Key` gets the first answer again.
+fn idempotency(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let wrong = |en: &str, fr: &str| Err(error("mw.idempotency", tr(en, fr), span));
+    match a.first() {
+        None => {}
+        Some(Value::Record(r)) => {
+            for (k, v) in r.iter() {
+                match (&**k, v) {
+                    ("ttl", Value::Int(n)) if *n > 0 => {}
+                    ("ttl", _) => {
+                        return wrong(
+                            "`ttl` is how long an answer is kept, in seconds, above 0: `{ttl: 3600}`",
+                            "`ttl` est la durée de garde d'une réponse, en secondes, au-dessus de 0 : `{ttl: 3600}`",
+                        )
+                    }
+                    _ => {
+                        return wrong(
+                            "the only option is `ttl`: `mw.idempotency({ttl: 3600})`",
+                            "la seule option est `ttl` : `mw.idempotency({ttl: 3600})`",
+                        )
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return wrong(
+                "the options are a record: `mw.idempotency({ttl: 3600})`",
+                "les options sont un enregistrement : `mw.idempotency({ttl: 3600})`",
+            )
+        }
+    }
+    Ok(native("idempotency", vec![("options", opts(a, 0))]))
 }
 
 pub static MW: &[Builtin] = &[
@@ -156,9 +277,11 @@ pub static MW: &[Builtin] = &[
         "A `Server-Timing` header: the time spent on the request, shown by the browsers' tools.",
         "Un en-tête `Server-Timing` : le temps passé sur la requête, affiché par les outils des navigateurs."),
     host!("basic_auth", "mw.basic_auth(user password)", 2, 2, basic_auth,
-        "HTTP Basic authentication (compared in constant time).", "L'authentification HTTP Basic (comparée en temps constant)."),
+        "HTTP Basic authentication (compared in constant time). For part of a site: give it to a route, or to an application put under a prefix by `mount`.",
+        "L'authentification HTTP Basic (comparée en temps constant). Pour une partie du site : donnez-la à une route, ou à une application placée sous un préfixe par `mount`."),
     host!("bearer", "mw.bearer(token)", 1, 1, bearer,
-        "Requires `Authorization: Bearer <token>` (compared in constant time).", "Exige `Authorization: Bearer <jeton>` (comparé en temps constant)."),
+        "Requires `Authorization: Bearer <token>` (compared in constant time). For part of a site: give it to a route, or to an application put under a prefix by `mount`.",
+        "Exige `Authorization: Bearer <jeton>` (comparé en temps constant). Pour une partie du site : donnez-le à une route, ou à une application placée sous un préfixe par `mount`."),
     host!("body_limit", "mw.body_limit(bytes)", 1, 1, body_limit,
         "Refuses bodies larger than this (413).", "Refuse les corps plus grands que cela (413)."),
     host!("headers", "mw.headers(headers)", 1, 1, headers,
@@ -175,7 +298,10 @@ pub static MW: &[Builtin] = &[
     host!("csrf", "mw.csrf()", 0, 0, csrf,
         "Refuses POST, PUT, PATCH and DELETE requests sent by another site (Origin and Sec-Fetch-Site checked).",
         "Refuse les requêtes POST, PUT, PATCH et DELETE envoyées par un autre site (Origin et Sec-Fetch-Site vérifiés)."),
-    host!("shield", "mw.shield()", 0, 0, shield,
-        "All the protections at once: WAF, robots, security headers, CSRF, 300 requests a minute, compression, request ids.",
-        "Toutes les protections d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes par minute, compression, identifiants de requête."),
+    host!("idempotency", "mw.idempotency(options)", 0, 1, idempotency,
+        "A POST or PATCH carrying an `Idempotency-Key` header runs once: sent again, it gets the first answer, marked `Idempotent-Replayed: true`. Kept 24 hours (`{ttl: seconds}`), shared by the workers. The same key with another request: 422; while the first one runs: 409.",
+        "Un POST ou PATCH portant un en-tête `Idempotency-Key` ne s'exécute qu'une fois : renvoyé, il reçoit la première réponse, marquée `Idempotent-Replayed: true`. Gardée 24 heures (`{ttl: secondes}`), partagée par les workers. La même clé avec une autre requête : 422 ; pendant que la première s'exécute : 409."),
+    host!("shield", "mw.shield(options)", 0, 1, shield,
+        "All the protections at once: WAF, robots, security headers, CSRF, 300 requests a minute, compression, request ids. Options: `{preset: :strict}` (HTTPS, automatic bans, tighter limits and headers) or `{preset: :api}` (JSON only, no CSRF), `{without: [:block_bots]}`, `{rate_limit: 600}`, `{body_limit: 1000000}`, `{csp: \"...\"}`, `{log: true}` (a line per refused request).",
+        "Toutes les protections d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes par minute, compression, identifiants de requête. Options : `{preset: :strict}` (HTTPS, bannissements automatiques, limites et en-têtes plus stricts) ou `{preset: :api}` (JSON seulement, sans CSRF), `{without: [:block_bots]}`, `{rate_limit: 600}`, `{body_limit: 1000000}`, `{csp: \"...\"}`, `{log: true}` (une ligne par requête refusée)."),
 ];

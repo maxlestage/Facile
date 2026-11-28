@@ -1,0 +1,14 @@
+# The REST API of `resource`: its statuses and the total of its lists.
+
+membres = model("membres" {
+  nom: field(:text {required: true min: 2})
+  courriel: field(:text {required: true unique: true email: true})
+  actif: field(:bool {default: true})
+})
+
+fn remplir() = db.insert_all(membres (1..7).map { |n| {nom: "Membre {n}" courriel: "m{n}@exemple.fr" actif: n % 2 == 0} })
+
+app("REST")
+  |> resource("/api/membres" membres)
+  |> resource("/api/lecture" membres [:list :show])
+  |> on_start(remplir)
