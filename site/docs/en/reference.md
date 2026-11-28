@@ -24,7 +24,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `not_found(app handler)` | The handler for paths without a route (a 404 page). |
 | `on_error(app handler)` | The handler called with the request and the error message when a handler fails. |
 | `on_start(app function)` | A function called once when the server starts (to fill a database, say). |
-| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page). |
+| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page), `{secret: "..."}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds). |
 | `database(app url)` | The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` wins when it is set. |
 
 ## Operations
@@ -47,6 +47,8 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `req.json()` | The body read as JSON: `Ok(value)` or `Err(message)`. |
 | `req.form()` | The fields of a form sent by the browser, as a record. |
 | `req.ip()` | The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :heroku})` names it. |
+| `req.session()` | The session of the visitor: the record written by `with_session`, or `{}`. Read from a signed cookie: a cookie that was changed, or has expired, is no session. |
+| `req.user()` | The user who is logged in: `Some({id email name admin two_factor created_at updated_at})`, or `None` for a visitor. Needs `auth.accounts(app)`. |
 
 ## Responses
 
@@ -61,6 +63,24 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `send_file(path options)` | The content of a file, with its media type. `{download: "invoice.pdf"}` asks the browser to save it under that name. |
 | `no_content()` | An empty response (204). |
 | `problem(status detail)` | A JSON error: `problem(422 "le titre manque")` gives `{"error": "le titre manque"}`. |
+
+## Sessions
+
+| Function | Effect |
+|---|---|
+| `with_session(response session)` | The response with the session written in its cookie: a record, read again by `req.session()` at the next requests. The cookie is signed with `APP_KEY` (the visitor can read it, not change it), `HttpOnly`, `SameSite=Lax`, `Secure` in production, and lasts 30 days (`settings(app {session_ttl: seconds})`). |
+| `clear_session(response)` | The response that ends the session: its cookie is deleted. |
+
+## auth
+
+| Function | Effect |
+|---|---|
+| `auth.accounts(app options)` | Accounts for the application: the pages `/register`, `/login`, `/logout`, `/forgot-password`, `/reset-password`, `/account` and `/two-factor`, in the built-in theme, in English or French (`settings(app {lang})`), and the table `users`. Passwords are hashed with Argon2id, failures are counted (5, then 15 minutes), reset links are signed and work once, two-factor codes work with any authenticator app. Options: `{prefix: "/auth" home: "/dashboard" name: "My app" url: "https://example.com" secret previous_secret registration: false two_factor: false admins: ["me@example.com"] session_ttl: 2592000 throttle: {attempts: 5 minutes: 15} mailer: fn(link) hasher: :fast_for_tests}`. |
+| `auth.login_required` | A middleware that lets logged-in users through: visitors are sent to the login page and come back afterwards; clients that do not ask for a page (`Accept: application/json`) get `401`. For one route (`on_get(app "/dashboard" dashboard [auth.login_required])`), a group (`mount`) or the whole application (`middleware(app auth.login_required)`: the login pages stay open). |
+| `auth.admin_required` | A middleware that lets administrators through (`admin` is true on their row): `403` for the other users, the login page for visitors. |
+| `auth.users` | The model of the users, to query like any model (`auth.users \|> where(:admin true) \|> db.all`) or to list in an API (`resource(app "/api/users" auth.users [:list :show])`): `{id email name admin two_factor created_at updated_at}`. It never holds the password nor the two-factor secret. |
+| `auth.create_user(user)` | Creates a user from code, with the rules of the sign-up page: `auth.create_user({email: "ada@example.com" name: "Ada" password: "..." admin: true})` gives `Ok(user)`, or `Err({status: 422 error fields})`. |
+| `auth.set_password(id password)` | Gives a user (its id, or its record) a new password: `Ok(user)` or `Err(...)`. Its sessions and its reset links end. |
 
 ## Middlewares
 

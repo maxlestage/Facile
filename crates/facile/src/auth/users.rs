@@ -208,11 +208,7 @@ fn user_of(t: &Table, row: &[Cell]) -> User {
 }
 
 fn equals(column: &str, value: Cell) -> Query {
-    Query {
-        filters: vec![Filter::One(Cond { column: column.into(), op: Op::Eq, value, values: vec![] })],
-        limit: Some(1),
-        ..Query::default()
-    }
+    Query { filters: vec![Filter::One(Cond::new(column, Op::Eq, value))], limit: Some(1), ..Query::default() }
 }
 
 /// The user of an id.

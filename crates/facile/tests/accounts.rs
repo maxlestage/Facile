@@ -1,6 +1,8 @@
 //! Accounts and sessions: `auth.accounts`, `req.user()`, `req.session()`,
-//! `auth.login_required` and `auth.admin_required`, on memory://, SQLite,
-//! and PostgreSQL when FACILE_TEST_POSTGRES gives its URL.
+//! `auth.login_required` and `auth.admin_required`, on each database:
+//! memory://, a memory file, SQLite, and the servers whose address a
+//! variable gives (`FACILE_TEST_POSTGRES`, `FACILE_TEST_MYSQL`,
+//! `FACILE_TEST_REDIS`, and `FACILE_TEST_MONGODB` with the feature `mongodb`).
 
 mod support;
 
@@ -239,7 +241,8 @@ fn the_model_never_shows_a_secret(rt: &mut Runtime, email: &str) {
 
 fn what_is_kept_in_the_database(rt: &mut Runtime, email: &str, two_factor_secret: Option<&str>) {
     let _ = rt;
-    if facile::orm::kind() == "memory" {
+    // Read with SQL, where the database speaks it.
+    if !matches!(facile::orm::kind(), "sqlite" | "postgres" | "mysql") {
         return;
     }
     let (columns, rows) = facile::orm::raw(
@@ -691,12 +694,64 @@ fn sqlite() {
     let _ = std::fs::remove_file(&file);
 }
 
+/// `memory://file`: the accounts are there when the server starts again.
+#[test]
+fn memory_file() {
+    let dir = std::env::temp_dir().join(format!("facile-accounts-memory-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("accounts.facile");
+    let url = format!("memory://{}", file.display());
+    scenario(Some(url.clone()));
+    let email = address("kept");
+    let (first, again) = (email.clone(), email);
+    with_folder("accounts", Some(url.clone()), move |rt| {
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Kept", &first, "long enough").status, 303);
+    });
+    facile::orm::memory::close(&file);
+    with_folder("accounts", Some(url), move |rt| {
+        let mut b = Browser::default();
+        assert_eq!(log_in(&mut b, rt, &again, "not the password").status, 422);
+        assert_eq!(log_in(&mut b, rt, &again, "long enough").status, 303);
+        assert_eq!(b.get(rt, "/").body, "Hello Kept");
+    });
+    facile::orm::memory::close(&file);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The address of a server to test on, when its variable gives one.
+fn server(variable: &str) -> Option<String> {
+    let url = std::env::var(variable).ok().filter(|u| !u.is_empty());
+    if url.is_none() {
+        eprintln!("{variable} is not set: the accounts are not tested there");
+    }
+    url
+}
+
 #[test]
 fn postgres() {
-    let Ok(url) = std::env::var("FACILE_TEST_POSTGRES") else {
-        eprintln!("FACILE_TEST_POSTGRES is not set: the accounts are not tested on PostgreSQL");
-        return;
-    };
+    let Some(url) = server("FACILE_TEST_POSTGRES") else { return };
+    scenario(Some(url));
+}
+
+#[test]
+fn mysql() {
+    let Some(url) = server("FACILE_TEST_MYSQL") else { return };
+    scenario(Some(url.clone()));
+    // A second start finds the table and its unique index.
+    scenario(Some(url));
+}
+
+#[test]
+fn redis() {
+    let Some(url) = server("FACILE_TEST_REDIS") else { return };
+    scenario(Some(url));
+}
+
+#[cfg(feature = "mongodb")]
+#[test]
+fn mongodb() {
+    let Some(url) = server("FACILE_TEST_MONGODB") else { return };
     scenario(Some(url));
 }
 

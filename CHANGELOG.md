@@ -177,8 +177,10 @@ Sessions and accounts, to do what Paquets does:
   ask for a page), `auth.admin_required` answers `403` to the users who are
   not administrators: for the whole application, a group (`mount`) or one
   route (`on_get(app "/dashboard" dashboard [auth.login_required])`).
-- **The users** are rows of a table `users` created at startup, on every
-  database. `auth.users` is its model, for queries, `resource` and
+- **The users** are rows of a table `users` created at startup through
+  the ORM, on the database of the application (in memory or in a memory
+  file, SQLite, PostgreSQL, MySQL and MariaDB, Redis). `auth.users` is its
+  model, for queries, `resource` and
   relations: it does not know the columns of the password hash, of the
   two-factor secret and of the session version, so nothing made from it
   shows them. `auth.create_user({email name password admin})` and

@@ -118,7 +118,7 @@ A request that asks for a page (`Accept: text/html`, what browsers send) is redi
 
 ### The users
 
-Users are rows of the table `users`, created when the server starts (and completed, if a later version adds a column). `auth.users` is its model: query it like any [model](/en/docs/orm).
+Users are rows of the table `users`, in the [database](/en/docs/orm) of the application. The table is created when the server starts (and completed, if a later version adds a column). `auth.users` is its model: query it like any [model](/en/docs/orm).
 
 ```rythme
 fn admins(req) = auth.users |> where(:admin true) |> order_by(:email) |> db.all

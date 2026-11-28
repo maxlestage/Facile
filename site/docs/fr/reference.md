@@ -24,7 +24,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `not_found(app handler)` | Le handler des chemins sans route (une page 404). |
 | `on_error(app handler)` | Le handler appelé avec la requête et le message d'erreur quand un handler échoue. |
 | `on_start(app function)` | Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). |
-| `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (le thème intégré sur chaque page). |
+| `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: "..."}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes). |
 | `database(app url)` | La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` l'emporte s'il est défini. |
 
 ## Exploitation
@@ -47,6 +47,8 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `req.json()` | Le corps lu comme du JSON : `Ok(valeur)` ou `Err(message)`. |
 | `req.form()` | Les champs d'un formulaire envoyé par le navigateur, en enregistrement. |
 | `req.ip()` | L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :heroku})` le nomme. |
+| `req.session()` | La session du visiteur : l'enregistrement écrit par `with_session`, ou `{}`. Lue dans un cookie signé : un cookie modifié, ou expiré, n'est pas une session. |
+| `req.user()` | L'utilisateur connecté : `Some({id email name admin two_factor created_at updated_at})`, ou `None` pour un visiteur. Demande `auth.accounts(app)`. |
 
 ## Réponses
 
@@ -61,6 +63,24 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `send_file(path options)` | Le contenu d'un fichier, avec son type. `{download: "facture.pdf"}` demande au navigateur de l'enregistrer sous ce nom. |
 | `no_content()` | Une réponse vide (204). |
 | `problem(status detail)` | Une erreur JSON : `problem(422 "le titre manque")` donne `{"error": "le titre manque"}`. |
+
+## Sessions
+
+| Fonction | Effet |
+|---|---|
+| `with_session(response session)` | La réponse avec la session écrite dans son cookie : un enregistrement, relu par `req.session()` aux requêtes suivantes. Le cookie est signé avec `APP_KEY` (le visiteur peut le lire, pas le changer), `HttpOnly`, `SameSite=Lax`, `Secure` en production, et dure 30 jours (`settings(app {session_ttl: secondes})`). |
+| `clear_session(response)` | La réponse qui met fin à la session : son cookie est supprimé. |
+
+## auth
+
+| Fonction | Effet |
+|---|---|
+| `auth.accounts(app options)` | Des comptes pour l'application : les pages `/register`, `/login`, `/logout`, `/forgot-password`, `/reset-password`, `/account` et `/two-factor`, dans le thème intégré, en anglais ou en français (`settings(app {lang})`), et la table `users`. Les mots de passe sont hachés avec Argon2id, les échecs sont comptés (5, puis 15 minutes), les liens de réinitialisation sont signés et ne servent qu'une fois, les codes à deux facteurs marchent avec toute application d'authentification. Options : `{prefix: "/auth" home: "/dashboard" name: "Mon appli" url: "https://example.com" secret previous_secret registration: false two_factor: false admins: ["moi@example.com"] session_ttl: 2592000 throttle: {attempts: 5 minutes: 15} mailer: fn(lien) hasher: :fast_for_tests}`. |
+| `auth.login_required` | Un middleware qui laisse passer les utilisateurs connectés : les visiteurs sont envoyés à la page de connexion et reviennent ensuite ; les clients qui ne demandent pas une page (`Accept: application/json`) reçoivent `401`. Pour une route (`on_get(app "/dashboard" tableau [auth.login_required])`), un groupe (`mount`) ou toute l'application (`middleware(app auth.login_required)` : les pages de connexion restent ouvertes). |
+| `auth.admin_required` | Un middleware qui laisse passer les administrateurs (`admin` est vrai sur leur ligne) : `403` pour les autres utilisateurs, la page de connexion pour les visiteurs. |
+| `auth.users` | Le modèle des utilisateurs, à interroger comme tout modèle (`auth.users \|> where(:admin true) \|> db.all`) ou à lister dans une API (`resource(app "/api/users" auth.users [:list :show])`) : `{id email name admin two_factor created_at updated_at}`. Il ne contient jamais le mot de passe ni le secret à deux facteurs. |
+| `auth.create_user(user)` | Crée un utilisateur depuis le code, avec les règles de la page d'inscription : `auth.create_user({email: "ada@example.com" name: "Ada" password: "..." admin: true})` donne `Ok(utilisateur)`, ou `Err({status: 422 error fields})`. |
+| `auth.set_password(id password)` | Donne un nouveau mot de passe à un utilisateur (son identifiant, ou son enregistrement) : `Ok(utilisateur)` ou `Err(...)`. Ses sessions et ses liens de réinitialisation prennent fin. |
 
 ## Middlewares
 

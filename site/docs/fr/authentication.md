@@ -118,7 +118,7 @@ Une requête qui demande une page (`Accept: text/html`, ce qu'envoient les navig
 
 ### Les utilisateurs
 
-Les utilisateurs sont des lignes de la table `users`, créée au démarrage du serveur (et complétée, si une version suivante ajoute une colonne). `auth.users` est son modèle : interrogez-le comme tout [modèle](/docs/orm).
+Les utilisateurs sont des lignes de la table `users`, dans la [base de données](/docs/orm) de l'application. La table est créée au démarrage du serveur (et complétée, si une version suivante ajoute une colonne). `auth.users` est son modèle : interrogez-le comme tout [modèle](/docs/orm).
 
 ```rythme
 fn administrateurs(req) = auth.users |> where(:admin true) |> order_by(:email) |> db.all
