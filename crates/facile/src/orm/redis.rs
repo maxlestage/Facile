@@ -930,8 +930,11 @@ mod tests {
         db.ping().unwrap();
         assert!(!db.conn.apply.is_empty(), "the script of writes is known to the new connection");
         // An error of the server is not a lost connection: said, and the connection goes on.
-        let e = db.conn.call(&[b"HGET", b"facile:tables", b"x"]).unwrap().ok().unwrap_err();
+        // (A key of its own, written as a text: the test does not count on what other tests left.)
+        db.conn.call(&[b"SET", b"facile_test:wrong_type", b"x"]).unwrap().ok().unwrap();
+        let e = db.conn.call(&[b"HGET", b"facile_test:wrong_type", b"x"]).unwrap().ok().unwrap_err();
         assert!(e.starts_with("Redis: WRONGTYPE"), "{e}");
+        db.conn.call(&[b"DEL", b"facile_test:wrong_type"]).unwrap().ok().unwrap();
         db.ping().unwrap();
     }
 
