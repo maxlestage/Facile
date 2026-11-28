@@ -306,7 +306,21 @@ Et aussi :
 
 ## Tester
 
-Un handler est une fonction, et les actions sont des valeurs : ce qu'il renvoie pour un événement se lit et se compare (`echo({type: :message text: "salut"}) == [ws.send("écho : salut")]`).
+Un handler est une fonction, et les actions sont des valeurs : ce qu'il renvoie pour un événement se lit et se compare (`echo({type: :message text: "salut"}) == [ws.send("écho : salut")]`). Un test écrit en Rythme, lancé par `facile test` (voir [Tests](/docs/testing)), fait exactement cela :
+
+```rythme
+# tests/echo_test.ry
+use ../app as chat
+
+test "l'écho répond à un message"
+  assert_eq(chat.echo({type: :message text: "salut"}), [ws.send("écho : salut")])
+  assert_eq(chat.echo({type: :open}) [])
+end
+
+test "une requête simple est invitée à changer de protocole" = assert_eq(client.get("/echo").status 426)
+```
+
+`client` envoie des requêtes, pas des trames : il voit la poignée de main refusée (`426`), et ce qu'une route répond après `ws.publish`.
 
 Pour une conversation entière, lancez l'application et parlez-lui :
 

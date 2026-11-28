@@ -228,6 +228,7 @@ La limite de débit compte les requêtes d'un test, toutes de la même adresse :
 
 ## Ce que les tests ne couvrent pas
 
+- **Les conversations WebSocket** : `client` envoie des requêtes, pas des trames. Une requête simple sur une route WebSocket reçoit `426` ; testez le handler lui-même en l'appelant avec un événement (voir [WebSocket](/docs/websocket#tester)).
 - **Le réseau** : aucun port n'est ouvert. Ce que seul le moteur fait (lire une requête sur une connexion, les délais, le TLS de votre proxy) n'y est pas.
 - **Le navigateur** : un îlot se teste par son HTML (`reponse.body`), et sa fonction `update` en l'appelant ; rien n'exécute de JavaScript ni de WebAssembly.
 - **Plusieurs workers** : les tests tournent sur un seul thread.

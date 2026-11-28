@@ -306,7 +306,21 @@ Also:
 
 ## Testing
 
-A handler is a function, and actions are values: what it returns for an event can be read and compared (`echo({type: :message text: "hi"}) == [ws.send("echo: hi")]`).
+A handler is a function, and actions are values: what it returns for an event can be read and compared (`echo({type: :message text: "hi"}) == [ws.send("echo: hi")]`). A test written in Rythme, run by `facile test` (see [Testing](/en/docs/testing)), does exactly that:
+
+```rythme
+# tests/echo_test.ry
+use ../app as chat
+
+test "the echo answers a message"
+  assert_eq(chat.echo({type: :message text: "hi"}), [ws.send("echo: hi")])
+  assert_eq(chat.echo({type: :open}) [])
+end
+
+test "a plain request is told to upgrade" = assert_eq(client.get("/echo").status 426)
+```
+
+`client` sends requests, not frames: it sees the handshake refused (`426`), and what a route answers after `ws.publish`.
 
 For a whole conversation, start the application and talk to it:
 

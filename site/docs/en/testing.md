@@ -228,6 +228,7 @@ The rate limit counts the requests of a test, all from the same address: a test 
 
 ## What the tests do not cover
 
+- **WebSocket conversations**: `client` sends requests, not frames. A plain request on a WebSocket route gets `426`; test the handler itself by calling it with an event (see [WebSocket](/en/docs/websocket#testing)).
 - **The network**: no port is opened. What only the engine does (reading a request from a socket, time-outs, TLS at your proxy) is not there.
 - **The browser**: an island is tested by its HTML (`response.body`), and its `update` function by calling it; nothing runs JavaScript or WebAssembly.
 - **Several workers**: the tests run on one thread.

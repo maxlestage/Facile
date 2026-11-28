@@ -36,6 +36,12 @@ fn counted(req) = "{kv.incr("counted")}"
 
 fn broken(req) = fail("this handler fails")
 
+## A WebSocket handler: a function of one event, which a test calls like any other.
+fn socket(event) = match event.type
+  :message -> [ws.send("echo: {event.text}")]
+  _ -> []
+end
+
 fn first_notes() = db.insert_all(note.notes [{title: "First"} {title: "Second" pinned: true}])
 
 app("Client")
@@ -52,6 +58,7 @@ app("Client")
   |> on_get("/limited" fn(req) = "ok" [mw.rate_limit(2)])
   |> on_get("/counted" counted)
   |> on_get("/broken" broken)
+  |> on_ws("/socket" socket)
   |> health()
   |> metrics()
   |> middleware(mw.shield())
