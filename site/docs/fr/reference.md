@@ -25,7 +25,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `on_error(app handler)` | Le handler appelé avec la requête et le message d'erreur quand un handler échoue. |
 | `on_start(app function)` | Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). |
 | `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: "..."}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes). |
-| `database(app url)` | La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` l'emporte s'il est défini. |
+| `database(app url)` | La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB : `nuage(app "data")`). `DATABASE_URL` l'emporte s'il est défini. |
 
 ## Exploitation
 
@@ -184,8 +184,33 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.delete_where(query)` | Supprime les lignes d'une requête : combien. |
 | `db.paginate(query page per_page)` | Une page de lignes : `{items page per_page total pages}` (20 par page sauf indication). |
 | `db.transaction(function)` | Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. Quand la base signale un conflit avec une autre transaction (un interblocage, un échec de sérialisation), la fonction est exécutée de nouveau, cinq fois en tout. |
-| `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`. |
+| `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`. |
 | `db.validate(model record)` | Vérifie un enregistrement selon les règles des champs, sans l'écrire. |
+
+## Nuage DB, migrations et données de départ
+
+| Fonction | Effet |
+|---|---|
+| `nuage(app folder)` | Nuage DB comme base de données : dans un dossier du projet pendant le développement (`nuage(app "data")` ; `data` sans dossier), sur un serveur Nuage DB quand `NUAGE_URL` et `NUAGE_TOKEN` sont définis, avec le même code. `NUAGE_URL` l'emporte sur `DATABASE_URL`, qui l'emporte sur le dossier. |
+| `migrations(app migrations)` | Des migrations versionnées : une liste de `migration(...)`, ou le dossier qui en contient une par fichier (`migrations(app "migrations")`). Chacune s'exécute une fois, dans l'ordre de sa version, dans une transaction, au démarrage du serveur (avant que les tables de `models` soient créées ou complétées) et avec `facile db:migrate` ; la table `facile_migrations` retient celles qui sont passées. |
+| `migration(version name steps)` | Une migration : `migration(2 "index_titres" "CREATE INDEX articles_titre ON articles (titre)")`. Une étape est du SQL dans un texte, un modèle (sa table est créée ou complétée), une fonction qui utilise `db` (elle échoue en renvoyant `Err(...)`), un enregistrement avec une étape par base (`{sqlite: "..." postgres: "..." default: "..."}` ; une base sans étape la saute), ou une liste d'étapes. |
+| `seed(app function)` | Une fonction qui remplit la base de ses premières lignes : exécutée par `facile db:seed` seulement, jamais au démarrage du serveur (c'est `on_start`). |
+
+## kv
+
+| Fonction | Effet |
+|---|---|
+| `kv.get(key)` | La valeur gardée sous une clé : `Some(valeur)`, ou `None` s'il n'y en a pas ou qu'elle a expiré. |
+| `kv.set(key value options)` | Garde une valeur (un texte, un nombre, une liste, un enregistrement...) sous une clé. Options : `{ttl: 60}` (elle expire après ce nombre de secondes), `{if_absent: true}` (seulement si la clé n'a pas de valeur : un verrou), `{if_present: true}`, `{keep_ttl: true}`. `true` quand la valeur a été écrite. |
+| `kv.delete(key)` | Supprime une clé ; `true` si elle existait. |
+| `kv.exists(key)` | Si une clé a une valeur. |
+| `kv.incr(key by options)` | Ajoute à un compteur (1, ou `by`) en une étape, et donne sa nouvelle valeur. `{ttl: 60}` est l'expiration d'un compteur que cet appel crée : `kv.incr("visites:{ip}" 1 {ttl: 60})` compte par minute. |
+| `kv.expire(key seconds)` | Fait expirer une clé après ce nombre de secondes ; `true` si la clé existe. |
+| `kv.persist(key)` | Retire l'expiration d'une clé ; `true` si la clé existe. |
+| `kv.ttl(key)` | Les secondes qu'il reste à une clé : `Some(secondes)`, ou `None` sans expiration (ou sans la clé). |
+| `kv.keys(prefix)` | Les clés qui commencent par un préfixe (toutes, sans préfixe), triées. |
+| `kv.clear()` | Supprime toutes les clés ; combien il y en avait. |
+| `kv.remember(key seconds function)` | Un cache en un appel : la valeur gardée sous la clé, ou le résultat de la fonction, gardé ce nombre de secondes (`None` : pour de bon). |
 
 ## Éléments HTML
 

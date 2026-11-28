@@ -132,7 +132,7 @@ pub fn address_of(nuage_url: &str) -> String {
 /// How the database of an address is shown when the server starts: never with a token.
 pub fn describe(address: &str) -> String {
     match address.strip_prefix("nuage://").or_else(|| address.strip_prefix("nuage:")) {
-        Some(folder) => tr(&format!("nuage, local ({folder})"), &format!("nuage, local ({folder})")),
+        Some(folder) => format!("nuage, local ({folder})"),
         None => match http::Address::parse(address) {
             Ok(a) => format!("nuage ({})", a.display()),
             Err(_) => "nuage".to_string(),

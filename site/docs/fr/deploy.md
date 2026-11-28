@@ -1,6 +1,6 @@
 # Déployer
 
-`facile serve` est le serveur de production : il lit `PORT`, lance un worker par cœur (`WEB_CONCURRENCY` pour en choisir le nombre), lit `DATABASE_URL`, et s'arrête proprement sur `SIGTERM`. Le port est `--port`, sinon `PORT`, sinon `settings(app {port: ...})`, sinon 3000.
+`facile serve` est le serveur de production : il lit `PORT`, lance un worker par cœur (`WEB_CONCURRENCY` pour en choisir le nombre), lit `DATABASE_URL` (ou `NUAGE_URL`), et s'arrête proprement sur `SIGTERM`. Sa ligne de démarrage se termine par la base sur laquelle il tourne. Le port est `--port`, sinon `PORT`, sinon `settings(app {port: ...})`, sinon 3000.
 
 ```sh
 facile serve mon-app --port 8080 --workers 4
@@ -43,16 +43,23 @@ web: exec bin/facile serve site
 
 ## Bases de données
 
-`DATABASE_URL` choisit la base au démarrage du serveur ; les tables des modèles sont alors créées, et les colonnes ajoutées aux modèles depuis leur sont ajoutées.
+`DATABASE_URL` choisit la base au démarrage du serveur (`NUAGE_URL`, un serveur ou un dossier [Nuage DB](/docs/nuage), l'emporte) ; les [migrations](/docs/orm#migrations) qui ne sont pas encore passées s'exécutent alors, les tables des modèles sont créées, et les colonnes ajoutées aux modèles depuis leur sont ajoutées, avant le lancement des workers. Pour les exécuter à part (une étape de livraison), `facile db:migrate`.
 
 | Où vous déployez | Base |
 |---|---|
-| une machine ou un conteneur dont le disque reste | `sqlite:///data/app.db`, ou `memory:///data/app.facile` pour une petite application (montez `/data` en volume) |
-| Heroku, Render, Fly.io... (le disque est vidé à chaque démarrage) | un serveur : `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` |
+| une machine ou un conteneur dont le disque reste | `sqlite:///data/app.db`, `NUAGE_URL=/data/nuage` (Nuage DB dans un dossier), ou `memory:///data/app.facile` pour une petite application (montez `/data` en volume) |
+| Heroku, Render, Fly.io... (le disque est vidé à chaque démarrage) | un serveur : `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`, ou un serveur Nuage DB (`NUAGE_URL=https://...` et `NUAGE_TOKEN`) |
 
-Une base dans un fichier (`sqlite://`, `memory://fichier`) appartient à un seul processus serveur : un conteneur, pas plusieurs.
+Une base dans un fichier (`sqlite://`, `memory://fichier`, Nuage DB dans un dossier) appartient à un seul processus serveur : un conteneur, pas plusieurs.
 
-`facile` contient SQLite, PostgreSQL, MySQL/MariaDB et Redis. MongoDB s'ajoute à la compilation, parce que son pilote est gros : dans le `Dockerfile` qu'écrit `facile new`, ajoutez `--features mongodb` à la ligne `cargo install` (ou `cargo build`). Une URL `mongodb://` donnée à un `facile` compilé sans lui arrête le serveur au démarrage, avec la commande pour l'installer.
+Sur Heroku, une phase de livraison exécute les migrations avant que la nouvelle version ne reçoive les requêtes (elles s'exécutent aussi au démarrage du serveur) :
+
+```text
+release: bin/facile db:migrate site
+web: exec bin/facile serve site
+```
+
+`facile` contient SQLite, PostgreSQL, MySQL/MariaDB, Redis et Nuage DB. MongoDB s'ajoute à la compilation, parce que son pilote est gros : dans le `Dockerfile` qu'écrit `facile new`, ajoutez `--features mongodb` à la ligne `cargo install` (ou `cargo build`). Une URL `mongodb://` donnée à un `facile` compilé sans lui arrête le serveur au démarrage, avec la commande pour l'installer.
 
 ## Bilan de santé et métriques
 
@@ -65,6 +72,11 @@ Une base dans un fichier (`sqlite://`, `memory://fichier`) appartient à un seul
 | `PORT` | le port (après `--port` ; avant `settings(app {port: ...})`, puis 3000) |
 | `WEB_CONCURRENCY` | le nombre de workers (un par cœur par défaut) |
 | `DATABASE_URL` | la base : `memory://`, `memory://fichier`, `sqlite://...`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (voir [ORM](/docs/orm)) |
+| `NUAGE_URL` | [Nuage DB](/docs/nuage) : l'adresse d'un serveur (`https://...`), ou un dossier (`data`). L'emporte sur `DATABASE_URL` |
+| `NUAGE_TOKEN` | le jeton de l'application sur le serveur Nuage DB (jamais dans l'adresse) |
+| `NUAGE_BRANCH` | une branche de la base sur le serveur, créée si elle manque (aperçus) |
+| `NUAGE_ENCRYPTION_KEY` | chiffre le dossier de Nuage DB (inutile avec un serveur, qui a la sienne) |
+| `NUAGE_ADMIN_TOKEN` | lu par `facile nuage create` et `facile nuage list` seulement, depuis votre terminal : le jeton de gestion du serveur |
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |
 | `DYNO` | posée par Heroku : l'adresse du client est alors lue auprès de son routeur |
 | `METRICS_TOKEN` | avec `metrics(app)` : le jeton qui lit `/metrics` (`Authorization: Bearer ...`) |

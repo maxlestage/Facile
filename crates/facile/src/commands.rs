@@ -64,8 +64,8 @@ pub fn database(rt: &mut Runtime, what: Db) -> Result<String, String> {
             let all = rt.migration_status()?.len();
             out.push_str(&match (all, ran.len()) {
                 (0, _) => tr(
-                    "the tables of the models are up to date; no migrations to run (`migrations(app [...])` gives some)\n",
-                    "les tables des modèles sont à jour ; pas de migrations à exécuter (`migrations(app [...])` en donne)\n",
+                    "no migrations to run (`migrations(app [...])` gives some); the tables of the models are up to date\n",
+                    "pas de migrations à exécuter (`migrations(app [...])` en donne) ; les tables des modèles sont à jour\n",
                 ),
                 (all, 0) => tr(
                     &format!("nothing to migrate: the {} have run\n", count(all, "migration", "migrations")),

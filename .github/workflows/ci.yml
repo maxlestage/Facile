@@ -57,10 +57,23 @@ jobs:
       - name: MongoDB, which is only compiled when asked
         run: |
           cargo clippy -p facile --all-targets --features mongodb -- -D warnings
-          cargo test -p facile --features mongodb --test orm
+          cargo test -p facile --features mongodb --test orm --test store
           cargo test -p facile --features mongodb --lib mongo
         env:
           FACILE_TEST_MONGODB: mongodb://127.0.0.1:27017/facile_test
+      - name: A Nuage DB server, on which the same tests run
+        run: |
+          cargo install --locked --git https://github.com/maxlestage/Nuage --rev 9f8ee07c4c03fd6288c879f0e2df7206274fc53a nuage --no-default-features --features server --root "$RUNNER_TEMP/nuage"
+          PORT=18431 NUAGE_BIND=127.0.0.1 NUAGE_DATA_DIR="$RUNNER_TEMP/nuage-data" \
+            NUAGE_ADMIN_TOKEN="$FACILE_TEST_NUAGE_ADMIN" NUAGE_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            "$RUNNER_TEMP/nuage/bin/nuage" &
+          for i in $(seq 1 50); do curl -fs "$FACILE_TEST_NUAGE/api/health" && break; sleep 0.2; done
+          cargo test -p facile --test orm --test store
+        env:
+          # The token of the server's first application, which the tests then use.
+          NUAGE_TOKEN: facile-test-token
+          FACILE_TEST_NUAGE: http://127.0.0.1:18431
+          FACILE_TEST_NUAGE_ADMIN: facile-admin-0123456789abcdef0123456789abcdef
       - name: The WebAssembly of the browser builds
         run: cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm
       - name: The site and the examples pass the checker

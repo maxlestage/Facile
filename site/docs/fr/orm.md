@@ -11,8 +11,9 @@ L'ORM de Facile décrit les données avec des **modèles**, les cherche avec des
 | `mysql://user:mdp@hote/base`, `mariadb://...` | MySQL et MariaDB | oui |
 | `redis://hote:6379`, `rediss://...` | Redis | oui |
 | `mongodb://hote/base`, `mongodb+srv://...` | MongoDB | avec la fonctionnalité `mongodb` |
+| `nuage(app "data")`, `NUAGE_URL=https://...` | [Nuage DB](/docs/nuage) : un dossier du projet, ou un serveur Nuage DB | oui |
 
-L'URL vient de la variable `DATABASE_URL`, ou de `database(app "sqlite://app.db")`. Si l'URL est fausse ou si le serveur ne répond pas, l'application ne démarre pas, et dit pourquoi. Voir [Choisir la base](#choisir-la-base) pour savoir laquelle prendre, et ce que chacune demande.
+L'URL vient de la variable `DATABASE_URL`, ou de `database(app "sqlite://app.db")` ; `NUAGE_URL` (un serveur Nuage DB, ou un dossier) l'emporte sur les deux. Si l'URL est fausse ou si le serveur ne répond pas, l'application ne démarre pas, et dit pourquoi. Voir [Choisir la base](#choisir-la-base) pour savoir laquelle prendre, et ce que chacune demande.
 
 ## Modèles
 
@@ -165,7 +166,7 @@ db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? AND fait = 
 # Ok([{statut: "ouverte", n: 4}, ...]) ou Err(message)
 ```
 
-Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases SQL (SQLite, PostgreSQL, MySQL) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
+Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases qui lisent du SQL (SQLite, PostgreSQL, MySQL, Nuage DB) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
 
 ## Une API REST en une ligne
 
@@ -192,6 +193,126 @@ app("API") |> resource("/api/taches" taches)
 
 `resource(app chemin modele [:list :show])` ne garde que certaines actions. Les middlewares de l'application s'appliquent aussi à ces routes ; pour garder une API, montez-la : `mount(app "/api" api)` avec `middleware(api mw.bearer(jeton))`.
 
+## Migrations
+
+**Les tables se créent toutes seules** à partir des modèles. Ce que les modèles ne savent pas dire (remplir une nouvelle colonne, déplacer ou nettoyer des données, un index écrit à la main, du SQL à vous) va dans des migrations versionnées :
+
+```rythme
+app("Blog")
+  |> models([articles])
+  |> migrations([
+    migration(1 "creer_articles" articles)
+    migration(2 "premiers_articles" fn() = db.insert(articles {titre: "Bonjour"}))
+    migration(3 "remplir_slug" [articles fn() = db.update_where(articles |> where(:slug None) {slug: "a-venir"})])
+    migration(4 "index_titres" "CREATE INDEX articles_titre ON articles (titre)")
+  ])
+```
+
+Chaque migration s'exécute **une fois**, dans l'ordre de sa version, dans une **transaction**, au démarrage du serveur et avec `facile db:migrate`. La table `facile_migrations` retient celles qui sont passées, sur n'importe quelle base. Une migration qui échoue ne garde rien de ce qu'elle a écrit et arrête le démarrage, avec sa version, son nom et ce qui n'a pas marché ; celles d'avant restent.
+
+Au démarrage du serveur, les migrations passent d'abord, puis les tables de `models` sont créées ou complétées, puis `on_start` s'exécute. Une migration qui a besoin d'une table, ou d'une colonne qu'un modèle vient de recevoir, commence donc par ce modèle comme étape (`remplir_slug` ci-dessus) : la table du modèle est alors créée, ou reçoit les colonnes qui lui manquent, telle que le modèle est aujourd'hui.
+
+Une étape de `migration(version nom étapes)` est :
+
+| Étape | Effet |
+|---|---|
+| un texte | du SQL, exécuté comme `db.sql` l'exécute (une instruction par texte) |
+| un modèle | sa table est créée, ou reçoit les colonnes qui lui manquent |
+| une fonction | appelée sans argument ; elle utilise `db` et échoue en renvoyant `Err(...)` (ou en s'arrêtant sur une erreur) |
+| un enregistrement | une étape par base : `{sqlite: "..." postgres: "..." default: fn() = ...}` |
+| une liste | plusieurs étapes, dans l'ordre |
+
+Un enregistrement nomme les bases comme `health` (`memory`, `sqlite`, `postgres`, `mysql`, `redis`, `mongodb`, `nuage`) ; la base utilisée prend son étape, ou celle de `default`, et n'a rien à faire quand il n'y a ni l'une ni l'autre. Du SQL dans un simple texte vaut pour les bases qui le lisent : sur `memory://`, Redis ou MongoDB il échoue, écrivez donc ces étapes en fonctions ou en enregistrements.
+
+```rythme
+migration(5 "pas_de_vues_vides" {
+  postgres: "UPDATE articles SET vues = 0 WHERE vues IS NULL"
+  mysql: "UPDATE articles SET vues = 0 WHERE vues IS NULL"
+  default: fn() = db.update_where(articles |> where(:vues None) {vues: 0})
+})
+```
+
+Les migrations passent aussi sur une base neuve et vide, où une étape de modèle crée la table telle que le modèle est aujourd'hui : écrivez celles qui changent des données de façon qu'elles n'y aient rien à faire. MySQL garde aussitôt une instruction qui change une table (`CREATE`, `ALTER`), quelle que soit la transaction : c'est sa règle, pas celle de Facile.
+
+**Une migration par fichier** : `migrations(app "migrations")` lit chaque fichier `.ry` du dossier `migrations`, dans l'ordre de leurs noms ; chaque fichier se termine par sa `migration(...)`. Ajouter une migration, c'est ajouter un fichier :
+
+```rythme
+# migrations/0004_index_titres.ry
+migration(4 "index_titres" "CREATE INDEX articles_titre ON articles (titre)")
+```
+
+Un fichier qui a besoin d'un modèle utilise le fichier qui le définit (`use "../modeles.ry" as modeles`, puis `modeles.articles`). Deux migrations de même version sont refusées au chargement de l'application, et `facile check` le dit.
+
+```sh
+facile db:status       # chaque migration : passée (et quand) ou en attente
+facile db:migrate      # exécute celles qui ne sont pas encore passées
+```
+
+## Données de départ
+
+`seed(app fonction)` donne à l'application ses premières lignes. Les fonctions s'exécutent avec `facile db:seed`, dans l'ordre où elles ont été données, et **jamais au démarrage du serveur** (ça, c'est `on_start`) :
+
+```rythme
+fn exemples()
+  db.insert(articles {titre: "Bonjour" slug: "bonjour"})?
+  db.insert(articles {titre: "Deuxième article" slug: "deuxieme"})?
+  Ok("deux articles")
+end
+
+app("Blog") |> models([articles]) |> seed(exemples)
+```
+
+```sh
+facile db:seed         # les migrations et les tables d'abord, puis les données de départ
+```
+
+Une fonction qui renvoie `Err(...)` arrête la commande, avec ce qu'elle a dit. Lancée deux fois, elle écrit deux fois : vérifiez d'abord (`db.count(articles) == 0`) dans celle qui ne le doit pas.
+
+## Le stockage clé-valeur
+
+À côté de ses tables, une application a un **stockage clé-valeur** : un cache, des compteurs, des verrous, des choses qui expirent. Rien à déclarer :
+
+```rythme
+fn tableau_de_bord(req)
+  # Un cache en un appel : lu, ou calculé et gardé cinq minutes.
+  total = kv.remember("commandes:total" 300 fn() = db.count(commandes))
+  # Un compteur avec sa fenêtre : une limite de débit en une étape.
+  ip = req.ip()
+  visites = kv.incr("visites:{ip}" 1 {ttl: 60})
+  # Un worker à la fois : un verrou qui se libère seul après 30 secondes.
+  if kv.set("verrou:rapport" "moi" {if_absent: true ttl: 30}) then do
+    # ... le travail ...
+    kv.delete("verrou:rapport")
+  end else ()
+  "{total} commandes, {visites} requêtes de votre part cette minute"
+end
+```
+
+| Appel | Effet |
+|---|---|
+| `kv.get(clé)` | `Some(valeur)`, ou `None` s'il n'y en a pas ou qu'elle a expiré |
+| `kv.set(clé valeur options)` | garde une valeur ; `true` quand elle a été écrite. Options : `{ttl: 60}` (en secondes ; `0.5` vaut une demi-seconde), `{if_absent: true}`, `{if_present: true}`, `{keep_ttl: true}` |
+| `kv.delete(clé)`, `kv.exists(clé)` | `true` si la clé existait, si elle existe |
+| `kv.incr(clé by options)` | ajoute 1 (ou `by`) et donne la nouvelle valeur, en une étape ; `{ttl: 60}` est l'expiration d'un compteur que cet appel crée |
+| `kv.expire(clé secondes)`, `kv.persist(clé)` | pose, retire l'expiration ; `true` si la clé existe |
+| `kv.ttl(clé)` | `Some(secondes)` restantes, `None` sans expiration (ou sans la clé) |
+| `kv.keys(préfixe)` | les clés qui commencent par le préfixe (toutes, sans préfixe), triées |
+| `kv.clear()` | supprime toutes les clés ; combien il y en avait |
+| `kv.remember(clé secondes fonction)` | la valeur gardée sous la clé, ou le résultat de la fonction, gardé ensuite ce temps-là (`None` : pour de bon) |
+
+Une valeur est un texte, un nombre, un booléen, une liste ou un enregistrement : elle est gardée en JSON et revient telle qu'elle a été écrite. Une clé est un texte de 1 à 512 octets. `kv.incr` et `kv.set` avec `if_absent` se décident en une étape même quand plusieurs workers, ou plusieurs serveurs, demandent en même temps : un seul obtient le verrou, aucun compte n'est perdu. Une réponse qui a lu ou écrit le stockage n'est jamais gardée par le cache des réponses pures.
+
+Où vivent les clés dépend de la base :
+
+| Base | Stockage | Partagé par | Un redémarrage |
+|---|---|---|---|
+| un serveur Nuage DB | le stockage de l'application sur le serveur | toutes les instances de l'application | le vide, sauf si le serveur le garde dans sa base (`NUAGE_KV_STORAGE=database`) |
+| Redis | Redis lui-même, sous `facile:kv:` (le `?prefix=` de l'adresse) | toutes les instances | garde ce que Redis garde |
+| `memory://`, `memory://fichier` | la mémoire du serveur | ses workers | le vide |
+| SQLite, PostgreSQL, MySQL, MongoDB, Nuage DB dans un dossier | une table, `facile_kv`, créée au premier appel | tout ce qui partage la base | le garde |
+
+Dans une table, le stockage fait partie de la base : une clé écrite dans un `db.transaction` annulé est annulée avec lui, et les clés expirées sont retirées de temps en temps par les écritures. Les requêtes qui écrivent la même clé au même moment y passent chacune à leur tour, en réessayant l'une après l'autre : c'est bien pour des verrous, des caches et les compteurs d'un visiteur ; un compteur que tout le site incrémente à chaque requête est mieux gardé dans Redis ou sur un serveur Nuage DB. Les autres stockages sont à part des transactions. Depuis Rust, le même stockage est `facile::kv` (`get`, `set_with`, `set_if_absent`, `incr`, `expire`, `ttl`, `keys`...).
+
 ## Choisir la base
 
 | Prenez | Quand |
@@ -203,8 +324,9 @@ app("API") |> resource("/api/taches" taches)
 | `mysql://...`, `mariadb://...` | votre hébergeur ou votre entreprise fait tourner MySQL ou MariaDB |
 | `redis://...` | des sessions, des caches, des files, des tables de taille modeste qui doivent être rapides |
 | `mongodb://...` | vos données vivent déjà dans MongoDB |
+| `nuage(app "data")` et `NUAGE_URL` | rien à installer pour développer, un serveur Nuage DB avec sauvegardes, branches et console en production ([Nuage DB](/docs/nuage)) |
 
-Tout ce que décrit cette page fonctionne sur chacune : modèles, colonnes ajoutées, validation, `unique`, relations, agrégats, pages, transactions avec points de sauvegarde, `resource`. `db.sql` demande une base SQL.
+Tout ce que décrit cette page fonctionne sur chacune : modèles, colonnes ajoutées, validation, `unique`, relations, agrégats, pages, transactions avec points de sauvegarde, `resource`, migrations, données de départ, stockage clé-valeur. `db.sql` demande une base qui lit du SQL.
 
 ### La base en mémoire gardée dans un fichier
 

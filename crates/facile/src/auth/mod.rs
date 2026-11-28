@@ -227,6 +227,15 @@ pub fn start(first: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Creates or completes the table of the accounts, when the application
+/// has some: what the start does once, for `facile db:migrate` and `facile db:seed`.
+pub fn migrate() -> Result<(), String> {
+    if CONFIG.with(|c| c.borrow().is_some()) {
+        users::migrate()?;
+    }
+    Ok(())
+}
+
 /// What is said to an application that uses accounts without having added them.
 pub fn missing() -> String {
     tr(

@@ -307,10 +307,32 @@ impl Entry {
     }
 }
 
-/// How many times a write that lost against another worker's is tried again.
-const TRIES: usize = 16;
+/// How many times a write that lost against another worker's is tried
+/// again: about a second in all, with the waits in between.
+const TRIES: u32 = 64;
 
+/// A write lost against another worker's (the row changed between its
+/// reading and its writing): a short wait before it is tried again, longer
+/// each time and not the same for two workers, so that they stop meeting.
+fn wait(attempt: u32) {
+    if attempt < 2 {
+        return;
+    }
+    let most = 1u64 << attempt.min(5);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos() as u64).unwrap_or(0);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&std::thread::current().id(), &mut h);
+    let turn = nanos ^ std::hash::Hasher::finish(&h);
+    std::thread::sleep(std::time::Duration::from_micros(turn % (most * 1000 + 1)));
+}
+
+/// What is said after the last try. Inside a transaction, the database may
+/// show it the rows as they were when it started: the transaction is one
+/// that can run again (see [`orm::transaction`]).
 fn lost(key: &str) -> String {
+    if orm::in_transaction() {
+        orm::note_conflict();
+    }
     tr(
         &format!("the key `{key}` kept being written by others: try again"),
         &format!("la clé `{key}` n'a pas cessé d'être écrite par d'autres : réessayez"),
@@ -415,7 +437,8 @@ fn wrote(m: &Model, now: u64) {
 }
 
 fn table_set(m: &Model, key: &str, value: &str, how: &Set) -> Result<bool, String> {
-    for _ in 0..TRIES {
+    for attempt in 0..TRIES {
+        wait(attempt);
         let now = now_ms();
         let found = entry(m, key)?;
         let live = found.as_ref().filter(|e| e.live(now));
@@ -444,7 +467,8 @@ fn table_set(m: &Model, key: &str, value: &str, how: &Set) -> Result<bool, Strin
 }
 
 fn table_incr(m: &Model, key: &str, by: i64, ttl_ms: Option<u64>) -> Result<i64, String> {
-    for _ in 0..TRIES {
+    for attempt in 0..TRIES {
+        wait(attempt);
         let now = now_ms();
         let found = entry(m, key)?;
         let (value, expires) = match found.as_ref().filter(|e| e.live(now)) {

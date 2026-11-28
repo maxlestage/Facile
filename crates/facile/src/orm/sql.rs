@@ -1,13 +1,16 @@
 //! SQLite, PostgreSQL and MySQL: the same queries, written in their SQL
 //! (Nuage DB, in its own module, writes its statements with the same functions).
 
+#[cfg(feature = "sqlite")]
 use std::path::Path;
 
 use facile_core::util::tr;
 
 use super::model::{Field, Kind, Model};
 use super::query::{quote_of, write_order_limit, write_where, Dialect, Query, Sql};
-use super::{Backend, Cell, Row};
+use super::Cell;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+use super::{Backend, Row};
 
 /// The longest text MySQL lets a unique or indexed column hold when the field says no `max`.
 const MYSQL_KEY_TEXT: usize = 255;
@@ -265,6 +268,7 @@ pub(super) fn message(e: String) -> String {
 }
 
 /// `BEGIN`, or the savepoint of a transaction inside another.
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 fn begin_sql(depth: usize) -> String {
     if depth == 0 {
         "BEGIN".to_string()
@@ -274,6 +278,7 @@ fn begin_sql(depth: usize) -> String {
 }
 
 /// What ends the transaction or the savepoint of this depth.
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 fn finish_sql(depth: usize, commit: bool) -> Vec<String> {
     match (depth, commit) {
         (0, true) => vec!["COMMIT".to_string()],
@@ -284,6 +289,7 @@ fn finish_sql(depth: usize, commit: bool) -> Vec<String> {
 }
 
 /// A number a database gave as text (the SUM of integers, in PostgreSQL and MySQL).
+#[cfg(any(feature = "postgres", feature = "mysql"))]
 fn number(t: String) -> Cell {
     t.parse::<i64>().map(Cell::Int).or_else(|_| t.parse::<f64>().map(Cell::Float)).unwrap_or(Cell::Text(t))
 }

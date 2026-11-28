@@ -11,8 +11,9 @@ Facile's ORM describes data with **models**, looks for it with **queries** that 
 | `mysql://user:pass@host/db`, `mariadb://...` | MySQL and MariaDB | yes |
 | `redis://host:6379`, `rediss://...` | Redis | yes |
 | `mongodb://host/db`, `mongodb+srv://...` | MongoDB | with the feature `mongodb` |
+| `nuage(app "data")`, `NUAGE_URL=https://...` | [Nuage DB](/en/docs/nuage): a folder of the project, or a Nuage DB server | yes |
 
-The URL comes from the `DATABASE_URL` variable, or from `database(app "sqlite://app.db")`. If the URL is wrong or the server cannot be reached, the application does not start, and says why. See [Choosing the database](#choosing-the-database) for which one to take, and what each one needs.
+The URL comes from the `DATABASE_URL` variable, or from `database(app "sqlite://app.db")`; `NUAGE_URL` (a Nuage DB server, or a folder) wins over both. If the URL is wrong or the server cannot be reached, the application does not start, and says why. See [Choosing the database](#choosing-the-database) for which one to take, and what each one needs.
 
 ## Models
 
@@ -165,7 +166,7 @@ db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? AND done = ?
 # Ok([{status: "open", n: 4}, ...]) or Err(message)
 ```
 
-The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the SQL databases (SQLite, PostgreSQL, MySQL); with the others it gives `Err(message)`. Put a comma between the text and the list: a list right after a text would take a character out of it.
+The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the databases that read SQL (SQLite, PostgreSQL, MySQL, Nuage DB); with the others it gives `Err(message)`. Put a comma between the text and the list: a list right after a text would take a character out of it.
 
 ## A REST API in one line
 
@@ -192,6 +193,126 @@ app("API") |> resource("/api/tasks" tasks)
 
 `resource(app path model [:list :show])` keeps only some actions. The middlewares of the application apply to these routes too; to guard an API, mount it: `mount(app "/api" api)` with `middleware(api mw.bearer(token))`.
 
+## Migrations
+
+**Tables make themselves** from the models. What the models cannot say (filling a new column, moving or cleaning data, an index written by hand, SQL of your own) goes in versioned migrations:
+
+```rythme
+app("Blog")
+  |> models([posts])
+  |> migrations([
+    migration(1 "create_posts" posts)
+    migration(2 "first_posts" fn() = db.insert(posts {title: "Hello"}))
+    migration(3 "fill_slug" [posts fn() = db.update_where(posts |> where(:slug None) {slug: "to-come"})])
+    migration(4 "index_titles" "CREATE INDEX posts_title ON posts (title)")
+  ])
+```
+
+Each migration runs **once**, in the order of its version, in a **transaction**, when the server starts and with `facile db:migrate`. The table `facile_migrations` remembers the ones that ran, on whichever database the application uses. A migration that fails keeps nothing of what it wrote and stops the start, with its version, its name and what went wrong; the ones before it stay.
+
+When the server starts, the migrations run first, then the tables of `models` are made or completed, then `on_start` runs. So a migration that needs a table, or a column a model just got, starts with that model as a step (`fill_slug` above): the model's table is then made, or given the columns it lacks, as the model is today.
+
+A step of `migration(version name steps)` is:
+
+| Step | Effect |
+|---|---|
+| a text | SQL, run as `db.sql` runs it (one statement per text) |
+| a model | its table is made, or given the columns it lacks |
+| a function | called without arguments; it uses `db` and fails by returning `Err(...)` (or by stopping on an error) |
+| a record | a step for each database: `{sqlite: "..." postgres: "..." default: fn() = ...}` |
+| a list | several steps, in order |
+
+A record names the databases as `health` does (`memory`, `sqlite`, `postgres`, `mysql`, `redis`, `mongodb`, `nuage`); the database in use takes its step, or the one of `default`, and has nothing to do when there is neither. SQL in a plain text is for the databases that read it: on `memory://`, Redis or MongoDB it fails, so write those steps as functions or as records.
+
+```rythme
+migration(5 "no_empty_views" {
+  postgres: "UPDATE posts SET views = 0 WHERE views IS NULL"
+  mysql: "UPDATE posts SET views = 0 WHERE views IS NULL"
+  default: fn() = db.update_where(posts |> where(:views None) {views: 0})
+})
+```
+
+Migrations run on a new, empty database too, where a model step makes the table as the model is today: write the ones that change data so that they have nothing to do there. MySQL keeps a statement that changes a table (`CREATE`, `ALTER`) at once, whatever the transaction: its rule, not Facile's.
+
+**One migration per file**: `migrations(app "migrations")` reads every `.ry` file of the folder `migrations`, in the order of their names; each file ends with its `migration(...)`. Adding a migration is adding a file:
+
+```rythme
+# migrations/0004_index_titles.ry
+migration(4 "index_titles" "CREATE INDEX posts_title ON posts (title)")
+```
+
+A file that needs a model uses the file that defines it (`use "../models.ry" as models`, then `models.posts`). Two migrations with the same version are refused when the application loads, and `facile check` says it.
+
+```sh
+facile db:status       # each migration: applied (and when) or pending
+facile db:migrate      # runs the ones that have not run yet
+```
+
+## Seeds
+
+`seed(app function)` gives the application rows to start with. The functions run with `facile db:seed`, in the order they were given, and **never when the server starts** (that is `on_start`):
+
+```rythme
+fn examples()
+  db.insert(posts {title: "Hello" slug: "hello"})?
+  db.insert(posts {title: "Second post" slug: "second"})?
+  Ok("two posts")
+end
+
+app("Blog") |> models([posts]) |> seed(examples)
+```
+
+```sh
+facile db:seed         # the migrations and the tables first, then the seeds
+```
+
+A seed that returns `Err(...)` stops the command, with what it said. Run twice, it writes twice: check first (`db.count(posts) == 0`) in a seed that must not.
+
+## The key-value store
+
+Next to its tables, an application has a **key-value store**: a cache, counters, locks, things that expire. Nothing to declare:
+
+```rythme
+fn dashboard(req)
+  # A cache in one call: read, or computed and kept five minutes.
+  total = kv.remember("orders:total" 300 fn() = db.count(orders))
+  # A counter with its window: a rate limit in one step.
+  ip = req.ip()
+  hits = kv.incr("hits:{ip}" 1 {ttl: 60})
+  # One worker at a time: a lock that frees itself after 30 seconds.
+  if kv.set("lock:report" "me" {if_absent: true ttl: 30}) then do
+    # ... the work ...
+    kv.delete("lock:report")
+  end else ()
+  "{total} orders, {hits} requests from you this minute"
+end
+```
+
+| Call | Effect |
+|---|---|
+| `kv.get(key)` | `Some(value)`, or `None` when there is none or it expired |
+| `kv.set(key value options)` | keeps a value; `true` when it was written. Options: `{ttl: 60}` (seconds; `0.5` is half a second), `{if_absent: true}`, `{if_present: true}`, `{keep_ttl: true}` |
+| `kv.delete(key)`, `kv.exists(key)` | `true` if the key existed, if it exists |
+| `kv.incr(key by options)` | adds 1 (or `by`) and gives the new value, in one step; `{ttl: 60}` is the expiry of a counter this call creates |
+| `kv.expire(key seconds)`, `kv.persist(key)` | sets, removes the expiry; `true` if the key exists |
+| `kv.ttl(key)` | `Some(seconds)` left, `None` without an expiry (or without the key) |
+| `kv.keys(prefix)` | the keys that start with the prefix (all of them without one), sorted |
+| `kv.clear()` | deletes every key; how many there were |
+| `kv.remember(key seconds function)` | the value kept under the key, or the result of the function, then kept that long (`None`: for good) |
+
+A value is a text, a number, a boolean, a list or a record: it is kept as JSON and comes back as it was written. A key is a text of 1 to 512 bytes. `kv.incr` and `kv.set` with `if_absent` are decided in one step even when several workers, or several servers, ask at once: one of them gets the lock, no count is lost. A response that read or wrote the store is never kept by the cache of pure responses.
+
+Where the keys live depends on the database:
+
+| Database | Store | Shared by | A restart |
+|---|---|---|---|
+| a Nuage DB server | the application's store on the server | every instance of the application | empties it, unless the server keeps it in its database (`NUAGE_KV_STORAGE=database`) |
+| Redis | Redis itself, under `facile:kv:` (the `?prefix=` of the address) | every instance | keeps what Redis keeps |
+| `memory://`, `memory://file` | the memory of the server | its workers | empties it |
+| SQLite, PostgreSQL, MySQL, MongoDB, Nuage DB in a folder | a table, `facile_kv`, made at the first call | everything that shares the database | keeps it |
+
+In a table, the store is part of the database: a key written inside a `db.transaction` that is undone is undone with it, and expired keys are removed now and then by the writes. Requests that write the same key at the same moment take turns there, each trying again after the other: right for locks, caches and counters of one visitor; a counter the whole site adds to on every request is better kept in Redis or on a Nuage DB server. The other stores are apart from transactions. From Rust, the same store is `facile::kv` (`get`, `set_with`, `set_if_absent`, `incr`, `expire`, `ttl`, `keys`...).
+
 ## Choosing the database
 
 | Take | When |
@@ -203,8 +324,9 @@ app("API") |> resource("/api/tasks" tasks)
 | `mysql://...`, `mariadb://...` | your host or your company runs MySQL or MariaDB |
 | `redis://...` | sessions, caches, queues, tables of a modest size that must be fast |
 | `mongodb://...` | your data already lives in MongoDB |
+| `nuage(app "data")` and `NUAGE_URL` | nothing to install while you develop, a Nuage DB server with backups, branches and a console in production ([Nuage DB](/en/docs/nuage)) |
 
-Every feature of this page works on each of them: models, added columns, validation, `unique`, relations, aggregates, pages, transactions with savepoints, `resource`. `db.sql` needs an SQL database.
+Every feature of this page works on each of them: models, added columns, validation, `unique`, relations, aggregates, pages, transactions with savepoints, `resource`, migrations, seeds, the key-value store. `db.sql` needs a database that reads SQL.
 
 ### The in-memory database kept in a file
 

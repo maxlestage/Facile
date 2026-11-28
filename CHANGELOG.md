@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+Nuage DB, a key-value store, versioned migrations and seeds, to do what
+Paquets does:
+
+- **Nuage DB**: `app("Blog") |> nuage("data")` keeps the database in the
+  folder `data/` of the project while you develop (Nuage DB's engine, inside
+  `facile`: nothing to install), and on a Nuage DB server in production when
+  `NUAGE_URL` and `NUAGE_TOKEN` are set, with the same code. `NUAGE_URL`
+  (a server's address, or a folder) wins over `DATABASE_URL`, which wins
+  over the folder; `NUAGE_BRANCH` runs the application on a branch of the
+  database, made if it is missing (previews). Models, added columns,
+  validation, `unique`, relations, aggregates, pages, transactions,
+  `resource` and `db.sql` work on it; `health` answers `"kind": "nuage"`.
+  The token is never part of an address nor of a message. The engine is the
+  default feature `nuage` (pure Rust, no asynchronous runtime); a server is
+  reached without it.
+- **`facile nuage create [NAME]`** makes the application's database on a
+  Nuage DB server (`NUAGE_URL`, and `NUAGE_ADMIN_TOKEN` from your terminal)
+  and writes `NUAGE_URL` and `NUAGE_TOKEN` in `.env` (`--print` shows them);
+  `facile nuage list` lists the applications of the server.
+- **A key-value store**: `kv.get(key)`, `kv.set(key value {ttl: 60})`
+  (`{if_absent: true}` for a lock, `{if_present: true}`, `{keep_ttl:
+  true}`), `kv.delete`, `kv.exists`, `kv.incr(key by {ttl: 60})` (a counter
+  and its window in one step), `kv.expire`, `kv.persist`, `kv.ttl`,
+  `kv.keys(prefix)`, `kv.clear()` and `kv.remember(key seconds function)`
+  (a cache in one call). Values are texts, numbers, lists, records. The
+  keys live in the application's store on a Nuage DB server, in Redis
+  itself with `redis://`, in the server's memory with `memory://`, and in a
+  table, `facile_kv`, with the other databases: the same calls answer the
+  same everywhere, counters and locks hold between workers. What reads the
+  store is never kept by the cache of pure responses. From Rust:
+  `facile::kv`.
+- **Versioned migrations**: `migrations(app [migration(1 "create_posts"
+  posts) migration(2 "index_titles" "CREATE INDEX posts_title ON posts
+  (title)")])`.
+  A step is SQL in a text, a model (its table is made or completed), a
+  function that uses `db`, a record with a step for each database
+  (`{sqlite: "..." postgres: "..." default: fn() = ...}`) or a list of
+  steps. Each migration runs once, in the order of its version, in a
+  transaction, when the server starts (before the tables of `models` are
+  made or completed) and with `facile db:migrate`; the
+  table `facile_migrations` remembers them on every database. One that
+  fails keeps nothing and stops the start. `migrations(app "migrations")`
+  reads one migration per file from a folder. `facile db:status` lists
+  them, applied or pending.
+- **Seeds**: `seed(app function)`, run by `facile db:seed` only, never when
+  the server starts.
+- The startup line of `facile serve` and `facile dev` ends with the
+  database the application runs on (`sqlite`, `nuage, local (data)`,
+  `nuage (https://...)`): never an address with a password or a token.
+
 More databases, and more to ask of them, to do what Paquets does:
 
 - **MySQL and MariaDB**: `DATABASE_URL=mysql://user:password@host/base` (or

@@ -47,7 +47,7 @@ Rythme compiled to WebAssembly, and a security shield in front of every request.
 | ⚡ **As fast as Vitesse** | One thread per core, epoll, pipelining, no lock and no allocation on the way of a request. On Vitesse's own benchmark, Facile and Vitesse are neck and neck, far ahead of actix-web and axum (see below). |
 | ♻️ **The cache of purity** | Rythme is purely functional: a response that only reads its path is kept and given again for ~70 ns of CPU, with nothing to configure. Facile watches what the handler reads (headers, database, clock, files) and only keeps what is safe. |
 | 🧅 **Middlewares** | In Rythme (`fn(req next)`), or native in Rust with `mw`: WAF, robots, security headers and CSP, CSRF, CORS, rate limits, Basic/Bearer, idempotency keys, gzip, request ids, logs. For the whole application, a group (`mount`) or one route. |
-| 🗄️ **An ORM that does it all** | Models, composable queries, validation, relations (`include`), aggregates, pages, transactions (savepoints), hand-written SQL, automatic migrations, a REST API in one line. In memory (kept in a file if you wish), SQLite, PostgreSQL, MySQL/MariaDB, Redis or MongoDB: the database is a URL. |
+| 🗄️ **An ORM that does it all** | Models, composable queries, validation, relations (`include`), aggregates, pages, transactions (savepoints), hand-written SQL, automatic and versioned migrations, seeds, a key-value store (`kv`), a REST API in one line. In memory (kept in a file if you wish), SQLite, PostgreSQL, MySQL/MariaDB, Redis, MongoDB or Nuage DB (a folder while you develop, a server in production): the database is a URL. |
 | 🏝️ **A WebAssembly front end** | Components are written in Rythme (`init`, `update`, `view`, effects) and run in the browser. The server sends their first view as HTML; only what changes is written again. |
 | 🔎 **Pages and SEO** | `page({...})` writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` renders documentation, with Rythme code colored. |
 | 📈 **Operations** | `health()`, `metrics()` (Prometheus) and `api_docs()` (OpenAPI 3.1 and Swagger UI, from your routes and models) are one line each; `pwa()` makes the application installable and usable offline; pages get a built-in theme, view transitions and prefetching, under a Content-Security-Policy that allows exactly what they write. |
@@ -67,12 +67,14 @@ cd my-app && facile dev
 |---|---|
 | `facile new NAME` | a whole application, ready to deploy |
 | `facile dev` | serves with live reload and detailed errors |
-| `facile serve` | serves for production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL`) |
+| `facile serve` | serves for production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` or `NUAGE_URL`) |
 | `facile check` | checks the whole application, without running it |
 | `facile routes` | lists the routes |
+| `facile db:migrate`, `db:status`, `db:seed` | runs the migrations that have not run yet, lists them, runs the seeds |
+| `facile nuage create` | makes the application's database on a Nuage DB server |
 | `facile reference` | every function of Facile, as Markdown |
 
-The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [authentication](site/docs/en/authentication.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
+The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [authentication](site/docs/en/authentication.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
 
 ## Performance
 
@@ -110,10 +112,11 @@ them): no request waits for another thread. The WebAssembly is built by
 ## Working on Facile
 
 ```sh
-cargo test                                   # engine, ORM (memory, SQLite), test applications
+cargo test                                   # engine, ORM (memory, SQLite, Nuage DB in a folder), test applications
 FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # on PostgreSQL too
 FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL or MariaDB, Redis
-FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm
+FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store
+FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=dev-token cargo test --test orm --test store   # a Nuage DB server
 scripts/build-wasm.sh                        # after a change on the browser side
 node tests/browser/islands.cjs http://localhost:3300         # the islands in Chromium (Playwright)
 facile dev site                              # the site, http://localhost:3000

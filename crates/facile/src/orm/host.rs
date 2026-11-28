@@ -1311,8 +1311,8 @@ pub static DB: &[Builtin] = &[
         1,
         2,
         db_sql,
-        "SQL written by hand (SQLite, PostgreSQL, MySQL), with `?` for the parameters: `Ok(records)` or `Err(message)`.",
-        "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`."
+        "SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` or `Err(message)`.",
+        "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`."
     ),
     host!(
         "validate",

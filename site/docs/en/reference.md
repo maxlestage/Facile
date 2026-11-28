@@ -25,7 +25,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `on_error(app handler)` | The handler called with the request and the error message when a handler fails. |
 | `on_start(app function)` | A function called once when the server starts (to fill a database, say). |
 | `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page), `{secret: "..."}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds). |
-| `database(app url)` | The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` wins when it is set. |
+| `database(app url)` | The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB: `nuage(app "data")`). `DATABASE_URL` wins when it is set. |
 
 ## Operations
 
@@ -184,8 +184,33 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.delete_where(query)` | Deletes the rows of a query: how many. |
 | `db.paginate(query page per_page)` | A page of rows: `{items page per_page total pages}` (20 per page unless given). |
 | `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all. |
-| `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL), with `?` for the parameters: `Ok(records)` or `Err(message)`. |
+| `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` or `Err(message)`. |
 | `db.validate(model record)` | Checks a record by the rules of the fields, without writing it. |
+
+## Nuage DB, migrations and seeds
+
+| Function | Effect |
+|---|---|
+| `nuage(app folder)` | Nuage DB as the database: in a folder of the project while you develop (`nuage(app "data")`; `data` when no folder is given), on a Nuage DB server when `NUAGE_URL` and `NUAGE_TOKEN` are set, with the same code. `NUAGE_URL` wins over `DATABASE_URL`, which wins over the folder. |
+| `migrations(app migrations)` | Versioned migrations: a list of `migration(...)`, or the folder that holds one per file (`migrations(app "migrations")`). Each runs once, in the order of its version, in a transaction, when the server starts (before the tables of `models` are made or completed) and with `facile db:migrate`; the table `facile_migrations` remembers which ones ran. |
+| `migration(version name steps)` | A migration: `migration(2 "index_titles" "CREATE INDEX posts_title ON posts (title)")`. A step is SQL in a text, a model (its table is made or completed), a function that uses `db` (it fails by returning `Err(...)`), a record with a step for each database (`{sqlite: "..." postgres: "..." default: "..."}`; a database without a step skips it), or a list of steps. |
+| `seed(app function)` | A function that fills the database with its first rows: run by `facile db:seed` only, never when the server starts (that is `on_start`). |
+
+## kv
+
+| Function | Effect |
+|---|---|
+| `kv.get(key)` | The value kept under a key: `Some(value)`, or `None` when there is none or it expired. |
+| `kv.set(key value options)` | Keeps a value (a text, a number, a list, a record...) under a key. Options: `{ttl: 60}` (it expires after that many seconds), `{if_absent: true}` (only when the key has no value: a lock), `{if_present: true}`, `{keep_ttl: true}`. `true` when the value was written. |
+| `kv.delete(key)` | Deletes a key; `true` if it existed. |
+| `kv.exists(key)` | Whether a key has a value. |
+| `kv.incr(key by options)` | Adds to a counter (1, or `by`) in one step, and gives its new value. `{ttl: 60}` is the expiry of a counter this call creates: `kv.incr("hits:{ip}" 1 {ttl: 60})` counts per minute. |
+| `kv.expire(key seconds)` | Makes a key expire after that many seconds; `true` if the key exists. |
+| `kv.persist(key)` | Removes the expiry of a key; `true` if the key exists. |
+| `kv.ttl(key)` | The seconds a key still lives: `Some(seconds)`, or `None` without an expiry (or without the key). |
+| `kv.keys(prefix)` | The keys that start with a prefix (all of them without one), sorted. |
+| `kv.clear()` | Deletes every key; how many there were. |
+| `kv.remember(key seconds function)` | A cache in one call: the value kept under the key, or the result of the function, kept for that many seconds (`None`: for good). |
 
 ## HTML elements
 

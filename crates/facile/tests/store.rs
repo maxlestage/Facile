@@ -455,7 +455,7 @@ fn migrations_are_checked_when_the_application_loads() {
 fn facile(args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_facile"));
     c.args(args).arg("--lang").arg("en");
-    for v in ["NUAGE_URL", "NUAGE_TOKEN", "NUAGE_BRANCH", "NUAGE_ADMIN_TOKEN", "DATABASE_URL", "PORT"] {
+    for v in ["NUAGE_URL", "NUAGE_TOKEN", "NUAGE_BRANCH", "NUAGE_ADMIN_TOKEN", "NUAGE_ENCRYPTION_KEY", "DATABASE_URL", "PORT"] {
         c.env_remove(v);
     }
     c
@@ -536,8 +536,196 @@ fn nuage_url_wins_over_database_url_which_wins_over_the_folder() {
     std::fs::write(dir.join(".env"), "NUAGE_URL=donnees\n").unwrap();
     let (ok, out) = run(facile(&["db:status", app]).env("DATABASE_URL", &url));
     assert!(ok && out.contains("database: nuage, local (donnees)") && out.contains("applied"), "{out}");
+    // `NUAGE_ENCRYPTION_KEY` encrypts a folder: without it, the folder is not read.
+    let key = "abcdef0123456789".repeat(4);
+    let (ok, out) = run(facile(&["db:migrate", app]).env("NUAGE_URL", "chiffre").env("NUAGE_ENCRYPTION_KEY", &key));
+    assert!(ok && out.contains("6 migrations ran"), "{out}");
+    let (ok, out) = run(facile(&["db:status", app]).env("NUAGE_URL", "chiffre"));
+    assert!(!ok && out.contains("is encrypted: set NUAGE_ENCRYPTION_KEY"), "{out}");
+    let (ok, out) = run(facile(&["db:status", app]).env("NUAGE_URL", "chiffre").env("NUAGE_ENCRYPTION_KEY", &key));
+    assert!(ok && out.contains("applied") && !out.contains("pending"), "{out}");
+    let pages = std::fs::read(dir.join("chiffre/nuage.db")).unwrap();
+    assert!(!pages.windows(7).any(|w| w == b"Bonjour"), "the rows are not readable in the file");
     // A server that is not there: the application does not start, and says why without the token.
     let (ok, out) = run(facile(&["db:status", app]).env("NUAGE_URL", "http://127.0.0.1:1").env("NUAGE_TOKEN", "secret-token"));
     assert!(!ok && out.contains("http://127.0.0.1:1") && out.contains("cannot be reached") && !out.contains("secret-token"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The folder of Nuage DB belongs to one process at a time: a command on a
+/// folder a server holds says so instead of waiting or breaking it.
+#[cfg(feature = "nuage")]
+#[test]
+fn a_folder_another_process_holds_is_refused() {
+    let dir = project("held");
+    let app = dir.to_str().unwrap();
+    let data = dir.join("data");
+    // This process holds the folder, as a server that runs on it would.
+    support::on_worker({
+        let url = format!("nuage://{}", data.display());
+        move || drop(facile::orm::connect(&url).expect("the folder opens"))
+    });
+    let (ok, out) = run(facile(&["db:status", app]).env("NUAGE_URL", "data"));
+    assert!(!ok && out.contains("is in use by another process") && out.contains("data"), "{out}");
+    facile::orm::nuage::folder::close(&data);
+    // Free again.
+    let (ok, out) = run(facile(&["db:status", app]).env("NUAGE_URL", "data"));
+    assert!(ok && out.contains("database: nuage, local (data)"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server of the management API that answers each connection in turn, and
+/// gives back what it was asked.
+fn management(answers: Vec<(&'static str, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for (status, body) in answers {
+            let (stream, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(stream);
+            let (mut head, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                head.push_str(&line);
+            }
+            let mut sent = vec![0; length];
+            r.read_exact(&mut sent).unwrap();
+            seen.push(format!("{head}{}", String::from_utf8_lossy(&sent)));
+            let answer = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            r.get_mut().write_all(answer.as_bytes()).unwrap();
+        }
+        seen
+    });
+    (url, handle)
+}
+
+#[test]
+fn nuage_create_makes_the_application_and_writes_the_env_file() {
+    let dir = std::env::temp_dir().join(format!("facile-store-Ma Boutique-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".env"), "# mine\nSITE_URL=https://example.com\nNUAGE_TOKEN=old\n").unwrap();
+    std::fs::write(dir.join(".gitignore"), "target\n").unwrap();
+    let admin = "admin-0123456789abcdef0123456789abcdef";
+    let name = format!("facile-store-ma-boutique-{}", std::process::id());
+    let made = |token: &str, url: &str| {
+        format!(
+            r#"{{"application": {{"name": "{name}", "tokens": [{{"id": "t1"}}]}}, "token": "{token}", "env": {{"NUAGE_URL": "{url}", "NUAGE_TOKEN": "{token}"}}}}"#
+        )
+    };
+    let (url, server) = management(vec![
+        ("201 Created", made("nuage_secret1", "https://db.example.com")),
+        ("201 Created", made("nuage_secret2", "https://db.example.com")),
+        ("409 Conflict", r#"{"error": {"kind": "unique_violation", "message": "taken"}}"#.to_string()),
+        ("401 Unauthorized", r#"{"error": {"kind": "unauthorized", "message": "no"}}"#.to_string()),
+        (
+            "200 OK",
+            r#"{"applications": [{"name": "nuage", "description": "The first", "tokens": [], "env_token": true}, {"name": "shop", "description": "", "tokens": [{"id": "a"}, {"id": "b"}]}]}"#
+                .to_string(),
+        ),
+    ]);
+    let facile_in = |args: &[&str]| {
+        let mut c = facile(args);
+        c.current_dir(&dir).env("NUAGE_URL", &url).env("NUAGE_ADMIN_TOKEN", admin);
+        c
+    };
+    // The name is the folder's; the two variables go in `.env`, which is listed in `.gitignore`.
+    let (ok, out) = run(&mut facile_in(&["nuage", "create"]));
+    assert!(ok, "{out}");
+    assert!(out.contains(&format!("application `{name}` created on https://db.example.com")), "{out}");
+    assert!(
+        out.contains(".gitignore: .env added")
+            && out.contains("heroku config:set NUAGE_URL=https://db.example.com NUAGE_TOKEN=nuage_secret1"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".env")).unwrap(),
+        "# mine\nSITE_URL=https://example.com\nNUAGE_TOKEN=nuage_secret1\nNUAGE_URL=https://db.example.com\n"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), "target\n.env\n");
+    // `--print`: shown, nothing written. The `.env` file now names another server: the environment wins.
+    let (ok, out) = run(&mut facile_in(&["nuage", "create", "shop", "The", "shop", "--print"]));
+    assert!(ok && out.contains("NUAGE_URL=https://db.example.com\nNUAGE_TOKEN=nuage_secret2"), "{out}");
+    assert!(std::fs::read_to_string(dir.join(".env")).unwrap().contains("nuage_secret1"));
+    // A name already taken, a management token the server refuses.
+    let (ok, out) = run(&mut facile_in(&["nuage", "create", "shop"]));
+    assert!(!ok && out.contains("already has an application `shop`") && out.contains("facile nuage create shop-2"), "{out}");
+    let (ok, out) = run(&mut facile_in(&["nuage", "create", "shop"]));
+    assert!(!ok && out.contains("refused NUAGE_ADMIN_TOKEN") && !out.contains(admin), "{out}");
+    let (ok, out) = run(&mut facile_in(&["nuage", "list"]));
+    assert!(ok && out.contains("nuage\t1 token\tThe first") && out.contains("shop\t2 tokens"), "{out}");
+    let seen = server.join().unwrap();
+    assert!(seen[0].starts_with("POST /api/apps HTTP/1.1") && seen[0].contains(&format!("authorization: Bearer {admin}")), "{}", seen[0]);
+    assert!(seen[0].ends_with(&format!(r#"{{"name":"{name}","description":""}}"#)), "{}", seen[0]);
+    assert!(seen[1].ends_with(r#"{"name":"shop","description":"The shop"}"#), "{}", seen[1]);
+    assert!(seen[4].starts_with("GET /api/apps HTTP/1.1"), "{}", seen[4]);
+
+    // What is missing is said before anything is sent.
+    let (ok, out) = run(facile(&["nuage", "create", "shop"]).current_dir(&dir).env("NUAGE_URL", &url));
+    assert!(!ok && out.contains("set NUAGE_ADMIN_TOKEN") && out.contains("not in .env"), "{out}");
+    // The management token of a `.env` file is not used: it does not belong there.
+    std::fs::write(dir.join(".env"), format!("NUAGE_URL={url}\nNUAGE_ADMIN_TOKEN={admin}\n")).unwrap();
+    let (ok, out) = run(facile(&["nuage", "list"]).current_dir(&dir));
+    assert!(!ok && out.contains("set NUAGE_ADMIN_TOKEN"), "{out}");
+    std::fs::write(dir.join(".env"), "NUAGE_URL=data\n").unwrap();
+    let (ok, out) = run(facile(&["nuage", "list"]).current_dir(&dir).env("NUAGE_ADMIN_TOKEN", admin));
+    assert!(!ok && out.contains("NUAGE_URL=data is a folder"), "{out}");
+    std::fs::remove_file(dir.join(".env")).unwrap();
+    let (ok, out) = run(facile(&["nuage", "list"]).current_dir(&dir).env("NUAGE_ADMIN_TOKEN", admin));
+    assert!(!ok && out.contains("set NUAGE_URL to your Nuage DB server"), "{out}");
+    let (ok, out) = run(facile(&["nuage", "drop"]).current_dir(&dir));
+    assert!(!ok && out.contains("facile nuage create [NAME]") && out.contains("facile nuage list"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// On a real server (`FACILE_TEST_NUAGE`, its management token in
+/// `FACILE_TEST_NUAGE_ADMIN`): the application `facile nuage create` makes
+/// is the one the project then runs on.
+#[test]
+fn nuage_create_on_a_server() {
+    let (Ok(url), Ok(admin)) = (std::env::var("FACILE_TEST_NUAGE"), std::env::var("FACILE_TEST_NUAGE_ADMIN")) else {
+        eprintln!("FACILE_TEST_NUAGE and FACILE_TEST_NUAGE_ADMIN are not set: not tested");
+        return;
+    };
+    let dir = project("create");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    let name = format!("facile-test-{stamp}");
+    let (ok, out) = run(facile(&["nuage", "create", &name, "made", "by", "a", "test"])
+        .current_dir(&dir)
+        .env("NUAGE_URL", &url)
+        .env("NUAGE_ADMIN_TOKEN", &admin));
+    assert!(ok && out.contains(&format!("application `{name}` created")), "{out}");
+    let env = std::fs::read_to_string(dir.join(".env")).unwrap();
+    assert!(env.contains("NUAGE_URL=http") && env.contains("NUAGE_TOKEN=nuage_"), "{env}");
+    // The server may name itself by another address than the one of this test.
+    std::fs::write(dir.join(".env"), facile_env(&env, &url)).unwrap();
+    // The project runs on its new application: its own, empty database.
+    let app = dir.to_str().unwrap();
+    let (ok, out) = run(&mut facile(&["db:migrate", app]));
+    assert!(ok && out.contains(&format!("database: nuage ({url})")) && out.contains("6 migrations ran"), "{out}");
+    let (ok, out) = run(&mut facile(&["db:status", app]));
+    assert!(ok && out.contains("applied") && !out.contains("pending"), "{out}");
+    let (ok, out) = run(facile(&["nuage", "list"]).current_dir(&dir).env("NUAGE_ADMIN_TOKEN", &admin));
+    assert!(ok && out.lines().any(|l| l.starts_with(&format!("{name}\t1 token\tmade by a test"))), "{out}");
+    // The same name again is refused.
+    let (ok, out) = run(facile(&["nuage", "create", &name, "--print"]).current_dir(&dir).env("NUAGE_ADMIN_TOKEN", &admin));
+    assert!(!ok && out.contains(&format!("already has an application `{name}`")), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The `.env` file with the address of the test's server in place of the one the server gave.
+fn facile_env(env: &str, url: &str) -> String {
+    env.lines().map(|l| if l.starts_with("NUAGE_URL=") { format!("NUAGE_URL={url}") } else { l.to_string() }).collect::<Vec<_>>().join("\n")
+        + "\n"
 }

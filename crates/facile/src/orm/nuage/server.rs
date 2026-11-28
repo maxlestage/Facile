@@ -65,6 +65,10 @@ fn failure(a: &Http) -> Failure {
         ),
         // The same words as the engine's, which the ORM reads to say which value is taken.
         (_, "unique_violation") => format!("unique constraint violated ({message})"),
+        (_, "transaction_finished") => tr(
+            "the Nuage DB server gave up this transaction: it was left without a statement for too long (30 seconds, unless the server says otherwise). Keep slow work out of `db.transaction`",
+            "le serveur Nuage DB a abandonné cette transaction : elle est restée trop longtemps sans instruction (30 secondes, sauf réglage du serveur). Gardez le travail lent hors de `db.transaction`",
+        ),
         _ => format!("Nuage DB: {message}"),
     };
     Failure { why, message }
@@ -524,5 +528,7 @@ mod tests {
         let f = failure(&http(401, r#"{"error": {"kind": "unauthorized", "message": "this token opens no application"}}"#));
         assert!(f.message.contains("NUAGE_TOKEN") && f.message.contains("opens no application"), "{f:?}");
         assert_eq!(failure(&http(502, "")).message, "Nuage DB: HTTP 502");
+        let f = failure(&http(409, r#"{"error": {"kind": "transaction_finished", "message": "transaction already finished"}}"#));
+        assert!(f.why == Why::Other && f.message.contains("gave up this transaction"), "{f:?}");
     }
 }

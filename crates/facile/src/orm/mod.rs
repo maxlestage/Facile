@@ -112,8 +112,8 @@ pub trait Backend {
     /// SQL written by hand: the names of the columns, then the rows.
     fn raw(&mut self, _text: &str, _params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
         Err(tr(
-            &format!("`db.sql` needs an SQL database (sqlite://, postgres:// or mysql://), not {}", self.kind()),
-            &format!("`db.sql` a besoin d'une base SQL (sqlite://, postgres:// ou mysql://), pas de {}", self.kind()),
+            &format!("`db.sql` needs an SQL database (sqlite://, postgres://, mysql:// or Nuage DB), not {}", self.kind()),
+            &format!("`db.sql` a besoin d'une base SQL (sqlite://, postgres://, mysql:// ou Nuage DB), pas de {}", self.kind()),
         ))
     }
 

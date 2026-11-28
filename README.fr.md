@@ -48,7 +48,7 @@ chaque requête.
 | ⚡ **Aussi rapide que Vitesse** | Un thread par cœur, epoll, pipelining, aucun verrou ni allocation sur le chemin d'une requête. Sur le banc d'essai de Vitesse, Facile et Vitesse sont au coude-à-coude, loin devant actix-web et axum (voir plus bas). |
 | ♻️ **Le cache de la pureté** | Rythme est purement fonctionnel : une réponse qui ne lit que son chemin est gardée et redonnée en ~70 ns de CPU, sans rien configurer. Facile observe ce que lit le handler (en-têtes, base, horloge, fichiers) et ne garde que ce qui est sûr. |
 | 🧅 **Middlewares** | En Rythme (`fn(req next)`), ou natifs en Rust avec `mw` : WAF, robots, en-têtes de sécurité et CSP, CSRF, CORS, limite de débit, Basic/Bearer, clés d'idempotence, gzip, identifiants, journaux. Pour toute l'application, un groupe (`mount`) ou une seule route. |
-| 🗄️ **Un ORM qui gère tout** | Modèles, requêtes composables, validation, relations (`include`), agrégats, pagination, transactions (points de sauvegarde), SQL à la main, migrations automatiques, API REST en une ligne. En mémoire (gardée dans un fichier si vous voulez), SQLite, PostgreSQL, MySQL/MariaDB, Redis ou MongoDB : la base est une URL. |
+| 🗄️ **Un ORM qui gère tout** | Modèles, requêtes composables, validation, relations (`include`), agrégats, pagination, transactions (points de sauvegarde), SQL à la main, migrations automatiques et versionnées, données de départ, stockage clé-valeur (`kv`), API REST en une ligne. En mémoire (gardée dans un fichier si vous voulez), SQLite, PostgreSQL, MySQL/MariaDB, Redis, MongoDB ou Nuage DB (un dossier en développement, un serveur en production) : la base est une URL. |
 | 🏝️ **Front en WebAssembly** | Les composants s'écrivent en Rythme (`init`, `update`, `view`, effets) et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; seule la partie qui change est réécrite. |
 | 🔎 **Pages et SEO** | `page({...})` écrit tout le `<head>` : titre, description, canonique, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` rend la documentation, avec le code Rythme coloré. |
 | 📈 **Exploitation** | `health()`, `metrics()` (Prometheus) et `api_docs()` (OpenAPI 3.1 et Swagger UI, à partir de vos routes et de vos modèles) tiennent chacun en une ligne ; `pwa()` rend l'application installable et utilisable hors ligne ; les pages ont un thème intégré, des transitions et le préchargement, sous une Content-Security-Policy qui autorise exactement ce qu'elles écrivent. |
@@ -68,12 +68,14 @@ cd mon-app && facile dev
 |---|---|
 | `facile new NOM` | une application complète, prête à déployer |
 | `facile dev` | sert avec rechargement et erreurs détaillées |
-| `facile serve` | sert pour la production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL`) |
+| `facile serve` | sert pour la production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` ou `NUAGE_URL`) |
 | `facile check` | vérifie toute l'application, sans la lancer |
 | `facile routes` | liste les routes |
+| `facile db:migrate`, `db:status`, `db:seed` | exécute les migrations qui ne sont pas encore passées, les liste, exécute les données de départ |
+| `facile nuage create` | crée la base de l'application sur un serveur Nuage DB |
 | `facile reference` | toutes les fonctions de Facile, en Markdown |
 
-La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [authentification](site/docs/fr/authentication.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
+La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [authentification](site/docs/fr/authentication.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
 
 ## Performances
 
@@ -111,10 +113,11 @@ par [`scripts/build-wasm.sh`](scripts/build-wasm.sh) et embarqué dans le binair
 ## Développer Facile
 
 ```sh
-cargo test                                   # moteur, ORM (mémoire, SQLite), applications de test
+cargo test                                   # moteur, ORM (mémoire, SQLite, Nuage DB dans un dossier), applications de test
 FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # aussi sur PostgreSQL
 FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL ou MariaDB, Redis
-FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm
+FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store
+FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=jeton-dev cargo test --test orm --test store   # un serveur Nuage DB
 scripts/build-wasm.sh                        # après un changement du côté navigateur
 node tests/browser/islands.cjs http://localhost:3300         # les îlots dans Chromium (Playwright)
 facile dev site                              # le site, http://localhost:3000

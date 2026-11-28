@@ -489,8 +489,8 @@ impl Runtime {
     }
 
     /// Opens the database; with `first` (once for the whole server, before
-    /// the workers), creates the tables of the models, runs the migrations
-    /// that have not run yet, then `on_start`.
+    /// the workers), runs the migrations that have not run yet, creates or
+    /// completes the tables of the models, then runs `on_start`.
     pub fn start(&mut self, first: bool) -> Result<(), String> {
         crate::orm::open(&self.database_url())?;
         if first {
@@ -508,13 +508,17 @@ impl Runtime {
         Ok(())
     }
 
-    /// Creates or completes the tables of the models, then runs the
-    /// migrations that have not run yet, in order. Gives the ones it ran.
-    /// The database must be open (`start(false)`).
+    /// Runs the migrations that have not run yet, in order, then creates
+    /// or completes the tables of the models and of the accounts (a
+    /// migration that needs a table or a new column makes it itself, with
+    /// the model as a step). Gives the migrations it ran. The database must
+    /// be open (`start(false)`).
     pub fn migrate(&mut self) -> Result<Vec<crate::migrations::Status>, String> {
-        crate::orm::migrate(&self.models)?;
         let list = self.migrations.clone();
-        crate::migrations::run(&mut self.driver.interp, &list)
+        let ran = crate::migrations::run(&mut self.driver.interp, &list)?;
+        crate::orm::migrate(&self.models)?;
+        crate::auth::migrate()?;
+        Ok(ran)
     }
 
     /// Each migration, and whether it ran on the open database.

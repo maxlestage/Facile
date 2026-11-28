@@ -7,7 +7,7 @@
 //!   |> nuage("data")
 //!   |> migrations([
 //!     migration(1 "create_posts" posts)
-//!     migration(2 "add_slug" "ALTER TABLE posts ADD COLUMN slug TEXT")
+//!     migration(2 "index_titles" "CREATE INDEX posts_title ON posts (title)")
 //!   ])
 //!   |> seed(fn() = db.insert(posts {title: "Hello"}))
 //! ```
@@ -99,7 +99,7 @@ fn check_step(v: &Value, inside_choice: bool, span: Span) -> Fallible<()> {
     }
 }
 
-/// `migration(2 "add_slug" "ALTER TABLE posts ADD COLUMN slug TEXT")`.
+/// `migration(2 "index_titles" "CREATE INDEX posts_title ON posts (title)")`.
 fn migration(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let version = int_arg(a, 0, "migration", span)?;
     if version < 1 {
@@ -170,11 +170,11 @@ pub static STORE: &[Builtin] = &[
         "Nuage DB as the database: in a folder of the project while you develop (`nuage(app \"data\")`; `data` when no folder is given), on a Nuage DB server when `NUAGE_URL` and `NUAGE_TOKEN` are set, with the same code. `NUAGE_URL` wins over `DATABASE_URL`, which wins over the folder.",
         "Nuage DB comme base de données : dans un dossier du projet pendant le développement (`nuage(app \"data\")` ; `data` sans dossier), sur un serveur Nuage DB quand `NUAGE_URL` et `NUAGE_TOKEN` sont définis, avec le même code. `NUAGE_URL` l'emporte sur `DATABASE_URL`, qui l'emporte sur le dossier."),
     host!("migrations", "migrations(app migrations)", 2, 2, migrations,
-        "Versioned migrations: a list of `migration(...)`, or the folder that holds one per file (`migrations(app \"migrations\")`). Each runs once, in the order of its version, in a transaction, when the server starts and with `facile db:migrate`; the table `facile_migrations` remembers which ones ran.",
-        "Des migrations versionnées : une liste de `migration(...)`, ou le dossier qui en contient une par fichier (`migrations(app \"migrations\")`). Chacune s'exécute une fois, dans l'ordre de sa version, dans une transaction, au démarrage du serveur et avec `facile db:migrate` ; la table `facile_migrations` retient celles qui sont passées."),
+        "Versioned migrations: a list of `migration(...)`, or the folder that holds one per file (`migrations(app \"migrations\")`). Each runs once, in the order of its version, in a transaction, when the server starts (before the tables of `models` are made or completed) and with `facile db:migrate`; the table `facile_migrations` remembers which ones ran.",
+        "Des migrations versionnées : une liste de `migration(...)`, ou le dossier qui en contient une par fichier (`migrations(app \"migrations\")`). Chacune s'exécute une fois, dans l'ordre de sa version, dans une transaction, au démarrage du serveur (avant que les tables de `models` soient créées ou complétées) et avec `facile db:migrate` ; la table `facile_migrations` retient celles qui sont passées."),
     host!("migration", "migration(version name steps)", 3, 3, migration,
-        "A migration: `migration(2 \"add_slug\" \"ALTER TABLE posts ADD COLUMN slug TEXT\")`. A step is SQL in a text, a model (its table is made or completed), a function that uses `db` (it fails by returning `Err(...)`), a record with a step for each database (`{sqlite: \"...\" postgres: \"...\" default: \"...\"}`; a database without a step skips it), or a list of steps.",
-        "Une migration : `migration(2 \"add_slug\" \"ALTER TABLE posts ADD COLUMN slug TEXT\")`. Une étape est du SQL dans un texte, un modèle (sa table est créée ou complétée), une fonction qui utilise `db` (elle échoue en renvoyant `Err(...)`), un enregistrement avec une étape par base (`{sqlite: \"...\" postgres: \"...\" default: \"...\"}` ; une base sans étape la saute), ou une liste d'étapes."),
+        "A migration: `migration(2 \"index_titles\" \"CREATE INDEX posts_title ON posts (title)\")`. A step is SQL in a text, a model (its table is made or completed), a function that uses `db` (it fails by returning `Err(...)`), a record with a step for each database (`{sqlite: \"...\" postgres: \"...\" default: \"...\"}`; a database without a step skips it), or a list of steps.",
+        "Une migration : `migration(2 \"index_titres\" \"CREATE INDEX articles_titre ON articles (titre)\")`. Une étape est du SQL dans un texte, un modèle (sa table est créée ou complétée), une fonction qui utilise `db` (elle échoue en renvoyant `Err(...)`), un enregistrement avec une étape par base (`{sqlite: \"...\" postgres: \"...\" default: \"...\"}` ; une base sans étape la saute), ou une liste d'étapes."),
     host!("seed", "seed(app function)", 2, 2, seed,
         "A function that fills the database with its first rows: run by `facile db:seed` only, never when the server starts (that is `on_start`).",
         "Une fonction qui remplit la base de ses premières lignes : exécutée par `facile db:seed` seulement, jamais au démarrage du serveur (c'est `on_start`)."),
@@ -406,8 +406,8 @@ pub static KV: &[Builtin] = &[
     host!("exists", "kv.exists(key)", 1, 1, kv_exists,
         "Whether a key has a value.", "Si une clé a une valeur."),
     host!("incr", "kv.incr(key by options)", 1, 3, kv_incr,
-        "Adds to a counter (1, or `by`) in one step, and gives its new value. `{ttl: 60}` is the expiry of a counter this call creates: `kv.incr(\"hits:{req.ip()}\" 1 {ttl: 60})` counts per minute.",
-        "Ajoute à un compteur (1, ou `by`) en une étape, et donne sa nouvelle valeur. `{ttl: 60}` est l'expiration d'un compteur que cet appel crée : `kv.incr(\"visites:{req.ip()}\" 1 {ttl: 60})` compte par minute."),
+        "Adds to a counter (1, or `by`) in one step, and gives its new value. `{ttl: 60}` is the expiry of a counter this call creates: `kv.incr(\"hits:{ip}\" 1 {ttl: 60})` counts per minute.",
+        "Ajoute à un compteur (1, ou `by`) en une étape, et donne sa nouvelle valeur. `{ttl: 60}` est l'expiration d'un compteur que cet appel crée : `kv.incr(\"visites:{ip}\" 1 {ttl: 60})` compte par minute."),
     host!("expire", "kv.expire(key seconds)", 2, 2, kv_expire,
         "Makes a key expire after that many seconds; `true` if the key exists.",
         "Fait expirer une clé après ce nombre de secondes ; `true` si la clé existe."),

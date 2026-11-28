@@ -27,7 +27,7 @@ fn usage() -> String {
 Usage:
   facile new NAME          create an application (a folder NAME)
   facile dev [APP]         serve with live reload and detailed errors
-  facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL)
+  facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL)
   facile check [APP]       check the application without serving it
   facile routes [APP]      list the routes
   facile db:migrate [APP]  run the migrations that have not run yet
@@ -47,7 +47,7 @@ Options: --port N, --workers N, --lang fr|en|es|de|pt|zh",
 Utilisation :
   facile new NOM           crée une application (un dossier NOM)
   facile dev [APP]         sert avec rechargement et erreurs détaillées
-  facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL)
+  facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL)
   facile check [APP]       vérifie l'application sans la servir
   facile routes [APP]      liste les routes
   facile db:migrate [APP]  exécute les migrations qui ne sont pas encore passées

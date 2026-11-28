@@ -11,6 +11,7 @@ sujets = [
   ["requests" "Requêtes et réponses" "Requests and responses"]
   ["middlewares" "Middlewares" "Middlewares"]
   ["orm" "ORM et bases de données" "ORM and databases"]
+  ["nuage" "Nuage DB" "Nuage DB"]
   ["views" "Vues et SEO" "Views and SEO"]
   ["islands" "Îlots WebAssembly" "WebAssembly islands"]
   ["authentication" "Authentification" "Authentication"]
