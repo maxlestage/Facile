@@ -727,6 +727,13 @@ fn auth(plan: &mut Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Prints a line. A generator finishes its work even when nobody reads
+/// what it says (`facile make:page about | head -1`).
+fn say(line: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// Runs a generator in the current folder, which holds `app.ry`.
 pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result<(), String> {
     let root = PathBuf::from(".");
@@ -774,7 +781,7 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         std::fs::write(&full, formatted(content)).map_err(|e| format!("{}: {e}", full.display()))?;
-        println!("✓ {}", path.display());
+        say(&format!("✓ {}", path.display()));
     }
     if !plan.app.added.is_empty() {
         let mut new = plan.app.text();
@@ -790,16 +797,13 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
             _ => Ok(()),
         });
         match (after, &before) {
-            (Ok(()), _) => println!("✓ app.ry\n{lines}"),
-            (Err(_), Err(_)) => println!(
-                "{}",
-                tr(
-                    &format!("! app.ry had errors before (see `facile check`): these lines were added without being checked\n{lines}"),
-                    &format!(
-                        "! app.ry avait déjà des erreurs (voir `facile check`) : ces lignes ont été ajoutées sans être vérifiées\n{lines}"
-                    ),
-                )
-            ),
+            (Ok(()), _) => say(&format!("✓ app.ry\n{lines}")),
+            (Err(_), Err(_)) => say(&tr(
+                &format!("! app.ry had errors before (see `facile check`): these lines were added without being checked\n{lines}"),
+                &format!(
+                    "! app.ry avait déjà des erreurs (voir `facile check`) : ces lignes ont été ajoutées sans être vérifiées\n{lines}"
+                ),
+            )),
             (Err(_), Ok(_)) => {
                 // Written another way than the generators expect: left as it was.
                 std::fs::write(&app_path, &original).map_err(|e| format!("app.ry: {e}"))?;
@@ -811,7 +815,7 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
         }
     }
     for line in &plan.next {
-        println!("  {line}");
+        say(&format!("  {line}"));
     }
     Ok(())
 }

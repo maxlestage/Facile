@@ -381,6 +381,21 @@ fn the_generators_write_rythme_and_add_it_to_the_application() {
     facile(&app, &["routes"]).ok().says("GET     /about").says("GET     /admin/posts").says("POST    /login");
     let _ = std::fs::remove_dir_all(app.join("data"));
 
+    // A generator finishes its work even when nobody reads what it says.
+    #[cfg(unix)]
+    {
+        let status = Command::new("sh")
+            .current_dir(&app)
+            .args(["-c", &format!("'{}' make:page legal --lang en | head -n 1", env!("CARGO_BIN_EXE_facile"))])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&status.stdout), "✓ pages/legal.ry\n");
+        assert!(read(&app, "app.ry").contains("|> on_get(\"/legal\" legal.show)") && app.join("tests/legal_test.ry").is_file());
+        std::fs::remove_file(app.join("pages/legal.ry")).unwrap();
+        std::fs::remove_file(app.join("tests/legal_test.ry")).unwrap();
+        let without = read(&app, "app.ry").replace("use pages/legal\n", "").replace("  |> on_get(\"/legal\" legal.show)\n", "");
+        write(&app, &[("app.ry", &without)]);
+    }
     // Never over a file that exists: nothing is written, the application stays as it was.
     let before = read(&app, "app.ry");
     make(&["make:page", "about"]).fails().says("`pages/about.ry` already exists: a generator never overwrites a file");
