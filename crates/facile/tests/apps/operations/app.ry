@@ -12,7 +12,7 @@ fn home(req) = page({title: "Home" lang: "en" theme: true transitions: true pref
   section({class: "hero"} [h1("Tasks") a({class: "button" href: "/next"} ["Next"])])
 ])
 
-fn plain(req) = page({title: "Plain"}, [h1("Plain")])
+fn plain(req) = page({title: "Plain"} h1("Plain"))
 fn dark(req) = page({title: "Dark" theme: :dark} [h1("Dark")])
 fn sepia(req) = page({title: "Sepia" theme: "sepia"} [h1("Sepia")])
 fn next_page(req) = page({title: "Next" prerender: :visible noindex: true nofollow: true} [h1("Next")])

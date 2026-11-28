@@ -95,13 +95,13 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 
 | Fonction | Effet |
 |---|---|
-| `page(settings content...)` | Une page HTML entière. Réglages : `{title, description, lang, url, image, icon, css: [...], js: [...], head: [...], json_ld, theme_color, alternates, noindex, status}`, le thème intégré (`theme: true`, `:light`, `:dark`), les changements de page animés (`transitions: true`), les pages suivantes chargées avant le clic (`prefetch` et `prerender` : `:hover`, `:press`, `:visible`). |
+| `page(settings content...)` | Une page HTML entière. Réglages : `{title description lang url image icon css: [...] js: [...] head: [...] json_ld theme_color alternates noindex status}`, le thème intégré (`theme: true`, `:light`, `:dark`), les changements de page animés (`transitions: true`), les pages suivantes chargées avant le clic (`prefetch` et `prerender` : `:hover`, `:press`, `:visible`). |
 | `with_csp(response sources)` | La réponse avec des sources ajoutées à sa Content-Security-Policy, pour elle seule : `with_csp(res "script-src https://cdn.example.com")`. |
 | `island(component props)` | Un composant calculé sur le serveur puis animé dans le navigateur par WebAssembly : `island(compteur.component {depart: 0})`. |
 | `stylesheet(href)` | Un `<link rel="stylesheet">`. |
 | `script(src)` | Un `<script type="module">` chargé depuis un fichier. |
 | `meta(attributes)` | Un élément `<meta>` : `meta({name: "author" content: "Ada"})`. |
-| `h(tag attributes children)` | N'importe quel élément HTML : `h("input" {name: "q"})`, `h("mon-widget", ["texte"])`. |
+| `h(tag attributes children)` | N'importe quel élément HTML : `h("input" {name: "q"})`, `h("mon-widget" "texte")`. |
 | `raw(html)` | Du HTML écrit tel quel, sans échappement (seulement pour du HTML de confiance). |
 | `fragment(children ...)` | Plusieurs enfants sans élément autour. |
 | `render(view)` | Le HTML d'une vue, en texte. |
@@ -156,7 +156,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.count_by(query field)` | Combien de lignes pour chaque valeur d'un champ, en Dict. |
 | `db.insert(model record)` | Ajoute une ligne, vérifiée par les règles des champs : `Ok(enregistrement avec son id)` ou `Err({status: 422 error fields})` (statut 409 quand une valeur unique est déjà prise). |
 | `db.insert_all(model records)` | Ajoute plusieurs lignes, toutes ou aucune : `Ok(enregistrements)` ou la première `Err`. |
-| `db.update(model id changes)` | Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422, ...})` (409 pour une valeur unique déjà prise). |
+| `db.update(model id changes)` | Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422 ...})` (409 pour une valeur unique déjà prise). |
 | `db.save(model record)` | Insère un enregistrement sans id, met à jour un enregistrement qui en a un. |
 | `db.update_where(query changes)` | Change toutes les lignes d'une requête : `Ok(nombre de lignes)`. |
 | `db.delete(model id)` | Supprime une ligne : si elle existait. |

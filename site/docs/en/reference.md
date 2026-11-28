@@ -95,13 +95,13 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 
 | Function | Effect |
 |---|---|
-| `page(settings content...)` | A whole HTML page. Settings: `{title, description, lang, url, image, icon, css: [...], js: [...], head: [...], json_ld, theme_color, alternates, noindex, status}`, the built-in theme (`theme: true`, `:light`, `:dark`), animated changes of page (`transitions: true`), the next pages loaded before the click (`prefetch` and `prerender`: `:hover`, `:press`, `:visible`). |
+| `page(settings content...)` | A whole HTML page. Settings: `{title description lang url image icon css: [...] js: [...] head: [...] json_ld theme_color alternates noindex status}`, the built-in theme (`theme: true`, `:light`, `:dark`), animated changes of page (`transitions: true`), the next pages loaded before the click (`prefetch` and `prerender`: `:hover`, `:press`, `:visible`). |
 | `with_csp(response sources)` | The response with sources added to its Content-Security-Policy, for itself only: `with_csp(res "script-src https://cdn.example.com")`. |
 | `island(component props)` | A component computed on the server and brought to life in the browser by WebAssembly: `island(compteur.component {depart: 0})`. |
 | `stylesheet(href)` | A `<link rel="stylesheet">`. |
 | `script(src)` | A `<script type="module">` loaded from a file. |
 | `meta(attributes)` | A `<meta>` element: `meta({name: "author" content: "Ada"})`. |
-| `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget", ["text"])`. |
+| `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget" "text")`. |
 | `raw(html)` | HTML written as it is, without escaping (only for HTML you trust). |
 | `fragment(children ...)` | Several children without an element around them. |
 | `render(view)` | The HTML of a view, as text. |
@@ -156,7 +156,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.count_by(query field)` | How many rows for each value of a field, as a Dict. |
 | `db.insert(model record)` | Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})` (status 409 when a unique value is already taken). |
 | `db.insert_all(model records)` | Adds several rows, all or none: `Ok(records)` or the first `Err`. |
-| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422, ...})` (409 for a unique value already taken). |
+| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})` (409 for a unique value already taken). |
 | `db.save(model record)` | Inserts a record without id, updates a record with one. |
 | `db.update_where(query changes)` | Changes every row of a query: `Ok(number of rows)`. |
 | `db.delete(model id)` | Deletes a row: whether it existed. |

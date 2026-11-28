@@ -55,9 +55,9 @@ fn home(req) = page({title: "Acme" description: "Furniture made simple." theme: 
     ])
   ])
   div({class: "grid"} [
-    div({class: "card"} [h3("Chairs") p({class: "muted"}, ["From 49 €"])])
-    div({class: "card"} [h3("Tables") p({class: "muted"}, ["From 199 €"])])
-    div({class: "card"} [h3("Lamps") p({class: "muted"}, ["From 29 €"])])
+    div({class: "card"} [h3("Chairs") p({class: "muted"} "From 49 €")])
+    div({class: "card"} [h3("Tables") p({class: "muted"} "From 199 €")])
+    div({class: "card"} [h3("Lamps") p({class: "muted"} "From 29 €")])
   ])
 ])
 ```
