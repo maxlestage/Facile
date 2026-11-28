@@ -40,7 +40,149 @@ fn home(req) = page({
 ])
 ```
 
-`page` writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter card, JSON-LD, `hreflang`, icon, stylesheets. It adds Facile's base stylesheet (`base_css: false` to do without) and the islands' script when the page holds some. Also useful: `theme_color`, `robots`, `manifest`, `head: [...]`, `body_class`, `status`.
+`page` writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter card, JSON-LD, `hreflang`, icon, stylesheets. It adds Facile's base stylesheet (`base_css: false` to do without) and the islands' script when the page holds some. Also useful: `icon: "/favicon.svg"` (Facile's without it), `noindex: true` and `nofollow: true` to keep a page out of search engines (or `robots: "..."` written by hand), `theme_color`, `manifest`, `head: [...]`, `body_class`, `status`.
+
+## The built-in theme
+
+```rythme
+fn home(req) = page({title: "Acme" description: "Furniture made simple." theme: true} [
+  section({class: "hero"} [
+    h1("Furniture, made simple")
+    p("Oak, steel and a little bit of Rythme.")
+    div({class: "row" style: {"justify-content": "center"}} [
+      a({class: "button" href: "/shop"} ["Visit the shop"])
+      a({class: "button ghost" href: "/about"} ["About us"])
+    ])
+  ])
+  div({class: "grid"} [
+    div({class: "card"} [h3("Chairs") p({class: "muted"}, ["From 49 €"])])
+    div({class: "card"} [h3("Tables") p({class: "muted"}, ["From 199 €"])])
+    div({class: "card"} [h3("Lamps") p({class: "muted"}, ["From 29 €"])])
+  ])
+])
+```
+
+`theme: true` gives the page a small theme (about 4 kB): readable typography, buttons, forms, tables, and a light or dark mode that follows the visitor's system settings. Plain HTML already looks good, and a few classes cover common layouts:
+
+| Class or element | Look |
+|---|---|
+| `header`, `nav`, `footer` | a row of items; the header has a bottom border, the footer a top border |
+| `.hero` | a large centered introduction, for the top of a home page |
+| `.card` | a box with a border and rounded corners |
+| `.grid` | a responsive grid: as many columns as fit (at least 15rem each) |
+| `.row` | items side by side, wrapping on small screens |
+| `.stack` | children spaced vertically |
+| `.center` | centered text |
+| `.muted` | grey, secondary text |
+| `button`, `.button` | a rounded button in the accent colour; `.button` makes a link look like one |
+| `.ghost` | a transparent button with a border, for secondary actions |
+| `input`, `select`, `textarea`, `label` | full-width fields with a focus ring |
+| `table` | full width, with lines between rows |
+
+- `theme: :light` and `theme: :dark` choose the mode for the visitor.
+- `settings(app {theme: true})` (or `:light`, `:dark`) turns the theme on for every page of the application; a page leaves it with `theme: false`.
+- Any other name (`theme: "sepia"`) is your own: it is written in `<html data-theme="sepia">` for your stylesheets, as before.
+
+The theme is off by default: a page that asks nothing keeps the base stylesheet. It is served as a stylesheet of its own, in place of the base one, under a name that changes with its content (`/_facile/theme.983e097bc8.css`): browsers load it once and keep it for a year. `/_facile/theme.css` gives the same file under a name that does not change.
+
+### Changing the colours
+
+The theme is built on CSS variables. Write yours over them in your own stylesheet, which `page` links after the theme:
+
+```css
+/* public/site.css, linked with `css: ["/static/site.css"]` */
+:root { --accent: #e11d48; --radius: 6px; }
+```
+
+| Variable | Role |
+|---|---|
+| `--bg`, `--fg` | background and text colours |
+| `--muted` | secondary text |
+| `--line` | borders |
+| `--card` | background of cards, fields and code blocks |
+| `--accent`, `--accent-fg` | buttons and links, and the text on buttons |
+| `--radius` | corner radius of cards |
+| `--font`, `--mono` | the text and code fonts |
+
+The dark mode redefines `--bg`, `--fg`, `--muted`, `--line`, `--card` and `--accent`.
+
+## Faster page changes
+
+Three settings make going from one page of the site to the next feel like an application, without JavaScript to write:
+
+```rythme
+fn layout(title content) = page({
+  title: title
+  transitions: true  # the next page fades in, like an application
+  prefetch: :hover   # and is loaded while the pointer rests on its link
+} content)
+```
+
+- `transitions: true`: the browser fades from one page to the next, and an element with the same `view-transition-name` (CSS) on both pages moves to its new place (the View Transitions API). Nothing happens in browsers without it, nor for visitors who prefer reduced motion.
+- `prefetch: :hover`: the page a link leads to is loaded while the pointer rests on it (or the link gets the focus), so it shows at once when clicked. `:press` waits for the press, `:visible` loads the links as soon as they are on screen. Same-site links only; links with `rel="nofollow"` or `download`, or inside an element with `data-no-prefetch`, are left alone.
+- `prerender: :hover` (or `:press`, `:visible`): the same, with the next page also run and painted in the background where the browser can (Chrome, Edge). Keep it for pages without side effects when they load.
+
+The pages loaded this way are often already in Facile's cache of pure responses: a prefetch costs the server next to nothing.
+
+## An installable application (PWA)
+
+One line makes the application installable on phones and computers, and usable offline:
+
+```rythme
+app("Tasks")
+  |> on_get("/" home)
+  |> pwa({name: "My tasks" short_name: "Tasks" theme_color: "#6d4aff" background_color: "#0b0b12"})
+```
+
+- The server serves the web app manifest at `/manifest.webmanifest` and a service worker at `/sw.js`; every `page` links them, with the theme colour, the home screen title and the Apple touch icon, and registers the worker. A page stays out of it with `pwa: false`.
+- Offline: the start page, Facile's stylesheets, the icons, and the islands' runtime with your components when the application has some, are downloaded at installation. Pages come from the network first, then from the cache when the network is down (the start page when the page was never visited); the other files come from the cache at once and are refreshed behind. The REST APIs of `resource`, the health check and the metrics always come from the network.
+- A new version of the application (another Facile, another manifest, a stylesheet or a script of the served folders that changed) replaces the old caches.
+- Without icons, Facile's are used. Your own (at least a 192×192 and a 512×512 PNG among your static files): `icons: [{src: "/static/icon-192.png" sizes: "192x192"} {src: "/static/icon-512.png" sizes: "512x512"} {src: "/static/icon-maskable.png" sizes: "512x512" purpose: :maskable}]`.
+- While you develop, the worker serves the files other than pages from its cache and refreshes them behind: a stylesheet you just changed shows at the second reload (or tick *Update on reload* in the browser's developer tools).
+- Browsers only install an application served over HTTPS (or `localhost`). On a phone, open the site, then *Add to Home Screen* (Safari's share menu) or *Install app* (Chrome's menu).
+
+| Option | Effect |
+|---|---|
+| `name`, `short_name`, `description` | the name (the application's without it), the name under the icon, what it does |
+| `theme_color`, `background_color` | the colour of the status bar, and of the screen shown while it starts |
+| `icons: [{src sizes type purpose}]` | the icons; `type` is read from the file's name, `purpose` is `:any` or `:maskable` |
+| `start_url` | the page the icon opens (`"/"` without it) |
+| `display` | `:standalone` (without it), `:fullscreen`, `"minimal-ui"` or `:browser` |
+| `scope`, `id`, `orientation`, `lang`, `categories: [...]` | the other fields of the manifest |
+| `offline` | the page shown when a page was never visited and the network is down (the start page without it) |
+| `precache: [...]` | more addresses to download at installation (your stylesheet, a font); each one must exist: a missing file cancels the installation |
+| `network_only: [...]` | more path prefixes that always go to the network |
+
+A site in several languages writes the language in the start page like a parameter of a route, `start_url: "/:lang/"`: each language then has its manifest (`/fr/manifest.webmanifest`), linked by the pages whose `lang` is `fr`, and the installed application opens in the language of the page it was installed from.
+
+## The Content-Security-Policy of a page
+
+With `mw.shield()` or `mw.security_headers()`, every response is sent with a Content-Security-Policy that only lets the site's own scripts run: nothing written in a page, nothing from another site. What `page` writes itself (the speculation rules of `prefetch` and `prerender`, the registration of the service worker) is allowed **by its SHA-256 hash, in the policy of that page only**:
+
+| Allowed | Blocked |
+|---|---|
+| the files of your own site (`/static/site.js`, images, fonts) | scripts from other sites |
+| what `page` writes for its settings, and the `<script>` you write in `head: [...]`, by their hash | any other inline script, even slipped into the page |
+| your islands' WebAssembly | inline event handlers such as `onclick="..."` |
+
+Even if an attacker managed to slip some HTML into a page, their script would not run. The other responses keep the policy written once for all of them, and a page that writes nothing inline costs nothing more.
+
+A script of your own in the head of a page is allowed the same way (only yours: `raw` is never used for what a visitor wrote):
+
+```rythme
+fn home(req) = page({title: "Home" head: [raw("<script>document.documentElement.classList.add('js')</script>")]} [
+  h1("Hello")
+])
+```
+
+To use a file from another site, the simplest is to download it among your static files. If you really need another source, `with_csp` adds it to the policy of one response, directive by directive:
+
+```rythme
+fn home(req) = page({title: "Home" css: ["https://fonts.googleapis.com/css2?family=Inter"]} [h1("Hello")])
+  |> with_csp("style-src https://fonts.googleapis.com; font-src https://fonts.gstatic.com")
+```
+
+More in [Security](/en/docs/security).
 
 ## Markdown
 

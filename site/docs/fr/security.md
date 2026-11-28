@@ -84,6 +84,33 @@ Sur **Heroku**, il n'y a rien à écrire : Facile voit qu'il y tourne (la variab
 
 > Ne nommez un proxy que si l'application n'est joignable **que** par lui. Sinon n'importe qui peut envoyer l'en-tête et choisir son adresse. C'est pourquoi `X-Forwarded-For` n'est pas cru par défaut, et pourquoi ses premières adresses, que le client a pu écrire, ne sont jamais lues.
 
+## La Content-Security-Policy
+
+La Content-Security-Policy (CSP) dit au navigateur ce qu'une page peut charger et exécuter : même si un attaquant glisse du HTML dans une page, son script ne s'exécute pas. La politique du bouclier (ou de `mw.security_headers`) est écrite une fois, au chargement de l'application, et part avec chaque réponse. Certaines réponses ont besoin d'un peu plus, et le reçoivent pour elles seules :
+
+| Réponse | Politique |
+|---|---|
+| Le JSON, le texte, les fichiers, et les pages qui n'écrivent rien en ligne | la politique du middleware, telle quelle |
+| Une `page` qui écrit du code elle-même : `prefetch`, `prerender`, l'enregistrement du service worker de `pwa`, un `<script>` à vous dans `head: [...]` | la même politique, avec l'empreinte SHA-256 de chacun de ces scripts dans `script-src` |
+| Une réponse faite avec `with_csp(res "font-src https://fonts.example.com")` | la même politique, avec ces sources dans leurs directives |
+| Une réponse qui porte son propre en-tête `Content-Security-Policy` (`with_header`), et la page Swagger UI de `api_docs` | sa propre politique, à la place de celle du middleware |
+
+```rythme
+fn accueil(req) = page({title: "Accueil" prefetch: :hover} [h1("Bonjour")])  # ses règles de spéculation sont permises, par leur empreinte
+fn donnees(req) = {ok: true}                                                 # la politique écrite une fois
+
+fn cadre(req) = html("<p>Montré dans un cadre</p>") |> with_csp("frame-ancestors https://partenaire.example.com")
+fn seule(req) = html("<p>Rien d'autre</p>") |> with_header("content-security-policy" "default-src 'none'")
+```
+
+- Une empreinte autorise un morceau de code, à l'octet près : rien d'autre en ligne ne peut s'exécuter, et la politique des autres réponses n'est pas affaiblie.
+- Une empreinte n'est jamais ajoutée à une directive qui dit déjà `'unsafe-inline'` : les navigateurs ignoreraient alors `'unsafe-inline'`, et le code est déjà permis.
+- Une directive que votre politique n'écrit pas part de son `default-src` (`default-src 'self'` donne `script-src 'self' 'sha256-...'`) ; une politique qui ne restreint pas du tout les scripts reste telle quelle.
+- Sans middleware de sécurité, aucune politique n'est envoyée, et rien n'est ajouté.
+- Une politique écrite avec `mw.headers({"content-security-policy": "..."})` est traitée de la même façon.
+
+`with_csp` et `page` nomment leurs sources dans un en-tête de la réponse, `x-facile-csp`, que le serveur lit et n'envoie jamais : un middleware écrit en Rythme le voit sur la réponse que `next` renvoie, et peut l'y laisser.
+
 ## Authentification
 
 ```rythme

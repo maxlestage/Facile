@@ -40,7 +40,149 @@ fn accueil(req) = page({
 ])
 ```
 
-`page` écrit tout le `<head>` : titre, description, URL canonique, Open Graph, carte Twitter, JSON-LD, `hreflang`, icône, feuilles de style. Elle ajoute la feuille de style de base de Facile (`base_css: false` pour s'en passer) et le script des îlots quand la page en contient. Réglages utiles aussi : `theme_color`, `robots`, `manifest`, `head: [...]`, `body_class`, `status`.
+`page` écrit tout le `<head>` : titre, description, URL canonique, Open Graph, carte Twitter, JSON-LD, `hreflang`, icône, feuilles de style. Elle ajoute la feuille de style de base de Facile (`base_css: false` pour s'en passer) et le script des îlots quand la page en contient. Réglages utiles aussi : `icon: "/favicon.svg"` (celle de Facile sans lui), `noindex: true` et `nofollow: true` pour tenir une page hors des moteurs de recherche (ou `robots: "..."` écrit à la main), `theme_color`, `manifest`, `head: [...]`, `body_class`, `status`.
+
+## Le thème intégré
+
+```rythme
+fn accueil(req) = page({title: "Acme" description: "Des meubles, simplement." theme: true} [
+  section({class: "hero"} [
+    h1("Des meubles, simplement")
+    p("Du chêne, de l'acier et un peu de Rythme.")
+    div({class: "row" style: {"justify-content": "center"}} [
+      a({class: "button" href: "/boutique"} ["Voir la boutique"])
+      a({class: "button ghost" href: "/a-propos"} ["À propos"])
+    ])
+  ])
+  div({class: "grid"} [
+    div({class: "card"} [h3("Chaises") p({class: "muted"}, ["Dès 49 €"])])
+    div({class: "card"} [h3("Tables") p({class: "muted"}, ["Dès 199 €"])])
+    div({class: "card"} [h3("Lampes") p({class: "muted"}, ["Dès 29 €"])])
+  ])
+])
+```
+
+`theme: true` donne à la page un petit thème (environ 4 ko) : une typographie lisible, des boutons, des formulaires, des tableaux, et un mode clair ou sombre qui suit les réglages du système du visiteur. Le HTML simple est déjà agréable, et quelques classes couvrent les mises en page courantes :
+
+| Classe ou élément | Aspect |
+|---|---|
+| `header`, `nav`, `footer` | une rangée d'éléments ; l'en-tête a une bordure en bas, le pied une bordure en haut |
+| `.hero` | une grande introduction centrée, pour le haut d'une page d'accueil |
+| `.card` | une boîte avec une bordure et des coins arrondis |
+| `.grid` | une grille qui s'adapte : autant de colonnes qu'il en tient (au moins 15rem chacune) |
+| `.row` | des éléments côte à côte, qui passent à la ligne sur les petits écrans |
+| `.stack` | des enfants espacés verticalement |
+| `.center` | un texte centré |
+| `.muted` | un texte gris, secondaire |
+| `button`, `.button` | un bouton arrondi de la couleur d'accent ; `.button` donne cet aspect à un lien |
+| `.ghost` | un bouton transparent avec une bordure, pour les actions secondaires |
+| `input`, `select`, `textarea`, `label` | des champs sur toute la largeur, avec un anneau au focus |
+| `table` | sur toute la largeur, avec des lignes entre les rangées |
+
+- `theme: :light` et `theme: :dark` choisissent le mode à la place du visiteur.
+- `settings(app {theme: true})` (ou `:light`, `:dark`) met le thème sur toutes les pages de l'application ; une page en sort avec `theme: false`.
+- Tout autre nom (`theme: "sepia"`) est le vôtre : il s'écrit dans `<html data-theme="sepia">` pour vos feuilles de style, comme avant.
+
+Le thème est éteint par défaut : une page qui ne demande rien garde la feuille de style de base. Il est servi comme une feuille de style à part, à la place de celle de base, sous un nom qui change avec son contenu (`/_facile/theme.983e097bc8.css`) : les navigateurs la chargent une fois et la gardent un an. `/_facile/theme.css` donne le même fichier sous un nom qui ne change pas.
+
+### Changer les couleurs
+
+Le thème repose sur des variables CSS. Écrivez les vôtres par-dessus dans votre propre feuille de style, que `page` relie après le thème :
+
+```css
+/* public/site.css, reliée avec `css: ["/static/site.css"]` */
+:root { --accent: #e11d48; --radius: 6px; }
+```
+
+| Variable | Rôle |
+|---|---|
+| `--bg`, `--fg` | les couleurs du fond et du texte |
+| `--muted` | le texte secondaire |
+| `--line` | les bordures |
+| `--card` | le fond des cartes, des champs et des blocs de code |
+| `--accent`, `--accent-fg` | les boutons et les liens, et le texte des boutons |
+| `--radius` | le rayon des coins des cartes |
+| `--font`, `--mono` | les polices du texte et du code |
+
+Le mode sombre redéfinit `--bg`, `--fg`, `--muted`, `--line`, `--card` et `--accent`.
+
+## Des changements de page plus rapides
+
+Trois réglages donnent au passage d'une page du site à la suivante l'allure d'une application, sans JavaScript à écrire :
+
+```rythme
+fn mise_en_page(titre contenu) = page({
+  title: titre
+  transitions: true  # la page suivante apparaît en fondu, comme dans une application
+  prefetch: :hover   # et se charge pendant que le pointeur est sur son lien
+} contenu)
+```
+
+- `transitions: true` : le navigateur passe d'une page à la suivante en fondu, et un élément qui porte le même `view-transition-name` (CSS) sur les deux pages glisse vers sa nouvelle place (l'API View Transitions). Rien ne se passe dans les navigateurs qui ne l'ont pas, ni pour les visiteurs qui préfèrent moins de mouvement.
+- `prefetch: :hover` : la page vers laquelle mène un lien se charge pendant que le pointeur est dessus (ou que le lien a le focus), et s'affiche aussitôt au clic. `:press` attend l'appui, `:visible` charge les liens dès qu'ils sont à l'écran. Seulement les liens du site ; ceux qui portent `rel="nofollow"` ou `download`, ou qui sont dans un élément `data-no-prefetch`, sont laissés tranquilles.
+- `prerender: :hover` (ou `:press`, `:visible`) : la même chose, avec la page suivante exécutée et dessinée en arrière-plan là où le navigateur le peut (Chrome, Edge). À garder pour les pages sans effet de bord à leur chargement.
+
+Les pages chargées ainsi sont souvent déjà dans le cache des réponses pures de Facile : un préchargement ne coûte presque rien au serveur.
+
+## Une application installable (PWA)
+
+Une ligne rend l'application installable sur les téléphones et les ordinateurs, et utilisable hors ligne :
+
+```rythme
+app("Tâches")
+  |> on_get("/" accueil)
+  |> pwa({name: "Mes tâches" short_name: "Tâches" theme_color: "#6d4aff" background_color: "#0b0b12"})
+```
+
+- Le serveur sert le manifeste à `/manifest.webmanifest` et un service worker à `/sw.js` ; chaque `page` les relie, avec la couleur du thème, le titre de l'écran d'accueil et l'icône pour Apple, et enregistre le worker. Une page s'en passe avec `pwa: false`.
+- Hors ligne : la page de départ, les feuilles de style de Facile, les icônes, et le moteur des îlots avec vos composants quand l'application en a, sont téléchargés à l'installation. Les pages viennent d'abord du réseau, puis du cache quand le réseau manque (la page de départ quand la page n'a jamais été visitée) ; les autres fichiers viennent du cache aussitôt et sont rafraîchis derrière. Les API REST de `resource`, le bilan de santé et les métriques viennent toujours du réseau.
+- Une nouvelle version de l'application (un autre Facile, un autre manifeste, une feuille de style ou un script des dossiers servis qui a changé) remplace les anciens caches.
+- Sans icônes, celles de Facile sont utilisées. Les vôtres (au moins un PNG de 192×192 et un de 512×512 parmi vos fichiers statiques) : `icons: [{src: "/static/icon-192.png" sizes: "192x192"} {src: "/static/icon-512.png" sizes: "512x512"} {src: "/static/icon-maskable.png" sizes: "512x512" purpose: :maskable}]`.
+- Pendant le développement, le worker sert les fichiers autres que les pages depuis son cache et les rafraîchit derrière : une feuille de style que vous venez de changer apparaît au deuxième rechargement (ou cochez *Update on reload* dans les outils de développement du navigateur).
+- Les navigateurs n'installent qu'une application servie en HTTPS (ou sur `localhost`). Sur un téléphone, ouvrez le site, puis *Sur l'écran d'accueil* (le menu de partage de Safari) ou *Installer l'application* (le menu de Chrome).
+
+| Option | Effet |
+|---|---|
+| `name`, `short_name`, `description` | le nom (celui de l'application sans lui), le nom sous l'icône, ce qu'elle fait |
+| `theme_color`, `background_color` | la couleur de la barre d'état, et celle de l'écran montré pendant le démarrage |
+| `icons: [{src sizes type purpose}]` | les icônes ; `type` se lit dans le nom du fichier, `purpose` vaut `:any` ou `:maskable` |
+| `start_url` | la page qu'ouvre l'icône (`"/"` sans elle) |
+| `display` | `:standalone` (sans elle), `:fullscreen`, `"minimal-ui"` ou `:browser` |
+| `scope`, `id`, `orientation`, `lang`, `categories: [...]` | les autres champs du manifeste |
+| `offline` | la page montrée quand une page n'a jamais été visitée et que le réseau manque (la page de départ sans elle) |
+| `precache: [...]` | d'autres adresses à télécharger à l'installation (votre feuille de style, une police) ; chacune doit exister : un fichier manquant annule l'installation |
+| `network_only: [...]` | d'autres débuts de chemin qui passent toujours par le réseau |
+
+Un site en plusieurs langues écrit la langue dans la page de départ comme un paramètre de route, `start_url: "/:lang/"` : chaque langue a alors son manifeste (`/fr/manifest.webmanifest`), relié par les pages dont `lang` vaut `fr`, et l'application installée s'ouvre dans la langue de la page depuis laquelle elle a été installée.
+
+## La Content-Security-Policy d'une page
+
+Avec `mw.shield()` ou `mw.security_headers()`, chaque réponse part avec une Content-Security-Policy qui ne laisse s'exécuter que les scripts du site : rien d'écrit dans une page, rien d'un autre site. Ce que `page` écrit elle-même (les règles de spéculation de `prefetch` et `prerender`, l'enregistrement du service worker) est autorisé **par son empreinte SHA-256, dans la politique de cette page seulement** :
+
+| Permis | Bloqué |
+|---|---|
+| les fichiers de votre site (`/static/site.js`, images, polices) | les scripts d'autres sites |
+| ce que `page` écrit pour ses réglages, et les `<script>` que vous écrivez dans `head: [...]`, par leur empreinte | tout autre script en ligne, même glissé dans la page |
+| le WebAssembly de vos îlots | les gestionnaires d'événements en ligne comme `onclick="..."` |
+
+Même si un attaquant parvenait à glisser du HTML dans une page, son script ne s'exécuterait pas. Les autres réponses gardent la politique écrite une fois pour toutes, et une page qui n'écrit rien en ligne ne coûte rien de plus.
+
+Un script à vous dans le head d'une page est autorisé de la même façon (seulement le vôtre : `raw` ne sert jamais à ce qu'un visiteur a écrit) :
+
+```rythme
+fn accueil(req) = page({title: "Accueil" head: [raw("<script>document.documentElement.classList.add('js')</script>")]} [
+  h1("Bonjour")
+])
+```
+
+Pour utiliser un fichier d'un autre site, le plus simple est de le télécharger parmi vos fichiers statiques. S'il vous faut vraiment une autre source, `with_csp` l'ajoute à la politique d'une réponse, directive par directive :
+
+```rythme
+fn accueil(req) = page({title: "Accueil" css: ["https://fonts.googleapis.com/css2?family=Inter"]} [h1("Bonjour")])
+  |> with_csp("style-src https://fonts.googleapis.com; font-src https://fonts.gstatic.com")
+```
+
+La suite dans [Sécurité](/docs/security).
 
 ## Markdown
 

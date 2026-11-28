@@ -84,6 +84,33 @@ On **Heroku** nothing is to write: Facile sees it runs there (the `DYNO` variabl
 
 > Only name a proxy when the application can be reached **only** through it. Otherwise anyone can send the header and choose their address. This is why `X-Forwarded-For` is not believed by default, and why its first addresses, which the client may have written, are never read.
 
+## The Content-Security-Policy
+
+The Content-Security-Policy (CSP) tells the browser what a page may load and run: even if an attacker slips some HTML into a page, their script does not run. The policy of the shield (or of `mw.security_headers`) is written once, when the application is loaded, and sent with every response. Some responses need a little more, and get it for themselves only:
+
+| Response | Policy |
+|---|---|
+| JSON, text, files, and the pages that write nothing inline | the policy of the middleware, as it is |
+| A `page` that writes code itself: `prefetch`, `prerender`, the registration of the service worker of `pwa`, a `<script>` of yours in `head: [...]` | the same policy, with the SHA-256 hash of each of these scripts in `script-src` |
+| A response made with `with_csp(res "font-src https://fonts.example.com")` | the same policy, with these sources in their directives |
+| A response that carries its own `Content-Security-Policy` header (`with_header`), and the Swagger UI page of `api_docs` | its own policy, in place of the middleware's |
+
+```rythme
+fn home(req) = page({title: "Home" prefetch: :hover} [h1("Hello")])  # its speculation rules are allowed, by their hash
+fn data(req) = {ok: true}                                            # the policy written once
+
+fn embed(req) = html("<p>Shown in a frame</p>") |> with_csp("frame-ancestors https://partner.example.com")
+fn alone(req) = html("<p>Nothing else</p>") |> with_header("content-security-policy" "default-src 'none'")
+```
+
+- A hash allows one piece of code, byte for byte: nothing else inline can run, and the policy of the other responses is not weakened.
+- A hash is never added to a directive that already says `'unsafe-inline'`: browsers would then ignore `'unsafe-inline'`, and the code is allowed already.
+- A directive that your policy does not write starts from its `default-src` (`default-src 'self'` gives `script-src 'self' 'sha256-...'`); a policy that does not restrict scripts at all is left as it is.
+- Without a security middleware, no policy is sent, and nothing is added.
+- A policy written with `mw.headers({"content-security-policy": "..."})` is treated the same way.
+
+`with_csp` and `page` name their sources in a header of the response, `x-facile-csp`, which the server reads and never sends: a middleware written in Rythme sees it on the response that `next` returns, and may leave it there.
+
 ## Authentication
 
 ```rythme

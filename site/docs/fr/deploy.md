@@ -40,6 +40,10 @@ heroku stack:set heroku-24
 web: exec bin/facile serve site
 ```
 
+## Bilan de santé et métriques
+
+`health(app)` donne aux répartiteurs de charge et aux plateformes de conteneurs un `GET /health` à interroger (`200`, ou `503` quand la base ne répond pas), et `metrics(app)` un `GET /metrics` pour Prometheus. Derrière un proxy comme le routeur de Heroku, les métriques demandent `METRICS_TOKEN` : voir [Exploitation](/docs/operations).
+
 ## Variables d'environnement
 
 | Variable | Effet |
@@ -49,6 +53,7 @@ web: exec bin/facile serve site
 | `DATABASE_URL` | la base : `memory://`, `sqlite://...`, `postgres://...` |
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |
 | `DYNO` | posée par Heroku : l'adresse du client est alors lue auprès de son routeur |
+| `METRICS_TOKEN` | avec `metrics(app)` : le jeton qui lit `/metrics` (`Authorization: Bearer ...`) |
 | `SITE_URL` | lu par votre application avec `env("SITE_URL")` |
 
 Un fichier `.env` à côté de `app.ry` donne ces variables pendant le développement (des lignes `CLE=valeur`) ; une variable que l'environnement a déjà l'emporte sur le fichier (voir [Routes](/docs/routes)).

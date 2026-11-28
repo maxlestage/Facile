@@ -56,6 +56,55 @@ Routes, requests, settings and security, to do what Paquets does:
 - Mounted security headers (`mw.security_headers` in a group or on a route)
   are now the whole set, like those of the application.
 
+Operations and pages, to do what Paquets does:
+
+- **Health check**: `health(app)` adds `GET /health`, which answers `200`
+  with `{"status": "ok", "database": {"kind": "postgres", "ok": true},
+  "uptime_seconds": 42, "facile": "..."}`, and `503` when the database does
+  not answer. Never kept by the cache.
+- **Metrics**: `metrics(app)` counts every request by status class, with a
+  duration histogram, the requests in flight and the uptime, and serves
+  them at `GET /metrics` in Prometheus' text format (`facile_requests_total`,
+  `facile_request_duration_seconds`, `facile_requests_in_flight`,
+  `facile_uptime_seconds`), to this machine only, or to
+  `Authorization: Bearer $METRICS_TOKEN` when the variable is set. Each
+  worker counts in its own counters; nothing is counted without `metrics`.
+- **API documentation**: `api_docs(app "Tasks API")` serves an OpenAPI 3.1
+  document at `/openapi.json`, built from the routes when the application
+  starts (the routes of each `resource` with a JSON Schema of its model,
+  from the types and the rules of its fields), and Swagger UI at `/docs`,
+  with a Content-Security-Policy of its own. Options: `{path docs version
+  description}`. `describe(app :get "/stats" {summary: "Statistics" tags:
+  ["stats"]})` describes a hand-written route (also `description`, `query`,
+  `body`, `returns`, `responses`, `deprecated`, `hidden`).
+- **An installable application**: `pwa(app {name: "My tasks" theme_color:
+  "#6d4aff"})` serves a web app manifest (`/manifest.webmanifest`) and a
+  service worker (`/sw.js`: pages from the network first, then from the
+  cache; static files from the cache, refreshed behind; REST APIs always
+  from the network), and every `page` links them and registers the worker.
+  `start_url: "/:lang/"` gives each language its manifest.
+- **A built-in theme**: `page({theme: true})` (or `:light`, `:dark`, or
+  `settings(app {theme: true})` for every page), light and dark, with the
+  classes `.hero .card .grid .row .stack .center .muted .button .ghost` and
+  the variables `--accent --bg --fg --muted --line --card --radius --font`,
+  served as a stylesheet whose name changes with its content. Off by
+  default: existing pages do not change.
+- **Faster page changes**: `page({transitions: true prefetch: :hover})`
+  animates the changes of page (View Transitions) and loads the next pages
+  before the click (`prefetch` and `prerender`: `:hover`, `:press`,
+  `:visible`; speculation rules, with a script for the browsers without
+  them). Also `noindex: true` and `nofollow: true`.
+- **The Content-Security-Policy of a page**: a page that writes code itself
+  (the speculation rules, the registration of the service worker, a
+  `<script>` in `head: [...]`) is sent with a policy that allows exactly
+  that code, by its SHA-256 hash, for that response only; the other
+  responses keep the policy written once. A response that carries its own
+  `Content-Security-Policy` keeps it in place of the middlewares' (both
+  were sent before), and `with_csp(res "font-src https://fonts.example.com")`
+  adds sources for one response.
+- A new page of documentation, Operations (English and French), and new
+  sections in Views and SEO, Security and Deploying.
+
 In step with Rythme, which takes the simplicity of REBOL (`read` for a file
 or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
 

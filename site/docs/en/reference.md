@@ -24,8 +24,18 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `not_found(app handler)` | The handler for paths without a route (a 404 page). |
 | `on_error(app handler)` | The handler called with the request and the error message when a handler fails. |
 | `on_start(app function)` | A function called once when the server starts (to fill a database, say). |
-| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`. |
+| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page). |
 | `database(app url)` | The database: `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` wins when it is set. |
+
+## Operations
+
+| Function | Effect |
+|---|---|
+| `health(app path)` | A health check: `GET /health` (or the path given) answers 200 with `{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "..."}`, and 503 when the database does not answer. |
+| `metrics(app path options)` | Counts every request (by status class, with a duration histogram) and serves the counts in Prometheus' text format at `GET /metrics` (or the path given), to this machine only, or with `Authorization: Bearer <token>` when `METRICS_TOKEN` (or the option `{token: "..."}`) is set. |
+| `api_docs(app title options)` | Documents the API: `GET /openapi.json` is an OpenAPI 3.1 document built from the routes (those of each `resource` with the schema of its model), `GET /docs` shows it with Swagger UI. Options: `{path: "/openapi.json" docs: "/docs" version: "1.0.0" description: "..."}`. |
+| `describe(app method path description)` | Describes a route for the API documentation: `describe(app :get "/stats" {summary: "Statistics" tags: ["stats"]})`. Also `description`, `query: {q: "..."}`, `body: model`, `returns: model`, `responses: {"404": "..."}`, `deprecated: true`, `hidden: true`. |
+| `pwa(app options)` | An installable application that works offline: serves the web app manifest (`/manifest.webmanifest`) and a service worker (`/sw.js`), and every `page` links them. Options: `{name short_name description theme_color background_color icons: [{src sizes type purpose}] start_url display scope id orientation lang categories offline precache: [...] network_only: [...]}`. |
 
 ## Request
 
@@ -85,12 +95,13 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 
 | Function | Effect |
 |---|---|
-| `page(settings content...)` | A whole HTML page. Settings: `{title description lang url image css: [...] js: [...] head: [...] json_ld theme_color alternates status}`. |
+| `page(settings content...)` | A whole HTML page. Settings: `{title, description, lang, url, image, icon, css: [...], js: [...], head: [...], json_ld, theme_color, alternates, noindex, status}`, the built-in theme (`theme: true`, `:light`, `:dark`), animated changes of page (`transitions: true`), the next pages loaded before the click (`prefetch` and `prerender`: `:hover`, `:press`, `:visible`). |
+| `with_csp(response sources)` | The response with sources added to its Content-Security-Policy, for itself only: `with_csp(res "script-src https://cdn.example.com")`. |
 | `island(component props)` | A component computed on the server and brought to life in the browser by WebAssembly: `island(compteur.component {depart: 0})`. |
 | `stylesheet(href)` | A `<link rel="stylesheet">`. |
 | `script(src)` | A `<script type="module">` loaded from a file. |
 | `meta(attributes)` | A `<meta>` element: `meta({name: "author" content: "Ada"})`. |
-| `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget" "text")`. |
+| `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget", ["text"])`. |
 | `raw(html)` | HTML written as it is, without escaping (only for HTML you trust). |
 | `fragment(children ...)` | Several children without an element around them. |
 | `render(view)` | The HTML of a view, as text. |
@@ -145,7 +156,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.count_by(query field)` | How many rows for each value of a field, as a Dict. |
 | `db.insert(model record)` | Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})` (status 409 when a unique value is already taken). |
 | `db.insert_all(model records)` | Adds several rows, all or none: `Ok(records)` or the first `Err`. |
-| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})` (409 for a unique value already taken). |
+| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422, ...})` (409 for a unique value already taken). |
 | `db.save(model record)` | Inserts a record without id, updates a record with one. |
 | `db.update_where(query changes)` | Changes every row of a query: `Ok(number of rows)`. |
 | `db.delete(model id)` | Deletes a row: whether it existed. |

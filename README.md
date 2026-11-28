@@ -50,6 +50,7 @@ Rythme compiled to WebAssembly, and a security shield in front of every request.
 | 🗄️ **An ORM that does it all** | Models, composable queries, validation, relations (`include`), aggregates, pages, transactions (savepoints), hand-written SQL, automatic migrations, a REST API in one line. In memory, SQLite or PostgreSQL. |
 | 🏝️ **A WebAssembly front end** | Components are written in Rythme (`init`, `update`, `view`, effects) and run in the browser. The server sends their first view as HTML; only what changes is written again. |
 | 🔎 **Pages and SEO** | `page({...})` writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` renders documentation, with Rythme code colored. |
+| 📈 **Operations** | `health()`, `metrics()` (Prometheus) and `api_docs()` (OpenAPI 3.1 and Swagger UI, from your routes and models) are one line each; `pwa()` makes the application installable and usable offline; pages get a built-in theme, view transitions and prefetching, under a Content-Security-Policy that allows exactly what they write. |
 | 🛡️ **Safe by default** | Parameterized SQL, escaped texts, checked headers, request smuggling refused, size and time limits, `HttpOnly`/`SameSite` cookies. |
 | 🚀 **Ready to deploy** | `facile new` writes a Dockerfile, `heroku.yml`, `app.json` and a GitHub Actions CI. |
 
@@ -70,7 +71,7 @@ cd my-app && facile dev
 | `facile routes` | lists the routes |
 | `facile reference` | every function of Facile, as Markdown |
 
-The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [security](site/docs/en/security.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
+The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
 
 ## Performance
 

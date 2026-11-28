@@ -14,6 +14,7 @@ sujets = [
   ["views" "Vues et SEO" "Views and SEO"]
   ["islands" "Îlots WebAssembly" "WebAssembly islands"]
   ["security" "Sécurité" "Security"]
+  ["operations" "Exploitation" "Operations"]
   ["deploy" "Déployer" "Deploying"]
   ["cli" "La commande facile" "The facile command"]
   ["reference" "Référence" "Reference"]
