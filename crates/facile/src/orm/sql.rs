@@ -299,8 +299,8 @@ fn number(t: String) -> Cell {
 #[cfg(feature = "sqlite")]
 mod lite {
     use super::*;
-    use rusqlite::types::{ToSqlOutput, Value as SqlValue, ValueRef};
     use rusqlite::functions::FunctionFlags;
+    use rusqlite::types::{ToSqlOutput, Value as SqlValue, ValueRef};
     use rusqlite::{params_from_iter, Connection, ToSql};
 
     impl ToSql for Cell {

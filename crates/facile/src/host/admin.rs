@@ -131,8 +131,8 @@ fn admin_panel(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         Some(v) => {
             let short = util::short(v);
             return wrong(
-                format!("`allow` is a function that says who gets in, `fn(req)` giving true or false (`{{allow: fn(req) = req.ip() == \"10.0.0.7\"}}`), not {short}"),
-                format!("`allow` est une fonction qui dit qui entre, `fn(req)` donnant true ou false (`{{allow: fn(req) = req.ip() == \"10.0.0.7\"}}`), pas {short}"),
+                format!("`allow` is a function that says who gets in, `fn(req)` giving true or false (`{{allow: staff}}` with `fn staff(req) = ...`), not {short}"),
+                format!("`allow` est une fonction qui dit qui entre, `fn(req)` donnant true ou false (`{{allow: equipe}}` avec `fn equipe(req) = ...`), pas {short}"),
             );
         }
     };

@@ -142,7 +142,8 @@ fn through_pages(b: &mut Browser, rt: &mut Runtime, path: &str, query: &str, hea
 fn id_of(b: &mut Browser, rt: &mut Runtime, path: &str, heading: &str, value: &str) -> String {
     let a = b.get(rt, &format!("{path}?q={}", encode(value)));
     assert_eq!(a.status, 200, "{}", a.body);
-    let at = column(&a.body, heading).iter().position(|v| v == value).unwrap_or_else(|| panic!("a row whose {heading} is {value}: {}", a.body));
+    let at =
+        column(&a.body, heading).iter().position(|v| v == value).unwrap_or_else(|| panic!("a row whose {heading} is {value}: {}", a.body));
     column(&a.body, "Id")[at].clone()
 }
 
@@ -184,7 +185,11 @@ fn the_dashboard(rt: &mut Runtime) {
     assert_eq!(a.status, 200, "{}", a.body);
     assert!(a.body.contains("<title>Admin</title>") && a.body.contains("<h1>Admin</h1>"), "{}", a.body);
     for (table, label) in [("admin_tasks", "Admin tasks"), ("admin_projects", "Admin projects"), ("admin_visits", "Admin visits")] {
-        assert!(a.body.contains(&format!("<h2><a href=\"/admin/{table}\">{label}</a></h2><p class=\"muted\">0 row(s) · table {table}</p>")), "{}", a.body);
+        assert!(
+            a.body.contains(&format!("<h2><a href=\"/admin/{table}\">{label}</a></h2><p class=\"muted\">0 row(s) · table {table}</p>")),
+            "{}",
+            a.body
+        );
         assert!(a.body.contains(&format!("<a href=\"/admin/{table}/new\">Add</a>")), "{}", a.body);
     }
     // A table the panel was not given is not in it.
@@ -270,7 +275,11 @@ fn creating_rows(rt: &mut Runtime) -> (String, String) {
 
     // A project to choose in the form of a task.
     let a = b.get(rt, &format!("{TASKS}/new"));
-    assert!(a.body.contains(&format!("<option value=\"{home}\">{home} · Home</option><option value=\"{work}\">{work} · Work</option>")), "{}", a.body);
+    assert!(
+        a.body.contains(&format!("<option value=\"{home}\">{home} · Home</option><option value=\"{work}\">{work} · Work</option>")),
+        "{}",
+        a.body
+    );
 
     let all = [
         task(
@@ -372,18 +381,51 @@ fn lists(rt: &mut Runtime, home: &str, work: &str) {
     // The columns: the key, the fields, the timestamps; never the secret.
     assert_eq!(
         headings(&a.body),
-        ["Id", "Title", "Notes", "Done", "Urgent", "Priority", "Weight", "Due", "Remind at", "Tags", "Email", "Status", "Project", "Created at", "Updated at"]
+        [
+            "Id",
+            "Title",
+            "Notes",
+            "Done",
+            "Urgent",
+            "Priority",
+            "Weight",
+            "Due",
+            "Remind at",
+            "Tags",
+            "Email",
+            "Status",
+            "Project",
+            "Created at",
+            "Updated at"
+        ]
     );
     assert!(!a.body.contains("api_token") && !a.body.contains("tk-secret"), "{}", a.body);
     // Three rows a page (the application asked for it), in the order of their ids.
     assert_eq!(column(&a.body, "Title"), ["Buy milk", "call Mom", "Apple pie"]);
     assert!(a.body.contains("<span class=\"muted\">7 row(s) · page 1 of 3</span>"), "{}", a.body);
-    assert!(a.body.contains("<a href=\"/admin/admin_tasks?page=2\" rel=\"next\">Next →</a>") && !a.body.contains("rel=\"prev\""), "{}", a.body);
+    assert!(
+        a.body.contains("<a href=\"/admin/admin_tasks?page=2\" rel=\"next\">Next →</a>") && !a.body.contains("rel=\"prev\""),
+        "{}",
+        a.body
+    );
     let first = &rows(&a.body)[0];
     let id = first[0].clone();
     assert_eq!(
         first[1..13],
-        ["Buy milk", "Whole milk from the farm", "yes", "no", "3", "1.5", "2026-12-01", "2026-12-01T08:30:00Z", "{\"a\":[1,2],\"b\":\"<x>\"}", "ada@example.com", "open", home]
+        [
+            "Buy milk",
+            "Whole milk from the farm",
+            "yes",
+            "no",
+            "3",
+            "1.5",
+            "2026-12-01",
+            "2026-12-01T08:30:00Z",
+            "{\"a\":[1,2],\"b\":\"<x>\"}",
+            "ada@example.com",
+            "open",
+            home
+        ]
     );
     // The key leads to the form of the row, a `belongs_to` to the row it refers to.
     assert!(a.body.contains(&format!("<td><a href=\"/admin/admin_tasks/{id}\">{id}</a></td>")), "{}", a.body);
@@ -393,10 +435,20 @@ fn lists(rt: &mut Runtime, home: &str, work: &str) {
     // The pages.
     let a = b.get(rt, &format!("{TASKS}?page=2"));
     assert_eq!(column(&a.body, "Title"), ["zebra crossing", "Éclair au café", "100% wool_socks"]);
-    assert!(a.body.contains("<a href=\"/admin/admin_tasks\" rel=\"prev\">← Previous</a><a href=\"/admin/admin_tasks?page=3\" rel=\"next\">Next →</a>"), "{}", a.body);
+    assert!(
+        a.body.contains(
+            "<a href=\"/admin/admin_tasks\" rel=\"prev\">← Previous</a><a href=\"/admin/admin_tasks?page=3\" rel=\"next\">Next →</a>"
+        ),
+        "{}",
+        a.body
+    );
     let a = b.get(rt, &format!("{TASKS}?page=3"));
     assert_eq!(column(&a.body, "Title"), ["Seeded"]);
-    assert!(a.body.contains("7 row(s) · page 3 of 3") && a.body.contains("page=2\" rel=\"prev\"") && !a.body.contains("rel=\"next\""), "{}", a.body);
+    assert!(
+        a.body.contains("7 row(s) · page 3 of 3") && a.body.contains("page=2\" rel=\"prev\"") && !a.body.contains("rel=\"next\""),
+        "{}",
+        a.body
+    );
     // A row made by code never had its boxes ticked or not: an empty field shows nothing.
     assert_eq!(rows(&a.body)[0][1..13], ["Seeded", "", "no", "", "1", "", "", "", "", "", "open", ""]);
     // A page after the last is the last; a page that is not one is the first.
@@ -444,7 +496,11 @@ fn lists(rt: &mut Runtime, home: &str, work: &str) {
     assert_eq!(column(&b.get(rt, &format!("{TASKS}?dir=desc")).body, "Title"), ["Seeded", "100% wool_socks", "Éclair au café"]);
     // A secret, or a field the model does not have, sorts nothing.
     for sort in ["api_token", "nope", "title;drop"] {
-        assert_eq!(column(&b.get(rt, &format!("{TASKS}?sort={}", encode(sort))).body, "Title"), ["Buy milk", "call Mom", "Apple pie"], "{sort}");
+        assert_eq!(
+            column(&b.get(rt, &format!("{TASKS}?sort={}", encode(sort))).body, "Title"),
+            ["Buy milk", "call Mom", "Apple pie"],
+            "{sort}"
+        );
     }
     // The headings sort: the column sorted says which way, and leads the other way.
     let a = b.get(rt, &format!("{TASKS}?sort=title&page=2"));
@@ -497,14 +553,24 @@ fn lists(rt: &mut Runtime, home: &str, work: &str) {
         "{}",
         a.body
     );
-    assert!(a.body.contains("<span class=\"muted\">Urgent:</span><strong><a href=\"/admin/admin_tasks?sort=title&amp;done=false\">all</a></strong>"), "{}", a.body);
+    assert!(
+        a.body.contains(
+            "<span class=\"muted\">Urgent:</span><strong><a href=\"/admin/admin_tasks?sort=title&amp;done=false\">all</a></strong>"
+        ),
+        "{}",
+        a.body
+    );
 
     // Everything together, and its pages.
     let query = "?q=o&done=false&sort=title&dir=desc";
     let a = b.get(rt, &format!("{TASKS}{query}"));
     assert_eq!(column(&a.body, "Title"), ["Éclair au café", "zebra crossing", "call Mom"]);
     assert!(a.body.contains("4 row(s) · page 1 of 2"), "{}", a.body);
-    assert!(a.body.contains("<a href=\"/admin/admin_tasks?q=o&amp;sort=title&amp;dir=desc&amp;done=false&amp;page=2\" rel=\"next\">"), "{}", a.body);
+    assert!(
+        a.body.contains("<a href=\"/admin/admin_tasks?q=o&amp;sort=title&amp;dir=desc&amp;done=false&amp;page=2\" rel=\"next\">"),
+        "{}",
+        a.body
+    );
     assert_eq!(through_pages(&mut b, rt, TASKS, query, "Title"), ["Éclair au café", "zebra crossing", "call Mom", "Seeded"]);
     assert_eq!(through_pages(&mut b, rt, TASKS, "?q=milk&done=true&urgent=false&sort=weight", "Title"), ["Apple pie", "Buy milk"]);
 
@@ -564,14 +630,22 @@ fn changing_rows(rt: &mut Runtime, home: &str, work: &str) {
     assert_eq!((a.status, a.header("location")), (303, Some("/admin/admin_tasks?notice=saved")), "{}", a.body);
     let a = b.get(rt, &format!("{TASKS}?notice=saved&q=oat"));
     assert!(a.body.contains("<p class=\"notice\" role=\"status\">The changes were saved.</p>"), "{}", a.body);
-    assert_eq!(rows(&a.body)[0][..13], [id.as_str(), "Buy oat milk", "", "no", "yes", "2", "3", "", "", "[\"dairy\",{\"free\":true}]", "", "closed", work]);
+    assert_eq!(
+        rows(&a.body)[0][..13],
+        [id.as_str(), "Buy oat milk", "", "no", "yes", "2", "3", "", "", "[\"dairy\",{\"free\":true}]", "", "closed", work]
+    );
     // What the application reads is a list and a record, not a text.
     let a = b.api(rt, &format!("/token?id={id}"));
     assert_eq!(a.body, "{\"api_token\":null,\"tags\":[\"dairy\",{\"free\":true}],\"notes\":null}");
 
     // A secret is not in the form: saving the row leaves it as it was.
     let seeded = id_of(&mut b, rt, TASKS, "Title", "Seeded");
-    let a = post_task(&mut b, rt, &format!("{TASKS}/{seeded}"), &task("Seeded again", &[("notes", "line one\r\nline two"), ("api_token", "stolen")]));
+    let a = post_task(
+        &mut b,
+        rt,
+        &format!("{TASKS}/{seeded}"),
+        &task("Seeded again", &[("notes", "line one\r\nline two"), ("api_token", "stolen")]),
+    );
     assert_eq!(a.status, 303, "{}", a.body);
     let a = b.api(rt, &format!("/token?id={seeded}"));
     assert_eq!(a.body, "{\"api_token\":\"tk-secret-Seeded\",\"tags\":null,\"notes\":\"line one\\nline two\"}");
@@ -582,7 +656,11 @@ fn changing_rows(rt: &mut Runtime, home: &str, work: &str) {
     let a = post_task(&mut b, rt, &item, &task("y", &[("priority", "0"), ("tags", "[1,")]));
     assert_eq!(a.status, 422, "{}", a.body);
     assert!(a.body.contains(&format!("<title>Admin tasks #{id} · Admin</title>")), "{}", a.body);
-    for (field, message) in [("title", "must be at least 2 characters"), ("priority", "must be at least 1"), ("tags", "must be JSON, like {\"a\": 1} or [1, 2]")] {
+    for (field, message) in [
+        ("title", "must be at least 2 characters"),
+        ("priority", "must be at least 1"),
+        ("tags", "must be JSON, like {\"a\": 1} or [1, 2]"),
+    ] {
         let label = between(&a.body, &format!("<label for=\"{field}\">"), "</label>");
         assert_eq!(text_of(between(label, "role=\"alert\">", "</p>")), message, "{field}");
     }
@@ -604,7 +682,13 @@ fn changing_rows(rt: &mut Runtime, home: &str, work: &str) {
     assert!(!a.body.contains("1999-01-01"), "{}", a.body);
 
     // A row that is not there.
-    for path in [format!("{TASKS}/999999999"), format!("{TASKS}/abc"), format!("{TASKS}/999999999/delete"), format!("{TASKS}/1e3"), format!("{TASKS}/-1")] {
+    for path in [
+        format!("{TASKS}/999999999"),
+        format!("{TASKS}/abc"),
+        format!("{TASKS}/999999999/delete"),
+        format!("{TASKS}/1e3"),
+        format!("{TASKS}/-1"),
+    ] {
         let a = b.get(rt, &path);
         assert_eq!(a.status, 404, "{path}: {}", a.body);
         assert!(a.body.contains("<h1>Not found</h1>") && a.body.contains("No row has this id."), "{}", a.body);
@@ -613,7 +697,13 @@ fn changing_rows(rt: &mut Runtime, home: &str, work: &str) {
 
     // A relation to a table the panel does not manage: its id is typed.
     let a = b.get(rt, &format!("{VISITS}/new"));
-    assert!(a.body.contains("<label for=\"place_id\">Place<input type=\"number\" name=\"place_id\" id=\"place_id\" value=\"\" step=\"1\"></label>"), "{}", a.body);
+    assert!(
+        a.body.contains(
+            "<label for=\"place_id\">Place<input type=\"number\" name=\"place_id\" id=\"place_id\" value=\"\" step=\"1\"></label>"
+        ),
+        "{}",
+        a.body
+    );
     assert_eq!(b.post(rt, &format!("{VISITS}/new"), &[("note", "Once"), ("place_id", "7")]).status, 303);
     let a = b.get(rt, VISITS);
     assert_eq!((column(&a.body, "Note"), column(&a.body, "Place")), (vec!["Once".to_string()], vec!["7".to_string()]));
@@ -629,13 +719,23 @@ fn deleting_rows(rt: &mut Runtime) {
     let a = b.get(rt, &format!("{item}/delete"));
     assert_eq!(a.status, 200, "{}", a.body);
     assert!(a.body.contains(&format!("<p>Delete Admin tasks #{id}? This cannot be undone.</p>")), "{}", a.body);
-    assert!(a.body.contains(&format!("<form method=\"post\" action=\"{item}/delete\" class=\"row\"><button type=\"submit\" class=\"danger\">Delete</button>")), "{}", a.body);
+    assert!(
+        a.body.contains(&format!(
+            "<form method=\"post\" action=\"{item}/delete\" class=\"row\"><button type=\"submit\" class=\"danger\">Delete</button>"
+        )),
+        "{}",
+        a.body
+    );
     assert!(a.body.contains(&format!("<a class=\"button ghost\" href=\"{item}\">Cancel</a>")), "{}", a.body);
     assert_eq!(through_pages(&mut b, rt, TASKS, "", "Title").len(), 7);
     let a = b.post(rt, &format!("{item}/delete"), &[]);
     assert_eq!((a.status, a.header("location")), (303, Some("/admin/admin_tasks?notice=deleted")), "{}", a.body);
     let a = b.get(rt, &format!("{TASKS}?notice=deleted"));
-    assert!(a.body.contains("<p class=\"notice\" role=\"status\">The row was deleted.</p>") && a.body.contains("6 row(s) · page 1 of 2"), "{}", a.body);
+    assert!(
+        a.body.contains("<p class=\"notice\" role=\"status\">The row was deleted.</p>") && a.body.contains("6 row(s) · page 1 of 2"),
+        "{}",
+        a.body
+    );
     assert!(!through_pages(&mut b, rt, TASKS, "", "Title").contains(&"zebra crossing".to_string()));
     // Gone: its form, and deleting it again.
     assert_eq!(b.get(rt, &item).status, 404);
@@ -659,7 +759,13 @@ fn forms_of_another_site_are_refused(rt: &mut Runtime) {
     assert_eq!(through_pages(&mut b, rt, TASKS, "", "Title"), before, "nothing was written");
     // The site's own forms pass.
     for headers in [&[("sec-fetch-site", "same-origin")][..], &[("origin", "http://localhost")]] {
-        let a = b.send_with(rt, "POST", &format!("{TASKS}/{id}"), headers, &form(&[("title", "Apple pie"), ("priority", "1"), ("status", "open")]));
+        let a = b.send_with(
+            rt,
+            "POST",
+            &format!("{TASKS}/{id}"),
+            headers,
+            &form(&[("title", "Apple pie"), ("priority", "1"), ("status", "open")]),
+        );
         assert_eq!(a.status, 303, "{headers:?}: {}", a.body);
     }
 }
@@ -741,8 +847,17 @@ fn with_accounts(database: Option<String>) {
         assert_eq!(log_in(&mut boss, rt, &boss_email, "the password of the boss").header("location"), Some("/"));
         let a = boss.get(rt, "/admin");
         assert_eq!(a.status, 200, "{}", a.body);
-        assert!(a.body.contains("<title>Back office</title>") && a.body.contains("<strong><a href=\"/admin\">Back office</a></strong>"), "{}", a.body);
-        assert!(a.body.contains("<h2><a href=\"/admin/users\">Users</a></h2>") && a.body.contains("<a href=\"/admin/admin_notes\">Admin notes</a>"), "{}", a.body);
+        assert!(
+            a.body.contains("<title>Back office</title>") && a.body.contains("<strong><a href=\"/admin\">Back office</a></strong>"),
+            "{}",
+            a.body
+        );
+        assert!(
+            a.body.contains("<h2><a href=\"/admin/users\">Users</a></h2>")
+                && a.body.contains("<a href=\"/admin/admin_notes\">Admin notes</a>"),
+            "{}",
+            a.body
+        );
         // Who looks at the panel, and the way to the account page.
         assert!(a.body.contains(&format!("<a href=\"/account\" title=\"My account\">{boss_email}</a>")), "{}", a.body);
 
@@ -756,7 +871,12 @@ fn with_accounts(database: Option<String>) {
         assert_eq!(row[1..5], [email.as_str(), "Ada <b>", "no", "no"]);
         assert!(a.body.contains("<td>Ada &lt;b&gt;</td>"), "{}", a.body);
         let hidden = ["password", "argon2", "$fast", "secret", "session_version", "hash"];
-        for page in [format!("{USERS}?q={}", encode(&email)), format!("{USERS}/{id}"), format!("{USERS}/new"), format!("{USERS}?sort=email&dir=desc")] {
+        for page in [
+            format!("{USERS}?q={}", encode(&email)),
+            format!("{USERS}/{id}"),
+            format!("{USERS}/new"),
+            format!("{USERS}?sort=email&dir=desc"),
+        ] {
             let a = boss.get(rt, &page);
             assert_eq!(a.status, 200, "{page}: {}", a.body);
             let shown = a.body.split("</head>").nth(1).unwrap();
@@ -766,7 +886,10 @@ fn with_accounts(database: Option<String>) {
         }
         // Neither sorted nor filtered nor searched by what the model does not have.
         assert_eq!(boss.get(rt, &format!("{USERS}?sort=password_hash&session_version=0&q={}", encode(&email))).status, 200);
-        assert!(rows(&boss.get(rt, &format!("{USERS}?q=%24")).body).iter().all(|r| r.iter().any(|c| c.contains('$'))), "a hash is not searched");
+        assert!(
+            rows(&boss.get(rt, &format!("{USERS}?q=%24")).body).iter().all(|r| r.iter().any(|c| c.contains('$'))),
+            "a hash is not searched"
+        );
         // The filters of the booleans.
         let admins = boss.get(rt, &format!("{USERS}?admin=true&q={}", encode(&boss_email)));
         assert_eq!(column(&admins.body, "Email"), [boss_email.as_str()]);
@@ -776,7 +899,11 @@ fn with_accounts(database: Option<String>) {
         let a = boss.get(rt, &format!("{USERS}/{id}"));
         assert!(a.body.contains(&format!("name=\"email\" id=\"email\" value=\"{email}\" required maxlength=\"254\"")), "{}", a.body);
         assert!(a.body.contains("<input type=\"checkbox\" name=\"admin\" id=\"admin\" value=\"true\">Admin"), "{}", a.body);
-        assert!(a.body.contains("<input type=\"checkbox\" name=\"two_factor\" id=\"two_factor\" value=\"true\" disabled>Two factor"), "{}", a.body);
+        assert!(
+            a.body.contains("<input type=\"checkbox\" name=\"two_factor\" id=\"two_factor\" value=\"true\" disabled>Two factor"),
+            "{}",
+            a.body
+        );
         // Making someone an administrator.
         let a = boss.post(rt, &format!("{USERS}/{id}"), &[("email", &email), ("name", "Ada"), ("admin", "true")]);
         assert_eq!((a.status, a.header("location")), (303, Some("/admin/users?notice=saved")), "{}", a.body);
@@ -814,7 +941,10 @@ fn with_accounts(database: Option<String>) {
         let invited = address("invited");
         let a = boss.post(rt, &format!("{USERS}/new"), &[("email", &invited), ("name", "Invited"), ("two_factor", "true")]);
         assert_eq!(a.status, 303, "{}", a.body);
-        assert_eq!(rows(&boss.get(rt, &format!("{USERS}?q={}", encode(&invited))).body)[0][1..5], [invited.as_str(), "Invited", "no", "no"]);
+        assert_eq!(
+            rows(&boss.get(rt, &format!("{USERS}?q={}", encode(&invited))).body)[0][1..5],
+            [invited.as_str(), "Invited", "no", "no"]
+        );
         for attempt in ["", "a long password"] {
             assert_eq!(log_in(&mut Browser::local(), rt, &invited, attempt).status, 422);
         }
@@ -832,7 +962,13 @@ fn with_accounts(database: Option<String>) {
         assert_eq!(boss.post(rt, &format!("{USERS}/{invited_id}/delete"), &[]).status, 303);
         assert!(rows(&boss.get(rt, &format!("{USERS}?q={}", encode(&invited))).body).is_empty());
         // Forms of another site are refused here too.
-        let a = boss.send_with(rt, "POST", &format!("{USERS}/{id}"), &[("origin", "https://evil.example")], &form(&[("email", &moved), ("name", "Ada"), ("admin", "true")]));
+        let a = boss.send_with(
+            rt,
+            "POST",
+            &format!("{USERS}/{id}"),
+            &[("origin", "https://evil.example")],
+            &form(&[("email", &moved), ("name", "Ada"), ("admin", "true")]),
+        );
         assert_eq!(a.status, 403, "{}", a.body);
         assert_eq!(rows(&boss.get(rt, &format!("{USERS}?q={}", encode(&moved))).body)[0][3], "no");
         // Logged out, the administrator is a visitor again.
@@ -908,4 +1044,298 @@ fn mongodb() {
     let Some(url) = server("FACILE_TEST_MONGODB") else { return };
     scenario(Some(url.clone()));
     with_accounts(Some(url));
+}
+
+/// An application with a panel for one model (its table: `table`), written with `options` and `rest`.
+fn app_with(table: &str, options: &str, rest: &str) -> String {
+    format!(
+        "items = model(\"{table}\" {{name: field(:text {{required: true max: 80}}) done: :bool}})\n\n\
+         app(\"Essai\")\n  |> admin_panel({{models: [items] {options}}})\n{rest}"
+    )
+}
+
+#[test]
+fn what_is_refused_when_the_application_is_written() {
+    let model = "items = model(\"adm_refused\" {name: :text})\n\n";
+    for (case, said) in [
+        ("app(\"X\") |> admin_panel()", "give the models the panel manages: `admin_panel(app {models: [tasks projects]})`"),
+        ("app(\"X\") |> admin_panel({models: []})", "give the models the panel manages"),
+        ("app(\"X\") |> admin_panel({models: None})", "give the models the panel manages"),
+        ("app(\"X\") |> admin_panel([items])", "the options are a record (`admin_panel(app {models: [tasks projects]})`), not [{"),
+        ("app(\"X\") |> admin_panel({model: items})", "`model` is not one of its options: models, path, title, per_page, allow"),
+        ("app(\"X\") |> admin_panel({models: [\"adm_refused\"]})", "`models` is a list of models made by `model(...)`"),
+        ("app(\"X\") |> admin_panel({models: [items |> where(:name \"x\")]})", "each one whole, without `where` nor `limit`"),
+        ("app(\"X\") |> admin_panel({models: [items |> limit(3)]})", "each one whole, without `where` nor `limit`"),
+        ("app(\"X\") |> admin_panel({models: [items items]})", "the model of the table `adm_refused` is given twice in `models`"),
+        ("app(\"X\") |> admin_panel({models: items path: \"admin\"})", "`path` is where the panel goes, a path that starts with `/`"),
+        ("app(\"X\") |> admin_panel({models: items path: \"/\"})", "`path` is where the panel goes"),
+        (
+            "app(\"X\") |> admin_panel({models: items path: \"/admin/:id\"})",
+            "without parameters (`{path: \"/backoffice\"}`), not \"/admin/:id\"",
+        ),
+        ("app(\"X\") |> admin_panel({models: items path: \"/a b\"})", "`path` is where the panel goes"),
+        (
+            "app(\"X\") |> admin_panel({models: items title: 3})",
+            "`title` is the title of the pages, a text (`{title: \"Back office\"}`), not 3",
+        ),
+        ("app(\"X\") |> admin_panel({models: items title: \" \"})", "`title` is the title of the pages"),
+        (
+            "app(\"X\") |> admin_panel({models: items per_page: 0})",
+            "`per_page` is how many rows a page of a list shows, between 1 and 500 (`{per_page: 50}`), not 0",
+        ),
+        ("app(\"X\") |> admin_panel({models: items per_page: 501})", "between 1 and 500"),
+        ("app(\"X\") |> admin_panel({models: items per_page: \"25\"})", "between 1 and 500"),
+        (
+            "app(\"X\") |> admin_panel({models: items allow: true})",
+            "`allow` is a function that says who gets in, `fn(req)` giving true or false",
+        ),
+        (
+            "app(\"X\") |> admin_panel({models: items}) |> admin_panel({models: items})",
+            "this application has an admin panel already: call `admin_panel` once, with all its models",
+        ),
+        ("admin_panel({models: items})", "the first argument must be an application made by `app(\"name\")`"),
+    ] {
+        let e = load_error("admin-refused", &[("app.ry", &format!("{model}{case}\n"))]);
+        assert!(e.contains(said), "{case}: {e}");
+    }
+    // One model alone, and options left out by `None` (what `env("X")` gives), are fine.
+    let app = format!(
+        "{model}app(\"X\") |> admin_panel({{models: items path: None title: env(\"ADM_NO_SUCH_TITLE\") per_page: None allow: None}})\n"
+    );
+    with_app("admin-accepted", &[("app.ry", &app)], |rt| {
+        let a = Browser::local().get(rt, "/admin");
+        assert_eq!(a.status, 200, "{}", a.body);
+        assert!(a.body.contains("<title>Admin</title>"), "{}", a.body);
+    });
+}
+
+#[test]
+fn the_path_the_title_and_the_rows_of_a_page() {
+    // 25 rows a page unless the application says; the panel where it says, under the title it gives.
+    let rest = "  |> on_start(fn() = db.insert_all(items, (1..26).map { |i| {name: \"Item {i}\"} }))\n";
+    let app = app_with("adm_paged", "path: \"/backoffice/\" title: \"Back <office>\"", rest);
+    with_app("admin-path", &[("app.ry", &app)], |rt| {
+        let mut b = Browser::local();
+        assert_eq!(b.get(rt, "/admin").status, 404);
+        let a = b.get(rt, "/backoffice");
+        assert_eq!(a.status, 200, "{}", a.body);
+        assert!(a.body.contains("<title>Back &lt;office&gt;</title>"), "{}", a.body);
+        assert!(a.body.contains("<strong><a href=\"/backoffice\">Back &lt;office&gt;</a></strong>"), "{}", a.body);
+        assert!(
+            a.body.contains("<h2><a href=\"/backoffice/adm_paged\">Adm paged</a></h2><p class=\"muted\">26 row(s) · table adm_paged</p>"),
+            "{}",
+            a.body
+        );
+        let a = b.get(rt, "/backoffice/adm_paged/");
+        assert!(a.body.contains("<title>Adm paged · Back &lt;office&gt;</title>"), "{}", a.body);
+        assert_eq!(rows(&a.body).len(), 25);
+        assert!(
+            a.body.contains("26 row(s) · page 1 of 2") && a.body.contains("<a href=\"/backoffice/adm_paged?page=2\" rel=\"next\">"),
+            "{}",
+            a.body
+        );
+        assert_eq!(column(&b.get(rt, "/backoffice/adm_paged?page=2").body, "Name"), ["Item 26"]);
+        // The forms post where the panel is, and come back there.
+        let a = b.get(rt, "/backoffice/adm_paged/new");
+        assert!(a.body.contains("<form method=\"post\" action=\"/backoffice/adm_paged/new\" class=\"card\">"), "{}", a.body);
+        let a = b.post(rt, "/backoffice/adm_paged/new", &[("name", "One more")]);
+        assert_eq!(a.header("location"), Some("/backoffice/adm_paged?notice=created"), "{}", a.body);
+    });
+    let app = app_with("adm_two", "per_page: 2", "  |> on_start(fn() = db.insert_all(items, (1..5).map { |i| {name: \"Item {i}\"} }))\n");
+    with_app("admin-two", &[("app.ry", &app)], |rt| {
+        let a = Browser::local().get(rt, "/admin/adm_two?page=3");
+        assert_eq!(column(&a.body, "Name"), ["Item 5"]);
+        assert!(a.body.contains("5 row(s) · page 3 of 3"), "{}", a.body);
+    });
+}
+
+#[test]
+fn the_pages_follow_the_language_of_the_application() {
+    let app = app_with("adm_fr", "", "  |> settings({lang: \"fr\"})\n");
+    with_app("admin-fr", &[("app.ry", &app)], |rt| {
+        let mut b = Browser::local();
+        let a = b.get(rt, "/admin");
+        assert!(a.body.contains("<html lang=\"fr\"") && a.body.contains("0 ligne(s) · table adm_fr"), "{}", a.body);
+        assert!(a.body.contains(">Voir</a>") && a.body.contains(">Ajouter</a>"), "{}", a.body);
+        let a = b.get(rt, "/admin/adm_fr/new");
+        assert!(a.body.contains("<h1>Adm fr: nouvelle ligne</h1>") && a.body.contains("(automatique)"), "{}", a.body);
+        assert!(a.body.contains("<button type=\"submit\">Créer</button>"), "{}", a.body);
+        assert_eq!(b.post(rt, "/admin/adm_fr/new", &[("name", "Lait"), ("done", "true")]).status, 303);
+        let a = b.get(rt, "/admin/adm_fr?notice=created");
+        assert!(a.body.contains("La ligne a été créée.") && a.body.contains("1 ligne(s) · page 1 sur 1"), "{}", a.body);
+        assert!(a.body.contains("placeholder=\"Rechercher\"") && a.body.contains(">tous</a>") && a.body.contains(">oui</a>"), "{}", a.body);
+        assert_eq!(column(&a.body, "Done"), ["oui"]);
+        let id = column(&a.body, "Id")[0].clone();
+        let a = b.get(rt, &format!("/admin/adm_fr/{id}"));
+        assert!(a.body.contains("Enregistrer") && a.body.contains("Supprimer cette ligne"), "{}", a.body);
+        let a = b.get(rt, &format!("/admin/adm_fr/{id}/delete"));
+        assert!(
+            a.body.contains(&format!("Supprimer Adm fr #{id} ? Cette action est définitive.")) && a.body.contains("Annuler"),
+            "{}",
+            a.body
+        );
+        assert!(text_of(&b.get(rt, "/admin/adm_fr/999999").body).contains("Aucune ligne n'a cet identifiant."));
+        let a = Browser::from("10.0.0.7").get(rt, "/admin");
+        assert!(a.body.contains("<h1>Réservé aux administrateurs</h1>"), "{}", a.body);
+        let a = b.send_with(rt, "POST", "/admin/adm_fr/new", &[("origin", "https://evil.example")], "name=x");
+        assert!(a.status == 403 && a.body.contains("Ce formulaire a été envoyé depuis un autre site"), "{}", a.body);
+    });
+}
+
+#[test]
+fn the_panel_is_not_in_the_api_documentation() {
+    let app = app_with("adm_docs", "", "  |> resource(\"/api/items\" items)\n  |> api_docs(\"Items\")\n");
+    with_app("admin-docs", &[("app.ry", &app)], |rt| {
+        let a = Browser::local().get(rt, "/openapi.json");
+        assert_eq!(a.status, 200);
+        assert!(a.body.contains("\"/api/items\"") && !a.body.contains("/admin") && !a.body.contains("Admin:"), "{}", a.body);
+        assert_eq!(Browser::local().get(rt, "/admin").status, 200);
+    });
+}
+
+#[test]
+fn allow_decides_who_gets_in() {
+    // Without accounts: the rule alone, wherever the request comes from.
+    let app = app_with("adm_allow", "allow: fn(req) = req.header(\"x-key\") == Some(\"open sesame\")", "");
+    with_app("admin-allow", &[("app.ry", &app)], |rt| {
+        let mut far = Browser::from("10.0.0.7");
+        let a = far.send_with(rt, "GET", "/admin", &[("x-key", "open sesame")], "");
+        assert_eq!(a.status, 200, "{}", a.body);
+        let a = far.send_with(rt, "POST", "/admin/adm_allow/new", &[("x-key", "open sesame")], "name=Allowed");
+        assert_eq!(a.status, 303, "{}", a.body);
+        // This machine is no longer let in for being this machine.
+        assert_eq!(Browser::local().get(rt, "/admin").status, 403);
+        assert_eq!(far.send_with(rt, "GET", "/admin/adm_allow", &[("x-key", "open")], "").status, 403);
+        assert_eq!(Browser::local().post(rt, "/admin/adm_allow/new", &[("name", "Refused")]).status, 403);
+        let a = far.send_with(rt, "GET", "/admin/adm_allow", &[("x-key", "open sesame")], "");
+        assert_eq!(column(&a.body, "Name"), ["Allowed"]);
+    });
+    // A rule that does not say yes or no stops the request with what to write.
+    let app = app_with("adm_allow_bad", "allow: fn(req) = req.header(\"x-key\")", "");
+    with_app("admin-allow-bad", &[("app.ry", &app)], |rt| {
+        let a = Browser::local().get(rt, "/admin");
+        assert_eq!(a.status, 500, "{}", a.body);
+        assert!(a.body.contains("`allow` says whether the request gets in: it must give true or false, not None"), "{}", a.body);
+    });
+    // With accounts: the rule reads the user; visitors go to the login page first.
+    let rule = "allow: fn(req) = match req.user()\n    Some(u) -> u.email.ends_with(\"@staff.example.org\")\n    None -> false\n  end";
+    let accounts = "  |> auth.accounts({secret: \"the key of the tests of the admin panel, long enough\" hasher: :fast_for_tests})\n";
+    let app = app_with("adm_allow_users", rule, accounts);
+    with_app("admin-allow-users", &[("app.ry", &app)], |rt| {
+        let mut visitor = Browser::local();
+        assert_eq!(visitor.get(rt, "/admin").header("location"), Some("/login?next=/admin"));
+        assert_eq!(visitor.api(rt, "/admin").status, 401);
+        let mut other = Browser::local();
+        assert_eq!(sign_up(&mut other, rt, "Other", &address("other"), "a long password").status, 303);
+        let a = other.get(rt, "/admin");
+        assert_eq!(a.status, 403, "{}", a.body);
+        assert!(a.body.contains("<h1>Administrators only</h1>"), "{}", a.body);
+        assert_eq!(other.api(rt, "/admin").body, "{\"error\":\"administrators only\"}");
+        // Staff gets in without being an administrator: the rule replaced the default one.
+        let mut staff = Browser::from("10.0.0.7");
+        let email = address("staff").replace("@example.com", "@staff.example.org");
+        assert_eq!(sign_up(&mut staff, rt, "Staff", &email, "a long password").status, 303);
+        let a = staff.get(rt, "/admin");
+        assert_eq!(a.status, 200, "{}", a.body);
+        assert!(a.body.contains(&format!("<a href=\"/account\" title=\"My account\">{email}</a>")), "{}", a.body);
+    });
+}
+
+#[test]
+fn a_panel_belongs_to_the_application_that_is_served() {
+    let app = "items = model(\"adm_mounted\" {name: :text})\n\n\
+               back = app(\"Back\") |> admin_panel({models: [items]})\n\n\
+               app(\"Front\") |> mount(\"/back\" back)\n";
+    with_app("admin-mounted", &[("app.ry", app)], |rt| {
+        let a = Browser::local().get(rt, "/back/admin");
+        assert_eq!(a.status, 500, "{}", a.body);
+        assert!(a.body.contains("the admin panel belongs to the application that is served: call `admin_panel` on it"), "{}", a.body);
+    });
+}
+
+#[test]
+fn behind_the_shield_the_pages_keep_their_policy() {
+    let app = app_with("adm_shield", "", "  |> middleware(mw.shield())\n");
+    with_app("admin-shield", &[("app.ry", &app)], |rt| {
+        let mut b = Browser::local();
+        let a = b.send_with(rt, "GET", "/admin/adm_shield/new", &[("host", "localhost"), ("user-agent", "Mozilla/5.0")], "");
+        assert_eq!(a.status, 200, "{}", a.body);
+        let policies = a.all("content-security-policy");
+        assert_eq!(policies.len(), 1, "{policies:?}");
+        assert!(policies[0].starts_with("default-src 'none'; style-src 'self' 'sha256-"), "{policies:?}");
+        let style = between(&a.body, "<style>", "</style>");
+        assert!(policies[0].contains(&facile::csp::hash_source(style)), "the style of the page is allowed");
+        let a = b.send_with(
+            rt,
+            "POST",
+            "/admin/adm_shield/new",
+            &[("host", "localhost"), ("user-agent", "Mozilla/5.0"), ("origin", "http://localhost")],
+            "name=Shielded",
+        );
+        assert_eq!(a.status, 303, "{}", a.body);
+    });
+}
+
+#[test]
+fn a_secret_the_model_requires_is_said_above_the_form() {
+    let app = "keys = model(\"adm_keys\" {label: field(:text {required: true max: 40}) api_token: field(:text {required: true}) password: :text client_secret: :text})\n\n\
+               fn seed() = db.insert(keys {label: \"Made by code\" api_token: \"tok-123456\" password: \"hunter2hunter2\" client_secret: \"s3cr3t-value\"})\n\n\
+               app(\"Keys\") |> admin_panel({models: keys}) |> on_start(seed)\n";
+    with_app("admin-keys", &[("app.ry", app)], |rt| {
+        let mut b = Browser::local();
+        // Nothing of the three fields: not their names, not what they hold.
+        let a = b.get(rt, "/admin/adm_keys");
+        assert_eq!(headings(&a.body), ["Id", "Label", "Created at", "Updated at"]);
+        let id = column(&a.body, "Id")[0].clone();
+        for page in [
+            "/admin/adm_keys".to_string(),
+            format!("/admin/adm_keys/{id}"),
+            "/admin/adm_keys/new".to_string(),
+            "/admin/adm_keys?sort=api_token".to_string(),
+        ] {
+            let a = b.get(rt, &page);
+            for word in ["api_token", "Api token", "tok-123456", "hunter2", "password", "client_secret", "s3cr3t"] {
+                assert!(!a.body.split("</head>").nth(1).unwrap().contains(word), "{word} in {page}: {}", a.body);
+            }
+        }
+        assert!(rows(&b.get(rt, "/admin/adm_keys?q=tok-123456").body).is_empty());
+        assert_eq!(column(&b.get(rt, "/admin/adm_keys?sort=password&q=made").body, "Label"), ["Made by code"]);
+        // A row the form cannot make whole is refused with the reason, not written half.
+        let a = b.post(rt, "/admin/adm_keys/new", &[("label", "From the panel"), ("api_token", "forged")]);
+        assert_eq!(a.status, 422, "{}", a.body);
+        assert!(a.body.contains("<p class=\"error\" role=\"alert\">Some fields are not right: api_token is required</p>"), "{}", a.body);
+        assert!(a.body.contains("value=\"From the panel\""), "{}", a.body);
+        assert_eq!(rows(&b.get(rt, "/admin/adm_keys").body).len(), 1);
+        // Changing the row leaves its secrets alone.
+        assert_eq!(b.post(rt, &format!("/admin/adm_keys/{id}"), &[("label", "Renamed"), ("password", "x"), ("api_token", "")]).status, 303);
+        assert_eq!(column(&b.get(rt, "/admin/adm_keys").body, "Label"), ["Renamed"]);
+    });
+}
+
+#[test]
+fn every_worker_serves_the_panel() {
+    let app = app_with("adm_workers", "", "");
+    let files = [("app.ry", app.as_str())];
+    with_app("admin-workers", &files, |rt| {
+        assert_eq!(Browser::local().post(rt, "/admin/adm_workers/new", &[("name", "Made by one worker")]).status, 303);
+    });
+    // Another worker, on its own thread with its own copy of the application.
+    with_app("admin-workers", &files, |rt| {
+        let a = Browser::local().get(rt, "/admin/adm_workers");
+        assert_eq!(column(&a.body, "Name"), ["Made by one worker"]);
+    });
+}
+
+#[test]
+fn a_pure_page_of_the_application_is_still_kept() {
+    // The panel computes each of its pages; the other pages of the application are kept as before.
+    let app = app_with("adm_pure", "", "  |> on_get(\"/pure\" fn(req) = \"always the same\")\n");
+    with_app("admin-pure", &[("app.ry", &app)], |rt| {
+        let mut b = Browser::local();
+        assert_eq!(b.get(rt, "/pure").body, "always the same");
+        assert_eq!(b.get(rt, "/admin").status, 200);
+        // Asked by another machine after this one: computed again, and refused.
+        assert_eq!(Browser::from("10.0.0.7").get(rt, "/admin").status, 403);
+        assert_eq!(Browser::from("10.0.0.7").get(rt, "/pure").body, "always the same");
+    });
 }

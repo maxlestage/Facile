@@ -47,6 +47,9 @@ use pages::{Choice, FormView, Heading, Input, ListView, Shown, Viewer};
 /// The name of the function, in messages.
 const F: &str = "admin_panel";
 
+/// The messages of a form, by field.
+type Messages = Vec<(String, String)>;
+
 /// A `belongs_to` is a list to choose from up to this many rows; an id to type beyond.
 const MAX_CHOICES: usize = 200;
 
@@ -663,7 +666,7 @@ fn form_page(
     index: usize,
     target: Option<(i64, &orm::Row)>,
     text: &dyn Fn(&Field) -> String,
-    refused: Option<Vec<(String, String)>>,
+    errors: Messages,
     general: Option<String>,
     span: Span,
 ) -> Fallible<Value> {
@@ -683,9 +686,9 @@ fn form_page(
             field: f,
         });
     }
-    let errors = refused.unwrap_or_default();
     // What is wrong with a field the form does not show is said above it.
-    let hidden: Vec<String> = errors.iter().filter(|(name, _)| !inputs.iter().any(|i| i.field.name == *name)).map(|(name, e)| format!("{name} {e}")).collect();
+    let hidden: Vec<String> =
+        errors.iter().filter(|(name, _)| !inputs.iter().any(|i| i.field.name == *name)).map(|(name, e)| format!("{name} {e}")).collect();
     let general = match (general, hidden.is_empty()) {
         (Some(g), _) => Some(g),
         (None, false) => Some(format!("{} {}", texts.invalid, hidden.join(", "))),
@@ -723,14 +726,16 @@ fn form_page(
 }
 
 /// What the database refused, as the form says it; an error for what is not the form's fault.
-fn refusal(o: &Opened, refused: Refused, span: Span) -> Fallible<(Option<Vec<(String, String)>>, Option<String>)> {
+fn refusal(o: &Opened, refused: Refused, span: Span) -> Fallible<(Messages, Option<String>)> {
     let texts = pages::texts(&o.panel.lang);
     match refused {
-        Refused::Invalid(errors) => Ok((Some(errors), None)),
+        Refused::Invalid(errors) => Ok((errors, None)),
         // Two requests at once for the same unique value: the index of the database refused the second.
-        Refused::Database(e) if e.to_lowercase().contains("unique") || e.to_lowercase().contains("duplicate") => Ok((None, Some(texts.taken.to_string()))),
+        Refused::Database(e) if e.to_lowercase().contains("unique") || e.to_lowercase().contains("duplicate") => {
+            Ok((Vec::new(), Some(texts.taken.to_string())))
+        }
         Refused::Database(e) => Err(error(F, e, span)),
-        Refused::Missing => Ok((None, Some(texts.no_row.to_string()))),
+        Refused::Missing => Ok((Vec::new(), Some(texts.no_row.to_string()))),
     }
 }
 
@@ -757,7 +762,7 @@ pub fn new_page(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         None if f.kind == Kind::Bool => "false".to_string(),
         None => String::new(),
     };
-    form_page(&o, index, None, &defaults, None, None, span)
+    form_page(&o, index, None, &defaults, Vec::new(), None, span)
 }
 
 pub fn create(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -782,14 +787,14 @@ pub fn create(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             Ok(_) => return done(see_other(&format!("{}?notice=created", o.panel.base(index)))),
             Err(refused) => {
                 let (fields, general) = refusal(&o, refused, span)?;
-                errors.extend(fields.unwrap_or_default());
+                errors.extend(fields);
                 if let Some(general) = general {
-                    return form_page(&o, index, None, &again, Some(errors), Some(general), span);
+                    return form_page(&o, index, None, &again, errors, Some(general), span);
                 }
             }
         }
     }
-    form_page(&o, index, None, &again, Some(errors), None, span)
+    form_page(&o, index, None, &again, errors, None, span)
 }
 
 /// The row the path names, or the page that says there is none.
@@ -818,7 +823,7 @@ pub fn edit_page(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         let at = names.iter().position(|n| *n == f.name);
         form_text(at.and_then(|at| row.get(at)).unwrap_or(&Cell::Null), f.kind)
     };
-    form_page(&o, index, Some((id, &row)), &held, None, None, span)
+    form_page(&o, index, Some((id, &row)), &held, Vec::new(), None, span)
 }
 
 pub fn save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -855,14 +860,14 @@ pub fn save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             Err(Refused::Missing) => return Ok(o.not_found()),
             Err(refused) => {
                 let (fields, general) = refusal(&o, refused, span)?;
-                errors.extend(fields.unwrap_or_default());
+                errors.extend(fields);
                 if let Some(general) = general {
-                    return form_page(&o, index, Some((id, &row)), &again, Some(errors), Some(general), span);
+                    return form_page(&o, index, Some((id, &row)), &again, errors, Some(general), span);
                 }
             }
         }
     }
-    form_page(&o, index, Some((id, &row)), &again, Some(errors), None, span)
+    form_page(&o, index, Some((id, &row)), &again, errors, None, span)
 }
 
 pub fn confirm(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -938,9 +943,45 @@ mod tests {
         let m = Model {
             table: "tasks".into(),
             fields: vec![
-                Field { name: "title".into(), kind: Kind::Text, required: true, unique: false, index: false, default: None, min: None, max: None, email: false, one_of: vec![], refers: None },
-                Field { name: "done".into(), kind: Kind::Bool, required: false, unique: false, index: false, default: None, min: None, max: None, email: false, one_of: vec![], refers: None },
-                Field { name: "api_token".into(), kind: Kind::Text, required: false, unique: false, index: false, default: None, min: None, max: None, email: false, one_of: vec![], refers: None },
+                Field {
+                    name: "title".into(),
+                    kind: Kind::Text,
+                    required: true,
+                    unique: false,
+                    index: false,
+                    default: None,
+                    min: None,
+                    max: None,
+                    email: false,
+                    one_of: vec![],
+                    refers: None,
+                },
+                Field {
+                    name: "done".into(),
+                    kind: Kind::Bool,
+                    required: false,
+                    unique: false,
+                    index: false,
+                    default: None,
+                    min: None,
+                    max: None,
+                    email: false,
+                    one_of: vec![],
+                    refers: None,
+                },
+                Field {
+                    name: "api_token".into(),
+                    kind: Kind::Text,
+                    required: false,
+                    unique: false,
+                    index: false,
+                    default: None,
+                    min: None,
+                    max: None,
+                    email: false,
+                    one_of: vec![],
+                    refers: None,
+                },
             ],
             has_many: vec![],
             timestamps: true,
@@ -954,7 +995,10 @@ mod tests {
         assert_eq!(asked.filters, [("done".to_string(), true)]);
         assert_eq!(asked.link("/admin/tasks", &[]), "/admin/tasks?q=milk&sort=title&dir=desc&done=true&page=3");
         assert_eq!(asked.link("/admin/tasks", &[("page", None), ("done", None)]), "/admin/tasks?q=milk&sort=title&dir=desc");
-        assert_eq!(asked.link("/admin/tasks", &[("q", Some("a b&c".into()))]), "/admin/tasks?sort=title&dir=desc&done=true&page=3&q=a%20b%26c");
+        assert_eq!(
+            asked.link("/admin/tasks", &[("q", Some("a b&c".into()))]),
+            "/admin/tasks?sort=title&dir=desc&done=true&page=3&q=a%20b%26c"
+        );
         // A secret is neither sorted nor filtered; a page that is not a number is the first.
         let asked = Asked::read(&crate::http::parse_query("sort=api_token&page=x&done=maybe"), &columns);
         assert_eq!((asked.sort.as_deref(), asked.page, asked.filters.len()), (None, 1, 0));

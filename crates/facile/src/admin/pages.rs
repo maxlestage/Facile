@@ -304,8 +304,17 @@ pub fn list(panel: &Panel, viewer: &Viewer, index: usize, view: &ListView) -> St
     content.extend(view.notice.map(notice));
     let mut toolbar = Vec::new();
     if let Some(q) = &view.search {
-        let mut fields =
-            vec![el("input", vec![("type", t("search")), ("name", t("q")), ("value", t(q)), ("placeholder", t(texts.search)), ("aria-label", t(texts.search))], vec![])];
+        let mut fields = vec![el(
+            "input",
+            vec![
+                ("type", t("search")),
+                ("name", t("q")),
+                ("value", t(q)),
+                ("placeholder", t(texts.search)),
+                ("aria-label", t(texts.search)),
+            ],
+            vec![],
+        )];
         fields.extend(view.kept.iter().map(|(k, v)| hidden(k, v)));
         fields.push(el("button", vec![("type", t("submit"))], vec![t(texts.search)]));
         toolbar.push(el("form", vec![("method", t("get")), ("action", t(&base)), ("class", t("row")), ("role", t("search"))], fields));
@@ -332,7 +341,11 @@ pub fn list(panel: &Panel, viewer: &Viewer, index: usize, view: &ListView) -> St
     }
     toolbar.push(el("a", vec![("class", t("button")), ("href", t(&format!("{base}/new")))], vec![t(texts.add)]));
     content.push(el("div", vec![("class", t("toolbar"))], toolbar));
-    let headings = view.headings.iter().map(|h| el("th", vec![("scope", t("col"))], vec![link(&h.href, &format!("{}{}", h.label, h.arrow))])).collect();
+    let headings = view
+        .headings
+        .iter()
+        .map(|h| el("th", vec![("scope", t("col"))], vec![link(&h.href, &format!("{}{}", h.label, h.arrow))]))
+        .collect();
     let rows = view
         .rows
         .iter()
@@ -439,7 +452,8 @@ fn control(i: &Input) -> Value {
         let options: Vec<(String, String)> = f.one_of.iter().map(|o| (o.display(), o.display())).collect();
         return select(name, f.required, &i.text, &options);
     }
-    let base = |kind: &str| vec![("type", t(kind)), ("name", t(name)), ("id", t(name)), ("value", t(&i.text)), ("required", required.clone())];
+    let base =
+        |kind: &str| vec![("type", t(kind)), ("name", t(name)), ("id", t(name)), ("value", t(&i.text)), ("required", required.clone())];
     match f.kind {
         Kind::Bool => el(
             "input",
@@ -466,9 +480,11 @@ fn control(i: &Input) -> Value {
             attrs.push(("placeholder", t("2026-10-19T08:30:00Z")));
             el("input", attrs, vec![])
         }
-        Kind::Json => {
-            el("textarea", vec![("name", t(name)), ("id", t(name)), ("rows", t("6")), ("spellcheck", t("false")), ("required", required)], vec![t(&i.text)])
-        }
+        Kind::Json => el(
+            "textarea",
+            vec![("name", t(name)), ("id", t(name)), ("rows", t("6")), ("spellcheck", t("false")), ("required", required)],
+            vec![t(&i.text)],
+        ),
         Kind::Text if f.email || short_text(f) => {
             let mut attrs = base(if f.email { "email" } else { "text" });
             attrs.extend(f.min.map(|n| ("minlength", number(n))));
@@ -491,7 +507,11 @@ pub fn form(panel: &Panel, viewer: &Viewer, index: usize, view: &FormView) -> St
     content.extend(view.general.as_deref().map(error));
     let mut fields = Vec::new();
     for (label, text) in &view.fixed {
-        fields.push(el("p", vec![], vec![el("strong", vec![], vec![t(label)]), t(" "), el("span", vec![("class", t("muted"))], vec![t(text)])]));
+        fields.push(el(
+            "p",
+            vec![],
+            vec![el("strong", vec![], vec![t(label)]), t(" "), el("span", vec![("class", t("muted"))], vec![t(text)])],
+        ));
     }
     for i in &view.inputs {
         let name = i.field.name.as_str();
