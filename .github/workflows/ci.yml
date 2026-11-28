@@ -68,7 +68,7 @@ jobs:
             NUAGE_ADMIN_TOKEN="$FACILE_TEST_NUAGE_ADMIN" NUAGE_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
             "$RUNNER_TEMP/nuage/bin/nuage" &
           for i in $(seq 1 50); do curl -fs "$FACILE_TEST_NUAGE/api/health" && break; sleep 0.2; done
-          cargo test -p facile --test orm --test store
+          cargo test -p facile --test orm --test store --test accounts
         env:
           # The token of the server's first application, which the tests then use.
           NUAGE_TOKEN: facile-test-token

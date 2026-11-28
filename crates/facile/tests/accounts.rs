@@ -2,7 +2,8 @@
 //! `auth.login_required` and `auth.admin_required`, on each database:
 //! memory://, a memory file, SQLite, and the servers whose address a
 //! variable gives (`FACILE_TEST_POSTGRES`, `FACILE_TEST_MYSQL`,
-//! `FACILE_TEST_REDIS`, and `FACILE_TEST_MONGODB` with the feature `mongodb`).
+//! `FACILE_TEST_REDIS`, `FACILE_TEST_NUAGE`, and `FACILE_TEST_MONGODB` with the
+//! feature `mongodb`), and Nuage DB in a folder.
 
 mod support;
 
@@ -752,6 +753,28 @@ fn redis() {
 #[test]
 fn mongodb() {
     let Some(url) = server("FACILE_TEST_MONGODB") else { return };
+    scenario(Some(url));
+}
+
+/// Nuage DB in a folder: the accounts are there when the server starts again.
+#[cfg(feature = "nuage")]
+#[test]
+fn nuage_in_a_folder() {
+    let dir = std::env::temp_dir().join(format!("facile-accounts-nuage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let url = format!("nuage://{}", dir.display());
+    scenario(Some(url.clone()));
+    facile::orm::nuage::folder::close(&dir);
+    scenario(Some(url));
+    facile::orm::nuage::folder::close(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Nuage DB server (its token in `NUAGE_TOKEN`).
+#[test]
+fn nuage_on_a_server() {
+    let Some(url) = server("FACILE_TEST_NUAGE") else { return };
+    scenario(Some(url.clone()));
     scenario(Some(url));
 }
 
