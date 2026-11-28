@@ -1,49 +1,103 @@
-//! SQLite and PostgreSQL: the same queries, written in their SQL.
+//! SQLite, PostgreSQL and MySQL: the same queries, written in their SQL.
 
 use std::path::Path;
 
-use super::model::{Kind, Model};
-use super::query::{write_order_limit, write_where, Dialect, Query, Sql};
-use super::{Cell, Db, Row};
+use facile_core::util::tr;
 
-fn column_type(kind: Kind, d: Dialect) -> &'static str {
+use super::model::{Field, Kind, Model};
+use super::query::{quote_of, write_order_limit, write_where, Dialect, Query, Sql};
+use super::{Backend, Cell, Row};
+
+/// The longest text MySQL lets a unique or indexed column hold when the field says no `max`.
+const MYSQL_KEY_TEXT: usize = 255;
+
+fn column_type(kind: Kind, field: Option<&Field>, d: Dialect) -> String {
     match (kind, d) {
-        (Kind::Int, Dialect::Sqlite) => "INTEGER",
-        (Kind::Int, Dialect::Postgres) => "BIGINT",
-        (Kind::Float, Dialect::Sqlite) => "REAL",
-        (Kind::Float, Dialect::Postgres) => "DOUBLE PRECISION",
-        (Kind::Bool, Dialect::Sqlite) => "INTEGER",
-        (Kind::Bool, Dialect::Postgres) => "BOOLEAN",
-        _ => "TEXT",
+        (Kind::Int, Dialect::Sqlite) => "INTEGER".into(),
+        (Kind::Int, _) => "BIGINT".into(),
+        (Kind::Float, Dialect::Sqlite) => "REAL".into(),
+        (Kind::Float, Dialect::Postgres) => "DOUBLE PRECISION".into(),
+        (Kind::Float, Dialect::Mysql) => "DOUBLE".into(),
+        (Kind::Bool, Dialect::Sqlite) => "INTEGER".into(),
+        (Kind::Bool, _) => "BOOLEAN".into(),
+        // MySQL cannot index a TEXT column whole: a text that is unique or
+        // indexed is a VARCHAR there, as long as the field's `max` (255 without one).
+        (Kind::Text, Dialect::Mysql) => match field {
+            Some(f) if f.unique || f.index => format!("VARCHAR({})", mysql_key_length(f)),
+            _ => "LONGTEXT".into(),
+        },
+        (Kind::Json, Dialect::Mysql) => "LONGTEXT".into(),
+        (Kind::Date | Kind::DateTime, Dialect::Mysql) => "VARCHAR(40)".into(),
+        _ => "TEXT".into(),
     }
 }
 
-/// `CREATE TABLE IF NOT EXISTS ...`, then the statements for the indexes.
-fn create_table(m: &Model, d: Dialect) -> Vec<String> {
+fn mysql_key_length(f: &Field) -> usize {
+    match f.max {
+        Some(max) if max >= 1.0 => (max as usize).min(768),
+        _ => MYSQL_KEY_TEXT,
+    }
+}
+
+/// A name between the quotes of the dialect.
+fn name(n: &str, d: Dialect) -> String {
+    let q = quote_of(d);
+    format!("{q}{n}{q}")
+}
+
+/// `CREATE TABLE IF NOT EXISTS ...`.
+fn create_table(m: &Model, d: Dialect) -> String {
     let mut cols = vec![match d {
         Dialect::Sqlite => "\"id\" INTEGER PRIMARY KEY AUTOINCREMENT".to_string(),
         Dialect::Postgres => "\"id\" BIGSERIAL PRIMARY KEY".to_string(),
+        Dialect::Mysql => "`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY".to_string(),
     }];
     for f in &m.fields {
-        cols.push(format!("\"{}\" {}", f.name, column_type(f.kind, d)));
+        cols.push(format!("{} {}", name(&f.name, d), column_type(f.kind, Some(f), d)));
     }
     if m.timestamps {
-        cols.push("\"created_at\" TEXT".into());
-        cols.push("\"updated_at\" TEXT".into());
+        let ty = column_type(Kind::DateTime, None, d);
+        cols.push(format!("{} {ty}", name("created_at", d)));
+        cols.push(format!("{} {ty}", name("updated_at", d)));
     }
-    let mut out = vec![format!("CREATE TABLE IF NOT EXISTS \"{}\" ({})", m.table, cols.join(", "))];
-    out.extend(indexes(m));
+    let mut out = format!("CREATE TABLE IF NOT EXISTS {} ({})", name(&m.table, d), cols.join(", "));
+    if d == Dialect::Mysql {
+        // Texts compared and sorted byte by byte, as the other databases do.
+        out.push_str(" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    }
     out
 }
 
-fn indexes(m: &Model) -> Vec<String> {
+/// The name of the index of a column: `taches_titre_unique`, `taches_projet_id_index`.
+fn index_name(m: &Model, f: &Field, d: Dialect) -> String {
+    let suffix = if f.unique { "unique" } else { "index" };
+    let full = format!("{}_{}_{suffix}", m.table, f.name);
+    // MySQL refuses a name longer than 64 characters: shortened, and still its own.
+    if d == Dialect::Mysql && full.len() > 64 {
+        let mut c = flate2::Crc::new();
+        c.update(full.as_bytes());
+        return format!("{:.22}_{:.22}_{:08x}_{suffix}", m.table, f.name, c.sum());
+    }
+    full
+}
+
+/// The indexes of the model: their names, and the statements that make them.
+fn indexes(m: &Model, d: Dialect) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for f in &m.fields {
-        if f.unique {
-            out.push(format!("CREATE UNIQUE INDEX IF NOT EXISTS \"{t}_{c}_unique\" ON \"{t}\" (\"{c}\")", t = m.table, c = f.name));
-        } else if f.index {
-            out.push(format!("CREATE INDEX IF NOT EXISTS \"{t}_{c}_index\" ON \"{t}\" (\"{c}\")", t = m.table, c = f.name));
+        if !(f.unique || f.index) {
+            continue;
         }
+        let index = index_name(m, f, d);
+        let unique = if f.unique { "UNIQUE " } else { "" };
+        // SQLite and PostgreSQL only make the index when it is not there; for MySQL, the caller looks first.
+        let guard = if d == Dialect::Mysql { "" } else { "IF NOT EXISTS " };
+        // A JSON column is a LONGTEXT in MySQL: its index covers the beginning of the text.
+        let length = if d == Dialect::Mysql && f.kind == Kind::Json { format!("({MYSQL_KEY_TEXT})") } else { String::new() };
+        out.push((
+            index.clone(),
+            format!("CREATE {unique}INDEX {guard}{} ON {} ({}{length})", name(&index, d), name(&m.table, d), name(&f.name, d)),
+        ));
     }
     out
 }
@@ -51,30 +105,35 @@ fn indexes(m: &Model) -> Vec<String> {
 /// `ALTER TABLE ... ADD COLUMN` for the columns the table lacks.
 fn add_columns(m: &Model, existing: &[String], d: Dialect) -> Vec<String> {
     let mut out = Vec::new();
+    let table = name(&m.table, d);
     for f in &m.fields {
         if !existing.iter().any(|c| c == &f.name) {
-            out.push(format!("ALTER TABLE \"{}\" ADD COLUMN \"{}\" {}", m.table, f.name, column_type(f.kind, d)));
+            out.push(format!("ALTER TABLE {table} ADD COLUMN {} {}", name(&f.name, d), column_type(f.kind, Some(f), d)));
         }
     }
     if m.timestamps {
         for c in ["created_at", "updated_at"] {
             if !existing.iter().any(|x| x == c) {
-                out.push(format!("ALTER TABLE \"{}\" ADD COLUMN \"{c}\" TEXT", m.table));
+                out.push(format!("ALTER TABLE {table} ADD COLUMN {} {}", name(c, d), column_type(Kind::DateTime, None, d)));
             }
         }
     }
     out
 }
 
-fn select_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
-    let mut sql = Sql::new(d);
-    sql.push("SELECT ");
-    for (i, c) in m.columns().iter().enumerate() {
+fn push_columns(sql: &mut Sql, m: &Model) {
+    for (i, c) in m.column_names().enumerate() {
         if i > 0 {
             sql.push(", ");
         }
         sql.ident(c);
     }
+}
+
+fn select_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
+    let mut sql = Sql::new(d);
+    sql.push("SELECT ");
+    push_columns(&mut sql, m);
     sql.push(" FROM ").ident(&m.table);
     write_where(&mut sql, q);
     write_order_limit(&mut sql, q);
@@ -110,8 +169,6 @@ fn aggregate_sql(m: &Model, q: &Query, func: &str, column: &str, d: Dialect) -> 
     }
     if inner {
         let sub = select_sql(m, q, d);
-        let start = sql.params.len();
-        let _ = start;
         sql.push(" FROM (").push(&sub.text).push(") AS sub");
         sql.params = sub.params;
     } else {
@@ -125,7 +182,7 @@ fn insert_sql(m: &Model, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
     let mut sql = Sql::new(d);
     sql.push("INSERT INTO ").ident(&m.table);
     if cols.is_empty() {
-        sql.push(" DEFAULT VALUES");
+        sql.push(if d == Dialect::Mysql { " () VALUES ()" } else { " DEFAULT VALUES" });
     } else {
         sql.push(" (");
         for (i, c) in cols.iter().enumerate() {
@@ -143,12 +200,10 @@ fn insert_sql(m: &Model, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
         }
         sql.push(")");
     }
-    sql.push(" RETURNING ");
-    for (i, c) in m.columns().iter().enumerate() {
-        if i > 0 {
-            sql.push(", ");
-        }
-        sql.ident(c);
+    // MySQL gives the id of the new row, which is then read (it has no RETURNING).
+    if d != Dialect::Mysql {
+        sql.push(" RETURNING ");
+        push_columns(&mut sql, m);
     }
     sql
 }
@@ -173,13 +228,22 @@ fn delete_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
     sql
 }
 
-/// The rows of a query, for UPDATE and DELETE: with an order or a limit,
-/// through their ids (neither database allows a LIMIT there).
+/// The rows of a query, for UPDATE and DELETE: with a limit or an offset,
+/// through their ids (no database allows a LIMIT there).
 fn write_filtered(sql: &mut Sql, m: &Model, q: &Query) {
     if q.limit.is_some() || q.offset.is_some() {
-        sql.push(" WHERE \"id\" IN (SELECT \"id\" FROM ").ident(&m.table);
+        let mysql = sql.dialect() == Dialect::Mysql;
+        sql.push(" WHERE ").ident("id").push(" IN (");
+        // MySQL reads the table it changes only through a table made from it.
+        if mysql {
+            sql.push("SELECT `id` FROM (");
+        }
+        sql.push("SELECT ").ident("id").push(" FROM ").ident(&m.table);
         write_where(sql, q);
         write_order_limit(sql, q);
+        if mysql {
+            sql.push(") AS sub");
+        }
         sql.push(")");
     } else {
         write_where(sql, q);
@@ -189,13 +253,37 @@ fn write_filtered(sql: &mut Sql, m: &Model, q: &Query) {
 /// A database error as a message: a unique field taken is said plainly.
 fn message(e: String) -> String {
     let l = e.to_lowercase();
-    if l.contains("unique") || l.contains("duplicate key") {
-        return facile_core::util::tr(
+    if l.contains("unique") || l.contains("duplicate key") || l.contains("duplicate entry") {
+        return tr(
             &format!("a value that must be unique is already taken ({e})"),
             &format!("une valeur qui doit être unique est déjà prise ({e})"),
         );
     }
     e
+}
+
+/// `BEGIN`, or the savepoint of a transaction inside another.
+fn begin_sql(depth: usize) -> String {
+    if depth == 0 {
+        "BEGIN".to_string()
+    } else {
+        format!("SAVEPOINT facile_{depth}")
+    }
+}
+
+/// What ends the transaction or the savepoint of this depth.
+fn finish_sql(depth: usize, commit: bool) -> Vec<String> {
+    match (depth, commit) {
+        (0, true) => vec!["COMMIT".to_string()],
+        (0, false) => vec!["ROLLBACK".to_string()],
+        (n, true) => vec![format!("RELEASE SAVEPOINT facile_{n}")],
+        (n, false) => vec![format!("ROLLBACK TO SAVEPOINT facile_{n}"), format!("RELEASE SAVEPOINT facile_{n}")],
+    }
+}
+
+/// A number a database gave as text (the SUM of integers, in PostgreSQL and MySQL).
+fn number(t: String) -> Cell {
+    t.parse::<i64>().map(Cell::Int).or_else(|_| t.parse::<f64>().map(Cell::Float)).unwrap_or(Cell::Text(t))
 }
 
 // ----- SQLite -----------------------------------------------------------
@@ -230,106 +318,141 @@ mod lite {
         }
     }
 
-    pub fn open(path: &Path) -> Result<Db, String> {
-        let c = Connection::open(path).map_err(|e| format!("SQLite {}: {e}", path.display()))?;
-        c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;").map_err(|e| e.to_string())?;
-        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
-        Ok(Db::Sqlite(c))
-    }
-
-    pub fn migrate(c: &mut Connection, m: &Model) -> Result<(), String> {
-        let existing: Vec<String> = {
-            let mut st = c.prepare(&format!("PRAGMA table_info(\"{}\")", m.table)).map_err(|e| e.to_string())?;
-            let names = st.query_map([], |r| r.get::<_, String>(1)).map_err(|e| e.to_string())?;
-            names.flatten().collect()
-        };
-        let statements = if existing.is_empty() {
-            create_table(m, Dialect::Sqlite)
-        } else {
-            let mut s = add_columns(m, &existing, Dialect::Sqlite);
-            s.extend(indexes(m));
-            s
-        };
-        for s in statements {
-            c.execute_batch(&s).map_err(|e| format!("{s}: {e}"))?;
+    /// An error as a message; a database that stayed busy is a conflict (see `orm::transaction`).
+    fn err(e: rusqlite::Error) -> String {
+        if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)) {
+            crate::orm::note_conflict();
         }
-        Ok(())
-    }
-
-    fn rows(c: &Connection, sql: &Sql, kinds: &[Option<Kind>]) -> Result<Vec<Row>, String> {
-        let mut st = c.prepare_cached(&sql.text).map_err(|e| e.to_string())?;
-        let n = st.column_count();
-        let mut out = Vec::new();
-        let mut rs = st.query(params_from_iter(sql.params.iter())).map_err(|e| message(e.to_string()))?;
-        while let Some(r) = rs.next().map_err(|e| e.to_string())? {
-            let mut row = Vec::with_capacity(n);
-            for i in 0..n {
-                row.push(read(r.get_ref(i).map_err(|e| e.to_string())?, kinds.get(i).copied().flatten()));
-            }
-            out.push(row);
-        }
-        Ok(out)
+        message(e.to_string())
     }
 
     fn kinds(m: &Model) -> Vec<Option<Kind>> {
-        m.columns().iter().map(|c| m.kind_of(c)).collect()
+        m.column_names().map(|c| m.kind_of(c)).collect()
     }
 
-    pub fn select(c: &mut Connection, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
-        rows(c, &select_sql(m, q, Dialect::Sqlite), &kinds(m))
-    }
+    pub struct Sqlite(Connection);
 
-    pub fn aggregate(c: &mut Connection, m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
-        let sql = aggregate_sql(m, q, func, column, Dialect::Sqlite)?;
-        let kind = if func == "avg" { Some(Kind::Float) } else { m.kind_of(column) };
-        Ok(rows(c, &sql, &[kind])?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or(Cell::Null))
-    }
-
-    pub fn insert(c: &mut Connection, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
-        rows(c, &insert_sql(m, cols, cells, Dialect::Sqlite), &kinds(m))?.into_iter().next().ok_or_else(|| "no row inserted".into())
-    }
-
-    fn execute(c: &Connection, sql: &Sql) -> Result<i64, String> {
-        let mut st = c.prepare_cached(&sql.text).map_err(|e| e.to_string())?;
-        st.execute(params_from_iter(sql.params.iter())).map(|n| n as i64).map_err(|e| message(e.to_string()))
-    }
-
-    pub fn update(c: &mut Connection, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
-        execute(c, &update_sql(m, q, cols, cells, Dialect::Sqlite))
-    }
-
-    pub fn delete(c: &mut Connection, m: &Model, q: &Query) -> Result<i64, String> {
-        execute(c, &delete_sql(m, q, Dialect::Sqlite))
-    }
-
-    pub fn raw(c: &mut Connection, text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
-        let mut st = c.prepare(text).map_err(|e| e.to_string())?;
-        let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
-        let n = names.len();
-        let mut out = Vec::new();
-        let mut rs = st.query(params_from_iter(params.iter())).map_err(|e| message(e.to_string()))?;
-        while let Some(r) = rs.next().map_err(|e| e.to_string())? {
-            let mut row = Vec::with_capacity(n);
-            for i in 0..n {
-                row.push(read(r.get_ref(i).map_err(|e| e.to_string())?, None));
-            }
-            out.push(row);
+    impl Sqlite {
+        pub fn open(path: &Path) -> Result<Sqlite, String> {
+            let c = Connection::open(path).map_err(|e| format!("SQLite {}: {e}", path.display()))?;
+            c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
+                .map_err(|e| e.to_string())?;
+            c.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+            Ok(Sqlite(c))
         }
-        Ok((names, out))
+
+        /// How long a statement waits for a database another connection is writing to.
+        pub fn busy_timeout(&self, d: std::time::Duration) -> Result<(), String> {
+            self.0.busy_timeout(d).map_err(|e| e.to_string())
+        }
+
+        fn rows(&self, sql: &Sql, kinds: &[Option<Kind>]) -> Result<Vec<Row>, String> {
+            let mut st = self.0.prepare_cached(&sql.text).map_err(err)?;
+            let n = st.column_count();
+            let mut out = Vec::new();
+            let mut rs = st.query(params_from_iter(sql.params.iter())).map_err(err)?;
+            while let Some(r) = rs.next().map_err(err)? {
+                let mut row = Vec::with_capacity(n);
+                for i in 0..n {
+                    row.push(read(r.get_ref(i).map_err(err)?, kinds.get(i).copied().flatten()));
+                }
+                out.push(row);
+            }
+            Ok(out)
+        }
+
+        fn execute(&self, sql: &Sql) -> Result<i64, String> {
+            let mut st = self.0.prepare_cached(&sql.text).map_err(err)?;
+            st.execute(params_from_iter(sql.params.iter())).map(|n| n as i64).map_err(err)
+        }
+    }
+
+    impl Backend for Sqlite {
+        fn kind(&self) -> &'static str {
+            "sqlite"
+        }
+
+        fn migrate(&mut self, m: &Model) -> Result<(), String> {
+            let existing: Vec<String> = {
+                let mut st = self.0.prepare(&format!("PRAGMA table_info(\"{}\")", m.table)).map_err(err)?;
+                let names = st.query_map([], |r| r.get::<_, String>(1)).map_err(err)?;
+                names.flatten().collect()
+            };
+            let mut statements =
+                if existing.is_empty() { vec![create_table(m, Dialect::Sqlite)] } else { add_columns(m, &existing, Dialect::Sqlite) };
+            statements.extend(indexes(m, Dialect::Sqlite).into_iter().map(|(_, s)| s));
+            for s in statements {
+                self.0.execute_batch(&s).map_err(|e| format!("{s}: {e}"))?;
+            }
+            Ok(())
+        }
+
+        fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
+            self.rows(&select_sql(m, q, Dialect::Sqlite), &kinds(m))
+        }
+
+        fn aggregate(&mut self, m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
+            let sql = aggregate_sql(m, q, func, column, Dialect::Sqlite)?;
+            let kind = if func == "avg" { Some(Kind::Float) } else { m.kind_of(column) };
+            Ok(self.rows(&sql, &[kind])?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or(Cell::Null))
+        }
+
+        fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
+            self.rows(&insert_sql(m, cols, cells, Dialect::Sqlite), &kinds(m))?.into_iter().next().ok_or_else(|| "no row inserted".into())
+        }
+
+        fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+            self.execute(&update_sql(m, q, cols, cells, Dialect::Sqlite))
+        }
+
+        fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
+            self.execute(&delete_sql(m, q, Dialect::Sqlite))
+        }
+
+        fn raw(&mut self, text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
+            let mut st = self.0.prepare(text).map_err(err)?;
+            let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+            let n = names.len();
+            let mut out = Vec::new();
+            let mut rs = st.query(params_from_iter(params.iter())).map_err(err)?;
+            while let Some(r) = rs.next().map_err(err)? {
+                let mut row = Vec::with_capacity(n);
+                for i in 0..n {
+                    row.push(read(r.get_ref(i).map_err(err)?, None));
+                }
+                out.push(row);
+            }
+            Ok((names, out))
+        }
+
+        fn begin(&mut self, depth: usize) -> Result<(), String> {
+            self.0.execute_batch(&begin_sql(depth)).map_err(err)
+        }
+
+        fn finish(&mut self, depth: usize, commit: bool) -> Result<(), String> {
+            let done = finish_sql(depth, commit).iter().try_for_each(|s| self.0.execute_batch(s).map_err(err));
+            // A COMMIT refused because the database is busy leaves the transaction open.
+            if done.is_err() && depth == 0 && commit {
+                let _ = self.0.execute_batch("ROLLBACK");
+            }
+            done
+        }
+
+        fn ping(&mut self) -> Result<(), String> {
+            self.0.execute_batch("SELECT 1").map_err(err)
+        }
     }
 }
 
 #[cfg(feature = "sqlite")]
-pub use lite::{
-    aggregate as aggregate_sqlite, delete as delete_sqlite, insert as insert_sqlite, migrate as migrate_sqlite, open as open_sqlite,
-    raw as raw_sqlite, select as select_sqlite, update as update_sqlite,
-};
+pub use lite::Sqlite;
 
 // ----- PostgreSQL -------------------------------------------------------
 
 #[cfg(feature = "postgres")]
 mod pg {
     use super::*;
+    use postgres::error::SqlState;
     use postgres::types::{to_sql_checked, IsNull, ToSql, Type};
     use postgres::Client;
 
@@ -398,146 +521,453 @@ mod pg {
         cells.iter().map(|c| c as &(dyn ToSql + Sync)).collect()
     }
 
-    pub fn open(url: &str) -> Result<Db, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls_config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        // Heroku Postgres asks for TLS with a certificate of its own: `sslmode=require`
-        // means encrypted, as libpq does, so certificates are not checked then.
-        let require_only = url.contains("sslmode=require") || std::env::var("DYNO").is_ok();
-        let tls = if require_only {
-            let mut c = tls_config;
-            c.dangerous().set_certificate_verifier(std::sync::Arc::new(NoVerify));
-            tokio_postgres_rustls::MakeRustlsConnect::new(c)
-        } else {
-            tokio_postgres_rustls::MakeRustlsConnect::new(tls_config)
-        };
-        // A server on this machine, or `sslmode=disable`: in clear.
-        let local = ["@localhost", "@127.0.0.1", "@[::1]", "host=localhost", "host=/"].iter().any(|h| url.contains(h))
-            && !url.contains("sslmode=require");
-        let client =
-            if url.contains("sslmode=disable") || local { Client::connect(url, postgres::NoTls) } else { Client::connect(url, tls) };
-        let client = client.map_err(|e| format!("PostgreSQL: {e}"))?;
-        Ok(Db::Postgres(Box::new(client)))
-    }
-
-    /// `sslmode=require`: encrypted, without checking who answers (as libpq does).
-    #[derive(Debug)]
-    struct NoVerify;
-
-    impl rustls::client::danger::ServerCertVerifier for NoVerify {
-        fn verify_server_cert(
-            &self,
-            _: &rustls::pki_types::CertificateDer<'_>,
-            _: &[rustls::pki_types::CertificateDer<'_>],
-            _: &rustls::pki_types::ServerName<'_>,
-            _: &[u8],
-            _: rustls::pki_types::UnixTime,
-        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            Ok(rustls::client::danger::ServerCertVerified::assertion())
+    /// An error as a message; a serialization failure or a deadlock is a
+    /// conflict (see `orm::transaction`).
+    fn err(e: postgres::Error) -> String {
+        if matches!(e.code(), Some(c) if *c == SqlState::T_R_SERIALIZATION_FAILURE || *c == SqlState::T_R_DEADLOCK_DETECTED) {
+            crate::orm::note_conflict();
         }
-
-        fn verify_tls12_signature(
-            &self,
-            _: &[u8],
-            _: &rustls::pki_types::CertificateDer<'_>,
-            _: &rustls::DigitallySignedStruct,
-        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-        }
-
-        fn verify_tls13_signature(
-            &self,
-            _: &[u8],
-            _: &rustls::pki_types::CertificateDer<'_>,
-            _: &rustls::DigitallySignedStruct,
-        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-        }
-
-        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-            rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+        // With what the server said: "db error: ERROR: deadlock detected".
+        match e.as_db_error() {
+            Some(db) => message(format!("{e}: {db}")),
+            None => message(e.to_string()),
         }
     }
 
-    pub fn migrate(c: &mut Client, m: &Model) -> Result<(), String> {
-        let existing: Vec<String> = c
-            .query(
-                "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = current_schema()",
-                &[&m.table],
-            )
-            .map_err(|e| e.to_string())?
-            .iter()
-            .map(|r| r.get::<_, String>(0))
-            .collect();
-        let statements = if existing.is_empty() {
-            create_table(m, Dialect::Postgres)
-        } else {
-            let mut s = add_columns(m, &existing, Dialect::Postgres);
-            s.extend(indexes(m));
-            s
-        };
-        for s in statements {
-            c.batch_execute(&s).map_err(|e| format!("{s}: {e}"))?;
+    pub struct Postgres(Box<Client>);
+
+    impl Postgres {
+        pub fn open(url: &str) -> Result<Postgres, String> {
+            // Heroku Postgres asks for TLS with a certificate of its own: `sslmode=require`
+            // means encrypted, as libpq does, so certificates are not checked then.
+            let require_only = url.contains("sslmode=require") || std::env::var("DYNO").is_ok();
+            let tls = tokio_postgres_rustls::MakeRustlsConnect::new(crate::orm::tls::config(!require_only)?);
+            // A server on this machine, or `sslmode=disable`: in clear.
+            let local = ["@localhost", "@127.0.0.1", "@[::1]", "host=localhost", "host=/"].iter().any(|h| url.contains(h))
+                && !url.contains("sslmode=require");
+            let client =
+                if url.contains("sslmode=disable") || local { Client::connect(url, postgres::NoTls) } else { Client::connect(url, tls) };
+            let client = client.map_err(|e| format!("PostgreSQL: {e}"))?;
+            Ok(Postgres(Box::new(client)))
         }
-        Ok(())
+
+        fn rows(&mut self, sql: &Sql) -> Result<Vec<Row>, String> {
+            let st = self.0.prepare(&sql.text).map_err(err)?;
+            let rs = self.0.query(&st, &params(&sql.params)).map_err(err)?;
+            Ok(rs.iter().map(|r| (0..r.len()).map(|i| read(r, i)).collect()).collect())
+        }
+
+        fn execute(&mut self, sql: &Sql) -> Result<i64, String> {
+            self.0.execute(sql.text.as_str(), &params(&sql.params)).map(|n| n as i64).map_err(err)
+        }
     }
 
-    fn rows(c: &mut Client, sql: &Sql) -> Result<Vec<Row>, String> {
-        let st = c.prepare(&sql.text).map_err(|e| e.to_string())?;
-        let rs = c.query(&st, &params(&sql.params)).map_err(|e| message(e.to_string()))?;
-        Ok(rs.iter().map(|r| (0..r.len()).map(|i| read(r, i)).collect()).collect())
-    }
+    impl Backend for Postgres {
+        fn kind(&self) -> &'static str {
+            "postgres"
+        }
 
-    pub fn select(c: &mut Client, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
-        rows(c, &select_sql(m, q, Dialect::Postgres))
-    }
-
-    pub fn aggregate(c: &mut Client, m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
-        let sql = aggregate_sql(m, q, func, column, Dialect::Postgres)?;
-        let cell = rows(c, &sql)?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or(Cell::Null);
-        // SUM of BIGINT is NUMERIC, read as text: given back as a number.
-        Ok(match cell {
-            Cell::Text(t) if func != "min" && func != "max" => {
-                t.parse::<i64>().map(Cell::Int).or_else(|_| t.parse::<f64>().map(Cell::Float)).unwrap_or(Cell::Text(t))
+        fn migrate(&mut self, m: &Model) -> Result<(), String> {
+            let existing: Vec<String> = self
+                .0
+                .query(
+                    "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = current_schema()",
+                    &[&m.table],
+                )
+                .map_err(err)?
+                .iter()
+                .map(|r| r.get::<_, String>(0))
+                .collect();
+            let mut statements =
+                if existing.is_empty() { vec![create_table(m, Dialect::Postgres)] } else { add_columns(m, &existing, Dialect::Postgres) };
+            statements.extend(indexes(m, Dialect::Postgres).into_iter().map(|(_, s)| s));
+            for s in statements {
+                self.0.batch_execute(&s).map_err(|e| format!("{s}: {e}"))?;
             }
-            c => c,
-        })
-    }
+            Ok(())
+        }
 
-    pub fn insert(c: &mut Client, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
-        rows(c, &insert_sql(m, cols, cells, Dialect::Postgres))?.into_iter().next().ok_or_else(|| "no row inserted".into())
-    }
+        fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
+            self.rows(&select_sql(m, q, Dialect::Postgres))
+        }
 
-    fn execute(c: &mut Client, sql: &Sql) -> Result<i64, String> {
-        c.execute(sql.text.as_str(), &params(&sql.params)).map(|n| n as i64).map_err(|e| message(e.to_string()))
-    }
+        fn aggregate(&mut self, m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
+            let sql = aggregate_sql(m, q, func, column, Dialect::Postgres)?;
+            let cell = self.rows(&sql)?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or(Cell::Null);
+            // SUM of BIGINT is NUMERIC, read as text: given back as a number.
+            Ok(match cell {
+                Cell::Text(t) if func != "min" && func != "max" => number(t),
+                c => c,
+            })
+        }
 
-    pub fn update(c: &mut Client, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
-        execute(c, &update_sql(m, q, cols, cells, Dialect::Postgres))
-    }
+        fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
+            self.rows(&insert_sql(m, cols, cells, Dialect::Postgres))?.into_iter().next().ok_or_else(|| "no row inserted".into())
+        }
 
-    pub fn delete(c: &mut Client, m: &Model, q: &Query) -> Result<i64, String> {
-        execute(c, &delete_sql(m, q, Dialect::Postgres))
-    }
+        fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+            self.execute(&update_sql(m, q, cols, cells, Dialect::Postgres))
+        }
 
-    pub fn raw(c: &mut Client, text: &str, ps: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
-        let st = c.prepare(text).map_err(|e| e.to_string())?;
-        let names = st.columns().iter().map(|c| c.name().to_string()).collect();
-        let rs = c.query(&st, &params(&ps)).map_err(|e| message(e.to_string()))?;
-        Ok((names, rs.iter().map(|r| (0..r.len()).map(|i| read(r, i)).collect()).collect()))
+        fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
+            self.execute(&delete_sql(m, q, Dialect::Postgres))
+        }
+
+        fn raw(&mut self, text: &str, ps: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
+            let st = self.0.prepare(text).map_err(err)?;
+            let names = st.columns().iter().map(|c| c.name().to_string()).collect();
+            let rs = self.0.query(&st, &params(&ps)).map_err(err)?;
+            Ok((names, rs.iter().map(|r| (0..r.len()).map(|i| read(r, i)).collect()).collect()))
+        }
+
+        fn begin(&mut self, depth: usize) -> Result<(), String> {
+            self.0.batch_execute(&begin_sql(depth)).map_err(err)
+        }
+
+        fn finish(&mut self, depth: usize, commit: bool) -> Result<(), String> {
+            finish_sql(depth, commit).iter().try_for_each(|s| self.0.batch_execute(s).map_err(err))
+        }
+
+        fn ping(&mut self) -> Result<(), String> {
+            self.0.batch_execute("SELECT 1").map_err(err)
+        }
     }
 }
 
 #[cfg(feature = "postgres")]
-pub use pg::{
-    aggregate as aggregate_postgres, delete as delete_postgres, insert as insert_postgres, migrate as migrate_postgres,
-    open as open_postgres, raw as raw_postgres, select as select_postgres, update as update_postgres,
-};
+pub use pg::Postgres;
+
+// ----- MySQL and MariaDB ------------------------------------------------
+
+#[cfg(feature = "mysql")]
+mod my {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use mysql::consts::{CapabilityFlags, ColumnType};
+    use mysql::prelude::Queryable;
+    use mysql::{Conn, Opts, OptsBuilder, Params, SslOpts, Value};
+
+    fn value(c: &Cell) -> Value {
+        match c {
+            Cell::Null => Value::NULL,
+            Cell::Int(n) => Value::Int(*n),
+            Cell::Float(f) => Value::Double(*f),
+            Cell::Text(s) => Value::Bytes(s.as_bytes().to_vec()),
+            Cell::Bool(b) => Value::Int(*b as i64),
+        }
+    }
+
+    /// A value of MySQL as a cell: of the kind the model says, or else of
+    /// the type of the column (`decimal`: a number MySQL sends as text).
+    fn read(v: Value, kind: Option<Kind>, decimal: bool) -> Cell {
+        match (v, kind) {
+            (Value::NULL, _) => Cell::Null,
+            (Value::Int(n), Some(Kind::Bool)) => Cell::Bool(n != 0),
+            (Value::Int(n), Some(Kind::Float)) => Cell::Float(n as f64),
+            (Value::Int(n), _) => Cell::Int(n),
+            (Value::UInt(n), Some(Kind::Bool)) => Cell::Bool(n != 0),
+            (Value::UInt(n), _) => Cell::Int(n as i64),
+            (Value::Float(f), _) => Cell::Float(f as f64),
+            (Value::Double(f), _) => Cell::Float(f),
+            (Value::Bytes(b), kind) => {
+                let t = String::from_utf8_lossy(&b).into_owned();
+                match kind {
+                    Some(Kind::Int) => t.parse().map(Cell::Int).unwrap_or_else(|_| number(t)),
+                    Some(Kind::Float) => t.parse().map(Cell::Float).unwrap_or(Cell::Text(t)),
+                    Some(Kind::Bool) => Cell::Bool(t != "0" && !t.is_empty()),
+                    Some(_) => Cell::Text(t),
+                    None if decimal => number(t),
+                    None => Cell::Text(t),
+                }
+            }
+            (Value::Date(y, mo, d, 0, 0, 0, 0), _) => Cell::Text(format!("{y:04}-{mo:02}-{d:02}")),
+            (Value::Date(y, mo, d, h, mi, s, _), _) => Cell::Text(format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")),
+            (Value::Time(neg, d, h, mi, s, _), _) => {
+                Cell::Text(format!("{}{:02}:{mi:02}:{s:02}", if neg { "-" } else { "" }, d * 24 + h as u32))
+            }
+        }
+    }
+
+    /// An error as a message; a deadlock or a lock waited for too long is a
+    /// conflict (see `orm::transaction`).
+    fn err(e: mysql::Error) -> String {
+        match &e {
+            mysql::Error::MySqlError(s) => {
+                if matches!(s.code, 1213 | 1205) {
+                    crate::orm::note_conflict();
+                }
+                message(format!("MySQL {}: {}", s.code, s.message))
+            }
+            other => format!("MySQL: {other}"),
+        }
+    }
+
+    /// The options of an address: `mysql://user:password@host:3306/base`.
+    /// `?sslmode=require` (or `ssl-mode=REQUIRED`) asks for TLS without
+    /// checking the certificate, `verify_ca` and `verify_identity` check it.
+    fn options(url: &str) -> Result<Opts, String> {
+        let url = match url.strip_prefix("mariadb://") {
+            Some(rest) => format!("mysql://{rest}"),
+            None => url.to_string(),
+        };
+        let (base, query) = url.split_once('?').unwrap_or((&url, ""));
+        let mut ssl: Option<SslOpts> = None;
+        let mut kept = Vec::new();
+        for pair in query.split('&').filter(|p| !p.is_empty()) {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, "true"));
+            match (k.to_ascii_lowercase().replace('-', "_").as_str(), v.to_ascii_lowercase().replace('-', "_").as_str()) {
+                ("sslmode" | "ssl_mode", "disable" | "disabled" | "prefer" | "preferred" | "allow") => ssl = None,
+                ("sslmode" | "ssl_mode", "require" | "required") | ("ssl" | "tls" | "require_ssl", "true" | "1") => {
+                    ssl = Some(SslOpts::default().with_danger_accept_invalid_certs(true))
+                }
+                ("sslmode" | "ssl_mode", "verify_ca") => ssl = Some(SslOpts::default().with_danger_skip_domain_validation(true)),
+                ("sslmode" | "ssl_mode", "verify_identity" | "verify_full") => ssl = Some(SslOpts::default()),
+                ("ssl" | "tls" | "require_ssl", _) => ssl = None,
+                ("sslmode" | "ssl_mode", other) => {
+                    return Err(tr(
+                        &format!("MySQL: unknown `sslmode={other}`: use disable, require, verify_ca or verify_identity"),
+                        &format!("MySQL : `sslmode={other}` inconnu : utilisez disable, require, verify_ca ou verify_identity"),
+                    ))
+                }
+                _ => kept.push(pair),
+            }
+        }
+        let url = if kept.is_empty() { base.to_string() } else { format!("{base}?{}", kept.join("&")) };
+        let opts = Opts::from_url(&url).map_err(|e| format!("MySQL: {e}"))?;
+        // An UPDATE says how many rows it found, not how many it changed
+        // (a row given the values it already has is still found).
+        let mut b = OptsBuilder::from_opts(opts).additional_capabilities(CapabilityFlags::CLIENT_FOUND_ROWS).stmt_cache_size(64);
+        if ssl.is_some() {
+            b = b.ssl_opts(ssl);
+        }
+        Ok(b.into())
+    }
+
+    /// A connection left alone this long is checked before it is used again
+    /// (servers close the ones that stay idle).
+    const IDLE: Duration = Duration::from_secs(30);
+
+    pub struct Mysql {
+        conn: Conn,
+        opts: Opts,
+        used: Instant,
+        /// Inside a transaction: the connection is the transaction, never replaced.
+        in_transaction: bool,
+    }
+
+    impl Mysql {
+        pub fn open(url: &str) -> Result<Mysql, String> {
+            let opts = options(url)?;
+            let conn = Conn::new(opts.clone()).map_err(err)?;
+            Ok(Mysql { conn, opts, used: Instant::now(), in_transaction: false })
+        }
+
+        /// The connection, opened again when the server closed it while it was idle.
+        fn conn(&mut self) -> Result<&mut Conn, String> {
+            if !self.in_transaction && self.used.elapsed() > IDLE && self.conn.ping().is_err() {
+                self.conn = Conn::new(self.opts.clone()).map_err(err)?;
+            }
+            self.used = Instant::now();
+            Ok(&mut self.conn)
+        }
+
+        /// Runs a statement: the names of its columns, its rows, how many rows it touched, the id it made.
+        fn run(&mut self, text: &str, params: &[Cell], kinds: Option<&[Option<Kind>]>) -> Result<Answer, String> {
+            let conn = self.conn()?;
+            let params = if params.is_empty() { Params::Empty } else { Params::Positional(params.iter().map(value).collect()) };
+            let mut result = conn.exec_iter(text, params).map_err(err)?;
+            let columns = result.columns();
+            let names: Vec<String> = columns.as_ref().iter().map(|c| c.name_str().into_owned()).collect();
+            let decimal: Vec<bool> = columns
+                .as_ref()
+                .iter()
+                .map(|c| matches!(c.column_type(), ColumnType::MYSQL_TYPE_DECIMAL | ColumnType::MYSQL_TYPE_NEWDECIMAL))
+                .collect();
+            // Asked before the rows are read: the result forgets them afterwards.
+            let (affected, last_id) = (result.affected_rows() as i64, result.last_insert_id().unwrap_or(0) as i64);
+            let mut rows = Vec::new();
+            for row in result.by_ref() {
+                let row = row.map_err(err)?;
+                let cells = row
+                    .unwrap()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, v)| read(v, kinds.and_then(|k| k.get(i).copied().flatten()), decimal.get(i).copied().unwrap_or(false)))
+                    .collect();
+                rows.push(cells);
+            }
+            Ok(Answer { names, rows, affected, last_id })
+        }
+
+        /// A statement without parameters nor rows (tables, transactions).
+        fn plain(&mut self, text: &str) -> Result<(), String> {
+            self.conn()?.query_drop(text).map_err(err)
+        }
+    }
+
+    struct Answer {
+        names: Vec<String>,
+        rows: Vec<Row>,
+        affected: i64,
+        last_id: i64,
+    }
+
+    fn kinds(m: &Model) -> Vec<Option<Kind>> {
+        m.column_names().map(|c| m.kind_of(c)).collect()
+    }
+
+    impl Backend for Mysql {
+        fn kind(&self) -> &'static str {
+            "mysql"
+        }
+
+        fn migrate(&mut self, m: &Model) -> Result<(), String> {
+            let table = [Cell::Text(m.table.clone())];
+            // The columns the table has, and the type of each.
+            let columns = self
+                .run(
+                    "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?",
+                    &table,
+                    None,
+                )?
+                .rows;
+            let existing: Vec<String> = columns.iter().map(|r| r[0].as_text()).collect();
+            let d = Dialect::Mysql;
+            let mut statements = if existing.is_empty() { vec![create_table(m, d)] } else { add_columns(m, &existing, d) };
+            let made: Vec<String> = self
+                .run(
+                    "SELECT DISTINCT index_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ?",
+                    &table,
+                    None,
+                )?
+                .rows
+                .iter()
+                .map(|r| r[0].as_text())
+                .collect();
+            for (index, statement) in indexes(m, d) {
+                if made.contains(&index) {
+                    continue;
+                }
+                // A text column made before it was unique or indexed is a
+                // LONGTEXT: it becomes a VARCHAR, which an index can cover.
+                let column = m.fields.iter().find(|f| index_name(m, f, d) == index);
+                if let Some(f) = column.filter(|f| f.kind == Kind::Text) {
+                    let is_text = columns.iter().any(|r| r[0].as_text() == f.name && r[1].as_text().to_lowercase().ends_with("text"));
+                    if is_text {
+                        statements.push(format!(
+                            "ALTER TABLE {} MODIFY {} {}",
+                            name(&m.table, d),
+                            name(&f.name, d),
+                            column_type(f.kind, Some(f), d)
+                        ));
+                    }
+                }
+                statements.push(statement);
+            }
+            for s in statements {
+                self.plain(&s).map_err(|e| format!("{s}: {e}"))?;
+            }
+            Ok(())
+        }
+
+        fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
+            let sql = select_sql(m, q, Dialect::Mysql);
+            Ok(self.run(&sql.text, &sql.params, Some(&kinds(m)))?.rows)
+        }
+
+        fn aggregate(&mut self, m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
+            let sql = aggregate_sql(m, q, func, column, Dialect::Mysql)?;
+            // The SUM and the AVG of integers are DECIMAL, sent as text.
+            let kind = match func {
+                "avg" => Some(Kind::Float),
+                "count" => Some(Kind::Int),
+                _ => m.kind_of(column),
+            };
+            Ok(self
+                .run(&sql.text, &sql.params, Some(&[kind]))?
+                .rows
+                .into_iter()
+                .next()
+                .and_then(|r| r.into_iter().next())
+                .unwrap_or(Cell::Null))
+        }
+
+        fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
+            let sql = insert_sql(m, cols, cells, Dialect::Mysql);
+            let id = self.run(&sql.text, &sql.params, None)?.last_id;
+            self.select(m, &Query::eq("id", Cell::Int(id)))?.into_iter().next().ok_or_else(|| "no row inserted".into())
+        }
+
+        fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+            let sql = update_sql(m, q, cols, cells, Dialect::Mysql);
+            Ok(self.run(&sql.text, &sql.params, None)?.affected)
+        }
+
+        fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
+            let sql = delete_sql(m, q, Dialect::Mysql);
+            Ok(self.run(&sql.text, &sql.params, None)?.affected)
+        }
+
+        fn raw(&mut self, text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
+            let a = self.run(text, &params, None)?;
+            Ok((a.names, a.rows))
+        }
+
+        fn begin(&mut self, depth: usize) -> Result<(), String> {
+            self.plain(&begin_sql(depth))?;
+            self.in_transaction = true;
+            Ok(())
+        }
+
+        fn finish(&mut self, depth: usize, commit: bool) -> Result<(), String> {
+            if depth == 0 {
+                self.in_transaction = false;
+            }
+            finish_sql(depth, commit).iter().try_for_each(|s| self.conn.query_drop(s).map_err(err))
+        }
+
+        fn ping(&mut self) -> Result<(), String> {
+            self.plain("SELECT 1")
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn addresses() {
+            let o = options("mariadb://ada:secret@db.example.com:3307/app?sslmode=require").unwrap();
+            assert_eq!(
+                (o.get_ip_or_hostname().as_ref(), o.get_tcp_port(), o.get_user(), o.get_db_name()),
+                ("db.example.com", 3307, Some("ada"), Some("app"))
+            );
+            assert!(o.get_ssl_opts().is_some_and(|s| s.accept_invalid_certs()));
+            assert!(o.get_additional_capabilities().contains(CapabilityFlags::CLIENT_FOUND_ROWS));
+            let o = options("mysql://root@localhost/app").unwrap();
+            assert!(o.get_ssl_opts().is_none() && o.get_tcp_port() == 3306);
+            let o = options("mysql://root@localhost/app?ssl-mode=VERIFY_IDENTITY&tcp_connect_timeout_ms=500").unwrap();
+            assert!(o.get_ssl_opts().is_some_and(|s| !s.accept_invalid_certs() && !s.skip_domain_validation()));
+            assert_eq!(o.get_tcp_connect_timeout(), Some(Duration::from_millis(500)));
+            assert!(options("mysql://root@localhost/app?sslmode=maybe").unwrap_err().contains("verify_ca"));
+        }
+
+        #[test]
+        fn values() {
+            assert_eq!(read(Value::Int(1), Some(Kind::Bool), false), Cell::Bool(true));
+            assert_eq!(read(Value::Bytes(b"15".to_vec()), Some(Kind::Int), true), Cell::Int(15));
+            assert_eq!(read(Value::Bytes(b"4.0000".to_vec()), Some(Kind::Float), true), Cell::Float(4.0));
+            assert_eq!(read(Value::Bytes(b"4.5".to_vec()), None, true), Cell::Float(4.5));
+            assert_eq!(read(Value::Bytes(b"4.5".to_vec()), None, false), Cell::Text("4.5".into()));
+            assert_eq!(read(Value::Date(2026, 10, 19, 0, 0, 0, 0), None, false), Cell::Text("2026-10-19".into()));
+            assert_eq!(read(Value::Date(2026, 10, 19, 8, 30, 0, 0), None, false), Cell::Text("2026-10-19T08:30:00Z".into()));
+        }
+    }
+}
+
+#[cfg(feature = "mysql")]
+pub use my::Mysql;
 
 #[cfg(test)]
 mod tests {
@@ -550,16 +980,73 @@ mod tests {
 
     #[test]
     fn writes_parameters_per_dialect() {
-        let q = Query {
-            filters: vec![Filter::One(Cond { column: "id".into(), op: Op::Gt, value: Cell::Int(3), values: vec![] })],
-            limit: Some(5),
-            ..Query::default()
-        };
+        let q = Query { filters: vec![Filter::One(Cond::new("id", Op::Gt, Cell::Int(3)))], limit: Some(5), ..Query::default() };
         let s = select_sql(&model(), &q, Dialect::Postgres);
         assert_eq!(s.text, "SELECT \"id\" FROM \"taches\" WHERE \"id\" > $1 ORDER BY \"id\" LIMIT 5");
         let s = select_sql(&model(), &q, Dialect::Sqlite);
         assert_eq!(s.text, "SELECT \"id\" FROM \"taches\" WHERE \"id\" > ? ORDER BY \"id\" LIMIT 5");
+        let s = select_sql(&model(), &q, Dialect::Mysql);
+        assert_eq!(s.text, "SELECT `id` FROM `taches` WHERE `id` > ? ORDER BY `id` LIMIT 5");
         let s = delete_sql(&model(), &q, Dialect::Sqlite);
         assert!(s.text.starts_with("DELETE FROM \"taches\" WHERE \"id\" IN (SELECT"), "{}", s.text);
+        // MySQL reads the table it deletes from through a table made from it.
+        let s = delete_sql(&model(), &q, Dialect::Mysql);
+        assert_eq!(
+            s.text,
+            "DELETE FROM `taches` WHERE `id` IN (SELECT `id` FROM (SELECT `id` FROM `taches` WHERE `id` > ? ORDER BY `id` LIMIT 5) AS sub)"
+        );
+        let skip = Query { offset: Some(2), ..Query::default() };
+        assert!(select_sql(&model(), &skip, Dialect::Mysql).text.ends_with("LIMIT 18446744073709551615 OFFSET 2"));
+        assert_eq!(insert_sql(&model(), &[], vec![], Dialect::Mysql).text, "INSERT INTO `taches` () VALUES ()");
+    }
+
+    #[test]
+    fn tables_per_dialect() {
+        let field = |name: &str, kind, unique, max| Field {
+            name: name.into(),
+            kind,
+            required: false,
+            unique,
+            index: false,
+            default: None,
+            min: None,
+            max,
+            email: false,
+            one_of: Vec::new(),
+            refers: None,
+        };
+        let m = Model {
+            table: "gens".into(),
+            fields: vec![
+                field("nom", Kind::Text, true, Some(80.0)),
+                field("bio", Kind::Text, false, None),
+                field("actif", Kind::Bool, false, None),
+            ],
+            has_many: vec![],
+            timestamps: true,
+        };
+        assert_eq!(
+            create_table(&m, Dialect::Mysql),
+            "CREATE TABLE IF NOT EXISTS `gens` (`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, `nom` VARCHAR(80), `bio` LONGTEXT, \
+             `actif` BOOLEAN, `created_at` VARCHAR(40), `updated_at` VARCHAR(40)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
+        );
+        assert_eq!(
+            create_table(&m, Dialect::Postgres),
+            "CREATE TABLE IF NOT EXISTS \"gens\" (\"id\" BIGSERIAL PRIMARY KEY, \"nom\" TEXT, \"bio\" TEXT, \"actif\" BOOLEAN, \
+             \"created_at\" TEXT, \"updated_at\" TEXT)"
+        );
+        assert_eq!(
+            indexes(&m, Dialect::Sqlite),
+            vec![(
+                "gens_nom_unique".to_string(),
+                "CREATE UNIQUE INDEX IF NOT EXISTS \"gens_nom_unique\" ON \"gens\" (\"nom\")".to_string()
+            )]
+        );
+        assert_eq!(indexes(&m, Dialect::Mysql)[0].1, "CREATE UNIQUE INDEX `gens_nom_unique` ON `gens` (`nom`)");
+        // A name MySQL would refuse is shortened, and stays the same from one start to the next.
+        let long = Model { table: "t".repeat(40), fields: vec![field(&"c".repeat(40), Kind::Int, true, None)], ..m.clone() };
+        let n = index_name(&long, &long.fields[0], Dialect::Mysql);
+        assert!(n.len() <= 64 && n == index_name(&long, &long.fields[0], Dialect::Mysql), "{n}");
+        assert_eq!(index_name(&long, &long.fields[0], Dialect::Postgres).len(), 88);
     }
 }

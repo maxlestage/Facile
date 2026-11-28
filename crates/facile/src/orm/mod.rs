@@ -1,20 +1,38 @@
-//! The ORM: models, queries and their execution, on three databases chosen
-//! by an URL: `memory://` (shared by the workers, for development and
-//! tests), `sqlite://app.db` (compiled in) and `postgres://...` (TLS).
+//! The ORM: models, queries and their execution, on the database an URL
+//! names:
+//!
+//! | URL | Database |
+//! |---|---|
+//! | `memory://` | in memory, shared by the workers (development, tests) |
+//! | `memory://app.facile` | the same, kept in a file |
+//! | `sqlite://app.db` | SQLite, compiled in |
+//! | `postgres://...` | PostgreSQL (TLS) |
+//! | `mysql://...`, `mariadb://...` | MySQL and MariaDB (TLS) |
+//! | `redis://...`, `rediss://...` | Redis |
+//! | `mongodb://...` | MongoDB (feature `mongodb`) |
 //!
 //! Each worker has its own connection; values are bound as parameters,
 //! names (checked when the model is made) are quoted: no SQL injection.
+//!
+//! A database is a [`Backend`]: to add one, implement the trait in a
+//! module of its own and give it an address in [`connect`].
 
+pub mod file;
 pub mod host;
 pub mod memory;
 pub mod model;
+pub mod mongo;
 pub mod query;
+pub mod redis;
 pub mod resource;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 pub mod sql;
+#[cfg(feature = "tls")]
+pub mod tls;
 
 use std::cell::RefCell;
 
+use facile_core::util::tr;
 use model::{Kind, Model};
 use query::Query;
 
@@ -66,18 +84,58 @@ impl Cell {
 /// A row, in the order of `Model::columns`.
 pub type Row = Vec<Cell>;
 
-pub enum Db {
-    Memory,
-    #[cfg(feature = "sqlite")]
-    Sqlite(rusqlite::Connection),
-    #[cfg(feature = "postgres")]
-    Postgres(Box<postgres::Client>),
+/// What a database does for the ORM. Each worker thread has its own.
+pub trait Backend {
+    /// The name of the database, for messages and for `health`: `sqlite`, `postgres`...
+    fn kind(&self) -> &'static str;
+
+    /// Creates the table of the model, or adds the columns and indexes it lacks.
+    fn migrate(&mut self, m: &Model) -> Result<(), String>;
+
+    /// The rows of the query, each in the order of `Model::columns`.
+    fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String>;
+
+    /// `count`, `sum`, `avg`, `min` or `max` of a column (`*` for count).
+    fn aggregate(&mut self, m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String>;
+
+    /// Adds a row; gives it back with its id.
+    fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String>;
+
+    /// Changes the rows of the query; how many.
+    fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String>;
+
+    /// Removes the rows of the query; how many.
+    fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String>;
+
+    /// SQL written by hand: the names of the columns, then the rows.
+    fn raw(&mut self, _text: &str, _params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
+        Err(tr(
+            &format!("`db.sql` needs an SQL database (sqlite://, postgres:// or mysql://), not {}", self.kind()),
+            &format!("`db.sql` a besoin d'une base SQL (sqlite://, postgres:// ou mysql://), pas de {}", self.kind()),
+        ))
+    }
+
+    /// Starts a transaction (`depth` 0), or a savepoint inside the one that is open.
+    fn begin(&mut self, depth: usize) -> Result<(), String>;
+
+    /// Ends the transaction or the savepoint of this depth: kept with `commit`, undone otherwise.
+    fn finish(&mut self, depth: usize, commit: bool) -> Result<(), String>;
+
+    /// Whether the database answers (for `health`).
+    fn ping(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
+
+/// This thread's database.
+pub type Db = Box<dyn Backend>;
 
 thread_local! {
     static DB: RefCell<Option<Db>> = const { RefCell::new(None) };
-    /// Inside `db.transaction(...)` with the in-memory database: the tables as they were.
-    static SNAPSHOT: RefCell<Vec<memory::Snapshot>> = const { RefCell::new(Vec::new()) };
+    /// How many transactions are open: the ones inside are savepoints.
+    static OPEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The database said a transaction lost against another one (see [`transaction`]).
+    static CONFLICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The address of the database the server opened first: the threads of
@@ -89,47 +147,93 @@ pub fn opened_url() -> Option<&'static str> {
     OPENED.get().map(String::as_str)
 }
 
+/// What to say when the address is of a database this build does not have
+/// (never said by a build that has them all).
+#[allow(dead_code)]
+fn not_compiled(name: &str, feature: &str) -> String {
+    tr(
+        &format!(
+            "this build of facile has no {name}: install it with `cargo install --git https://github.com/maxlestage/Facile facile --features {feature}`"
+        ),
+        &format!(
+            "cette version de facile n'a pas {name} : installez-la avec `cargo install --git https://github.com/maxlestage/Facile facile --features {feature}`"
+        ),
+    )
+}
+
+/// The database of an address.
+pub fn connect(url: &str) -> Result<Db, String> {
+    let scheme = url.split_once(':').map(|(s, _)| s).unwrap_or(url);
+    Ok(match scheme {
+        "" | "memory" => {
+            // `memory://` alone is in memory only; anything after it is the file that keeps it.
+            let path = url.strip_prefix("memory://").or_else(|| url.strip_prefix("memory:")).unwrap_or("");
+            let path = (!path.is_empty()).then(|| crate::runtime::resolve(path));
+            Box::new(memory::Memory::open(path.as_deref())?)
+        }
+        "sqlite" => {
+            #[cfg(feature = "sqlite")]
+            {
+                let path = url.strip_prefix("sqlite://").or_else(|| url.strip_prefix("sqlite:")).unwrap_or("");
+                Box::new(sql::Sqlite::open(&crate::runtime::resolve(path))?)
+            }
+            #[cfg(not(feature = "sqlite"))]
+            return Err(not_compiled("SQLite", "sqlite"));
+        }
+        "postgres" | "postgresql" => {
+            #[cfg(feature = "postgres")]
+            {
+                Box::new(sql::Postgres::open(url)?)
+            }
+            #[cfg(not(feature = "postgres"))]
+            return Err(not_compiled("PostgreSQL", "postgres"));
+        }
+        "mysql" | "mariadb" => {
+            #[cfg(feature = "mysql")]
+            {
+                Box::new(sql::Mysql::open(url)?)
+            }
+            #[cfg(not(feature = "mysql"))]
+            return Err(not_compiled("MySQL", "mysql"));
+        }
+        "redis" | "rediss" => Box::new(redis::Redis::open(url)?),
+        "mongodb" | "mongodb+srv" => {
+            #[cfg(feature = "mongodb")]
+            {
+                Box::new(mongo::Mongo::open(url)?)
+            }
+            #[cfg(not(feature = "mongodb"))]
+            return Err(not_compiled("MongoDB", "mongodb"));
+        }
+        _ => {
+            return Err(tr(
+                &format!(
+                    "unknown database `{url}`: use memory://, memory://file.facile, sqlite://file.db, postgres://..., mysql://..., redis://... or mongodb://..."
+                ),
+                &format!(
+                    "base de données inconnue `{url}` : utilisez memory://, memory://fichier.facile, sqlite://fichier.db, postgres://..., mysql://..., redis://... ou mongodb://..."
+                ),
+            ))
+        }
+    })
+}
+
 /// Opens this thread's database.
 pub fn open(url: &str) -> Result<(), String> {
     let _ = OPENED.set(url.to_string());
-    let db = if url.starts_with("memory:") || url.is_empty() {
-        Db::Memory
-    } else if let Some(path) = url.strip_prefix("sqlite://").or_else(|| url.strip_prefix("sqlite:")) {
-        #[cfg(feature = "sqlite")]
-        {
-            sql::open_sqlite(&crate::runtime::resolve(path))?
-        }
-        #[cfg(not(feature = "sqlite"))]
-        {
-            let _ = path;
-            return Err("SQLite is not compiled in (feature `sqlite`)".into());
-        }
-    } else if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-        #[cfg(feature = "postgres")]
-        {
-            sql::open_postgres(url)?
-        }
-        #[cfg(not(feature = "postgres"))]
-        {
-            return Err("PostgreSQL is not compiled in (feature `postgres`)".into());
-        }
-    } else {
-        return Err(facile_core::util::tr(
-            &format!("unknown database `{url}`: use memory://, sqlite://file.db or postgres://..."),
-            &format!("base de données inconnue `{url}` : utilisez memory://, sqlite://fichier.db ou postgres://..."),
-        ));
-    };
+    let db = connect(url)?;
     DB.with(|d| *d.borrow_mut() = Some(db));
+    OPEN.with(|o| o.set(0));
     Ok(())
 }
 
-fn with_db<R>(f: impl FnOnce(&mut Db) -> Result<R, String>) -> Result<R, String> {
+fn with_db<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, String>) -> Result<R, String> {
     DB.with(|d| {
         let mut d = d.borrow_mut();
         if d.is_none() {
-            *d = Some(Db::Memory);
+            *d = Some(Box::new(memory::Memory::open(None)?));
         }
-        f(d.as_mut().expect("database"))
+        f(d.as_mut().expect("database").as_mut())
     })
 }
 
@@ -137,105 +241,42 @@ fn with_db<R>(f: impl FnOnce(&mut Db) -> Result<R, String>) -> Result<R, String>
 pub fn migrate(models: &[rythme::value::Value]) -> Result<(), String> {
     for v in models {
         let m = model::model_of(v)?;
-        with_db(|db| match db {
-            Db::Memory => {
-                memory::create(&m);
-                Ok(())
-            }
-            #[cfg(feature = "sqlite")]
-            Db::Sqlite(c) => sql::migrate_sqlite(c, &m),
-            #[cfg(feature = "postgres")]
-            Db::Postgres(c) => sql::migrate_postgres(c, &m),
-        })?;
+        with_db(|db| db.migrate(&m))?;
     }
     Ok(())
 }
 
 pub fn select(m: &Model, q: &Query) -> Result<Vec<Row>, String> {
-    with_db(|db| match db {
-        Db::Memory => memory::select(m, q),
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => sql::select_sqlite(c, m, q),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => sql::select_postgres(c, m, q),
-    })
+    with_db(|db| db.select(m, q))
 }
 
 /// `count`, `sum`, `avg`, `min` or `max` of a column (`*` for count).
 pub fn aggregate(m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
-    with_db(|db| match db {
-        Db::Memory => memory::aggregate(m, q, func, column),
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => sql::aggregate_sqlite(c, m, q, func, column),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => sql::aggregate_postgres(c, m, q, func, column),
-    })
+    with_db(|db| db.aggregate(m, q, func, column))
 }
 
 pub fn insert(m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
-    with_db(|db| match db {
-        Db::Memory => memory::insert(m, cols, cells),
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => sql::insert_sqlite(c, m, cols, cells),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => sql::insert_postgres(c, m, cols, cells),
-    })
+    with_db(|db| db.insert(m, cols, cells))
 }
 
 /// Changes the rows of the query; returns how many.
 pub fn update(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
-    with_db(|db| match db {
-        Db::Memory => memory::update(m, q, cols, cells),
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => sql::update_sqlite(c, m, q, cols, cells),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => sql::update_postgres(c, m, q, cols, cells),
-    })
+    with_db(|db| db.update(m, q, cols, cells))
 }
 
 pub fn delete(m: &Model, q: &Query) -> Result<i64, String> {
-    with_db(|db| match db {
-        Db::Memory => memory::delete(m, q),
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => sql::delete_sqlite(c, m, q),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => sql::delete_postgres(c, m, q),
-    })
+    with_db(|db| db.delete(m, q))
 }
 
 /// SQL written by hand: the names of the columns, then the rows.
 pub fn raw(text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
-    with_db(|db| match db {
-        Db::Memory => Err(facile_core::util::tr(
-            "`db.sql` needs an SQL database (sqlite:// or postgres://), not memory://",
-            "`db.sql` a besoin d'une base SQL (sqlite:// ou postgres://), pas memory://",
-        )),
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => sql::raw_sqlite(c, text, params),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => sql::raw_postgres(c, text, params),
-    })
-}
-
-thread_local! {
-    /// How many transactions are open: the ones inside are savepoints.
-    static OPEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    with_db(|db| db.raw(text, params))
 }
 
 /// Starts a transaction, or a savepoint inside the one that is open.
 pub fn begin() -> Result<(), String> {
     let depth = OPEN.with(|o| o.get());
-    let sql = if depth == 0 { "BEGIN".to_string() } else { format!("SAVEPOINT facile_{depth}") };
-    with_db(|db| match db {
-        Db::Memory => {
-            SNAPSHOT.with(|s| s.borrow_mut().push(memory::snapshot()));
-            Ok(())
-        }
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => c.execute_batch(&sql).map_err(|e| e.to_string()),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => c.batch_execute(&sql).map_err(|e| e.to_string()),
-    })?;
+    with_db(|db| db.begin(depth))?;
     OPEN.with(|o| o.set(depth + 1));
     Ok(())
 }
@@ -247,41 +288,84 @@ pub fn finish(commit: bool) -> Result<(), String> {
         return Ok(());
     }
     OPEN.with(|o| o.set(depth - 1));
-    let inner = depth - 1;
-    let sql = match (inner, commit) {
-        (0, true) => "COMMIT".to_string(),
-        (0, false) => "ROLLBACK".to_string(),
-        (n, true) => format!("RELEASE SAVEPOINT facile_{n}"),
-        (n, false) => format!("ROLLBACK TO SAVEPOINT facile_{n}; RELEASE SAVEPOINT facile_{n}"),
-    };
-    with_db(|db| match db {
-        Db::Memory => {
-            if let Some(s) = SNAPSHOT.with(|s| s.borrow_mut().pop()) {
-                if !commit {
-                    memory::restore(s);
-                }
+    with_db(|db| db.finish(depth - 1, commit))
+}
+
+/// A database says the statement lost against another transaction (a
+/// serialization failure, a deadlock, a database that stayed busy): the
+/// transaction it was in can be run again.
+pub fn note_conflict() {
+    CONFLICT.with(|c| c.set(true));
+}
+
+/// How many times a transaction is run, in all, when it keeps conflicting.
+pub const ATTEMPTS: u32 = 5;
+
+/// Runs `f` in a transaction: `f` gives its result, and whether to keep
+/// what it wrote. Inside another transaction, it is a savepoint.
+///
+/// When the database reports that the transaction conflicted with another
+/// one, everything is undone and `f` runs again, [`ATTEMPTS`] times in all.
+pub fn transaction<R>(mut f: impl FnMut() -> (R, bool)) -> Result<R, String> {
+    if OPEN.with(|o| o.get()) > 0 {
+        // A savepoint: the transaction around it is the one that is run again.
+        begin()?;
+        let (out, commit) = f();
+        finish(commit)?;
+        return Ok(out);
+    }
+    let mut attempt = 1;
+    loop {
+        CONFLICT.with(|c| c.set(false));
+        let started = begin();
+        let conflicted = || CONFLICT.with(|c| c.get());
+        if let Err(e) = started {
+            if conflicted() && attempt < ATTEMPTS {
+                wait_before(attempt);
+                attempt += 1;
+                continue;
             }
-            Ok(())
+            return Err(e);
         }
-        #[cfg(feature = "sqlite")]
-        Db::Sqlite(c) => c.execute_batch(&sql).map_err(|e| e.to_string()),
-        #[cfg(feature = "postgres")]
-        Db::Postgres(c) => c.batch_execute(&sql).map_err(|e| e.to_string()),
-    })
+        let (out, commit) = f();
+        // After a conflict the database has undone the transaction, or will
+        // refuse what follows: nothing of this attempt is kept.
+        let ended = finish(commit && !conflicted());
+        if !conflicted() {
+            ended?;
+            return Ok(out);
+        }
+        if attempt >= ATTEMPTS {
+            return if commit {
+                Err(tr(
+                    &format!("the transaction conflicted with another one {ATTEMPTS} times in a row: nothing was written"),
+                    &format!("la transaction est entrée en conflit avec une autre {ATTEMPTS} fois de suite : rien n'a été écrit"),
+                ))
+            } else {
+                Ok(out)
+            };
+        }
+        wait_before(attempt);
+        attempt += 1;
+    }
+}
+
+/// A short wait before running a transaction again, longer each time, and
+/// not the same for two workers that conflicted with each other.
+fn wait_before(attempt: u32) {
+    let base = 1u64 << (2 * attempt.min(4));
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64).unwrap_or(0);
+    std::thread::sleep(std::time::Duration::from_millis(base + nanos % (base + 1)));
 }
 
 /// The name of the database in use, for messages.
 pub fn kind() -> &'static str {
-    with_db(|db| {
-        Ok(match db {
-            Db::Memory => "memory",
-            #[cfg(feature = "sqlite")]
-            Db::Sqlite(_) => "sqlite",
-            #[cfg(feature = "postgres")]
-            Db::Postgres(_) => "postgres",
-        })
-    })
-    .unwrap_or("memory")
+    with_db(|db| Ok(db.kind())).unwrap_or("memory")
+}
+
+/// Whether the database answers.
+pub fn ping() -> Result<(), String> {
+    with_db(|db| db.ping())
 }
 
 /// Now, as the timestamps of rows write it: `2026-10-19T08:30:00Z`.
@@ -299,4 +383,70 @@ pub fn now_iso() -> String {
     let mo = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if mo <= 2 { 1 } else { 0 };
     format!("{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem / 60 % 60, rem % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transaction_that_conflicts_runs_again() {
+        // Twice in conflict, then not: the third result is the one given.
+        let mut runs = 0;
+        let out = transaction(|| {
+            runs += 1;
+            if runs < 3 {
+                note_conflict();
+            }
+            (runs, true)
+        });
+        assert_eq!((out, runs), (Ok(3), 3));
+
+        // Always in conflict: an error after the last attempt, nothing kept.
+        let mut runs = 0;
+        let out = transaction(|| {
+            runs += 1;
+            note_conflict();
+            ((), true)
+        });
+        assert!(out.as_ref().is_err_and(|e| e.contains("5 times")), "{out:?}");
+        assert_eq!(runs, ATTEMPTS);
+
+        // The function gives up by itself (it returned `Err`): run again all
+        // the same, and what it said is what is given in the end.
+        let mut runs = 0;
+        let out = transaction(|| {
+            runs += 1;
+            note_conflict();
+            ("gave up", false)
+        });
+        assert_eq!((out, runs), (Ok("gave up"), ATTEMPTS));
+
+        // No conflict: once.
+        let mut runs = 0;
+        let out = transaction(|| {
+            runs += 1;
+            (runs, false)
+        });
+        assert_eq!((out, runs), (Ok(1), 1));
+    }
+
+    #[test]
+    fn a_transaction_inside_another_does_not_run_again() {
+        let (mut outer, mut inner) = (0, 0);
+        let out = transaction(|| {
+            outer += 1;
+            let first = outer == 1;
+            // The savepoint conflicts the first time: the whole transaction is what runs again.
+            let r = transaction(|| {
+                inner += 1;
+                if first {
+                    note_conflict();
+                }
+                ((), true)
+            });
+            (r.is_ok(), true)
+        });
+        assert_eq!((out, outer, inner), (Ok(true), 2, 2));
+    }
 }

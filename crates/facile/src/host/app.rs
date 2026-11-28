@@ -427,6 +427,6 @@ pub static APP: &[Builtin] = &[
         "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page).",
         "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page)."),
     host!("database", "database(app url)", 2, 2, database,
-        "The database: `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` wins when it is set.",
-        "La base de données : `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` l'emporte s'il est défini."),
+        "The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` wins when it is set.",
+        "La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` l'emporte s'il est défini."),
 ];

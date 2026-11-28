@@ -1,5 +1,6 @@
 # Everything the ORM does, checked with assert_eq on whichever database
-# DATABASE_URL names (tests/orm.rs runs it on memory://, SQLite, PostgreSQL).
+# DATABASE_URL names (tests/orm.rs runs it on memory://, a memory file,
+# SQLite, PostgreSQL, MySQL, Redis and MongoDB).
 
 projets = model("projets" {
   nom: field(:text {required: true unique: true max: 40})
@@ -17,6 +18,8 @@ taches = model("taches" {
   statut: field(:text {one_of: ["ouverte" "fermee"] default: "ouverte"})
   projet: belongs_to("projets")
 })
+
+comptes = model("comptes" {solde: field(:int {default: 0})} {timestamps: false})
 
 fn ok(r) = match r
   Ok(v) -> v
@@ -79,6 +82,49 @@ fn scenario(req) = db.transaction do
   assert_eq(db.find(taches 999999) None)
   assert_eq(taches |> pick([:titre]) |> where(:id t1.id) |> db.all [{titre: "Maquette"}])
 
+  # Between two values, patterns, empty fields.
+  assert_eq(taches |> where(:priorite :between [2 4]) |> db.count 3)
+  assert_eq(taches |> where(:echeance :between ["2026-10-01" "2026-12-31"]) |> db.count 1)
+  assert_eq(taches |> where(:titre :like "S%r") |> db.count 1)
+  assert_eq(taches |> where(:titre :like "s%") |> db.count 0)
+  assert_eq(taches |> where(:titre :ilike "s%") |> db.count 1)
+  assert_eq(taches |> where(:titre :like "_o_") |> db.all |> map(fn(t) = t.titre) ["Doc"])
+  assert_eq(taches |> where(:titre :like "%o%") |> db.count 2)
+  assert_eq(taches |> where(:titre :ends_with "S") |> db.count 1)
+  assert_eq(taches |> where(:poids :is_null) |> db.count 4)
+  assert_eq(taches |> where(:poids :not_null) |> db.count 1)
+  assert_eq(taches |> where(:poids "!=" None) |> db.count 1)
+
+  # The opposite of a condition: a row whose field is empty is neither kept by it nor by its opposite.
+  assert_eq(taches |> where_not(:priorite ">=" 3) |> db.count 2)
+  assert_eq(taches |> where_not(:priorite :in [1 2]) |> db.count 3)
+  assert_eq(taches |> where_not(:priorite :between [2 4]) |> order_by(:priorite) |> db.all |> map(fn(t) = t.titre) ["Tests" "Serveur"])
+  assert_eq(taches |> where_not(:titre :like "%o%") |> db.count 3)
+  assert_eq(taches |> where_not(:titre :contains "E") |> db.all |> map(fn(t) = t.titre) ["Doc" "Logo"])
+  assert_eq(taches |> where_not(:poids 1.5) |> db.count 0)
+  assert_eq(taches |> where(:poids "!=" 1.5) |> db.count 0)
+  assert_eq(taches |> where_not(:poids :is_null) |> db.count 1)
+  assert_eq(taches |> where_not(:poids :in []) |> db.count 5)
+
+  # Groups: (all of these) or that; not (this); not (all of these).
+  assert_eq(taches |> where_any([[[:priorite ">" 2] [:projet_id web.id]] [:fait true]]) |> db.count 4)
+  assert_eq(taches |> where_any([[:not [:priorite "<" 5]] [:titre "Doc"]]) |> order_by(:titre) |> db.all |> map(fn(t) = t.titre) ["Doc" "Serveur"])
+  assert_eq(taches |> where_not([[:priorite ">" 2] [:fait false]]) |> db.count 2)
+  assert_eq(taches |> where_any([]) |> db.count 0)
+
+  # In a pattern, `\%` and `\_` are the characters themselves; elsewhere they always are.
+  db.transaction do
+    ok(db.insert(taches {titre: "100% sûr_x"}))
+    assert_eq(taches |> where(:titre :like "100\\%%") |> db.count 1)
+    assert_eq(taches |> where(:titre :like "%r\\_x") |> db.count 1)
+    assert_eq(taches |> where(:titre :like "1__\\_%") |> db.count 0)
+    assert_eq(taches |> where(:titre :contains "% S") |> db.count 1)
+    assert_eq(taches |> where(:titre :starts_with "1_") |> db.count 0)
+    assert_eq(taches |> where(:titre :ends_with "_X") |> db.count 1)
+    Err(:fini)
+  end
+  assert_eq(db.count(taches) 5)
+
   # Aggregates.
   assert_eq(db.sum(taches :priorite) Some(15))
   assert_eq(db.max(taches :priorite) Some(5))
@@ -134,8 +180,53 @@ end
 
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
+# Two rows changed in an order the request gives: two requests that take
+# them in opposite orders block each other, and the database stops one.
+fn croise(req) = db.transaction do
+  db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?", [int(req.query.a)])?
+  sleep(0.3)
+  db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?", [int(req.query.b)])?
+  Ok("fait")
+end
+
+# Reads, waits, then writes what it read: when another request wrote
+# meanwhile, the databases that notice it make the transaction run again.
+fn lent(req) = db.transaction do
+  n = db.count(comptes)
+  sleep(0.4)
+  db.insert(comptes {solde: n})?
+  Ok("{n}")
+end
+
+fn vite(req) = db.insert(comptes {solde: -1}) |> map(fn(c) = "{c.id}")
+
+fn depart(req)
+  db.delete_where(comptes)
+  un = ok(db.insert(comptes {}))
+  deux = ok(db.insert(comptes {}))
+  "{un.id} {deux.id}"
+end
+
+fn soldes(req) = comptes |> order_by(:id) |> db.all |> map(fn(c) = c.solde)
+
+# What the documentation of the conditions says is refused, and how.
+fn refus(req) = match req.query.cas
+  "between" -> taches |> where(:priorite :between 3) |> db.count
+  "in" -> taches |> where(:priorite :in 3) |> db.count
+  "operateur" -> taches |> where(:priorite :environ 3) |> db.count
+  "champ" -> taches |> where_not(:inconnu 3) |> db.count
+  "liste" -> taches |> where_any([:priorite]) |> db.count
+  _ -> 0
+end
+
 app("ORM")
-  |> models([projets taches])
+  |> models([projets taches comptes])
   |> on_get("/scenario" scenario)
   |> on_get("/sql" brut)
+  |> on_get("/croise" croise)
+  |> on_get("/lent" lent)
+  |> on_get("/vite" vite)
+  |> on_get("/depart" depart)
+  |> on_get("/soldes" soldes)
+  |> on_get("/refus" refus)
   |> resource("/api/taches" taches)

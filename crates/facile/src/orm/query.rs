@@ -1,8 +1,8 @@
 //! Queries, as values: `taches |> where(:fait false) |> order_by(:priorite :desc) |> limit(10)`.
 //!
 //! A query only describes rows; `db.all(q)`, `db.first(q)`, `db.count(q)`...
-//! run it. The same query becomes SQL (SQLite, PostgreSQL) or is evaluated
-//! on the rows of the in-memory database.
+//! run it. The same query becomes SQL (SQLite, PostgreSQL, MySQL), a
+//! MongoDB filter, or is evaluated on rows in memory (`memory://`, Redis).
 
 use std::cmp::Ordering;
 
@@ -24,11 +24,21 @@ pub enum Op {
     Contains,
     StartsWith,
     EndsWith,
+    /// A pattern: `%` for any text, `_` for one character (`\%` and `\_` for the characters themselves).
+    Like,
+    /// The same pattern, case ignored.
+    ILike,
     In,
     NotIn,
+    /// Between two values, both included.
+    Between,
     IsNull,
     NotNull,
 }
+
+/// The operators of `where`, as messages list them.
+pub const OPERATORS: &str =
+    "=, !=, <, <=, >, >=, :contains, :starts_with, :ends_with, :like, :ilike, :in, :not_in, :between, :is_null, :not_null";
 
 impl Op {
     pub fn parse(s: &str) -> Option<Op> {
@@ -39,16 +49,138 @@ impl Op {
             "<=" | "le" => Op::Le,
             ">" | "gt" => Op::Gt,
             ">=" | "ge" => Op::Ge,
-            "contains" | "like" => Op::Contains,
+            "contains" | "icontains" => Op::Contains,
             "starts_with" => Op::StartsWith,
             "ends_with" => Op::EndsWith,
-            "in" => Op::In,
+            "like" => Op::Like,
+            "ilike" => Op::ILike,
+            "in" | "is_in" => Op::In,
             "not_in" | "not in" => Op::NotIn,
+            "between" => Op::Between,
             "is_null" => Op::IsNull,
-            "not_null" => Op::NotNull,
+            "not_null" | "is_not_null" => Op::NotNull,
             _ => return None,
         })
     }
+}
+
+/// A piece of a `:like` pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tok {
+    Lit(char),
+    /// `_`: one character, whichever.
+    One,
+    /// `%`: any text, even empty.
+    Many,
+}
+
+/// Reads a pattern: `%`, `_`, and `\` before a character that stands for itself.
+pub fn like_tokens(pattern: &str) -> Vec<Tok> {
+    let mut out = Vec::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '%' => Tok::Many,
+            '_' => Tok::One,
+            '\\' => Tok::Lit(chars.next().unwrap_or('\\')),
+            c => Tok::Lit(c),
+        });
+    }
+    out
+}
+
+/// Whether a text fits a pattern (the whole text, as SQL's LIKE).
+pub fn like_matches(pattern: &[Tok], text: &str) -> bool {
+    let text: Vec<char> = text.chars().collect();
+    // Where to come back to after the last `%`: the token after it, and the next character to try.
+    let (mut p, mut t) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(Tok::Many) => {
+                back = Some((p + 1, t));
+                p += 1;
+            }
+            Some(Tok::One) => {
+                p += 1;
+                t += 1;
+            }
+            Some(Tok::Lit(c)) if *c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match back {
+                Some((bp, bt)) => {
+                    p = bp;
+                    t = bt + 1;
+                    back = Some((bp, bt + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|k| *k == Tok::Many)
+}
+
+/// The pattern as SQL's LIKE reads it with `ESCAPE '|'` (the same text for every dialect).
+pub fn like_sql(pattern: &[Tok]) -> String {
+    let mut out = String::with_capacity(pattern.len() + 4);
+    for k in pattern {
+        match k {
+            Tok::Many => out.push('%'),
+            Tok::One => out.push('_'),
+            Tok::Lit(c) => {
+                if matches!(c, '%' | '_' | '|') {
+                    out.push('|');
+                }
+                out.push(*c);
+            }
+        }
+    }
+    out
+}
+
+/// The pattern for SQLite's GLOB, which tells upper from lower case (LIKE does not there).
+pub fn like_glob(pattern: &[Tok]) -> String {
+    let mut out = String::with_capacity(pattern.len() + 4);
+    for k in pattern {
+        match k {
+            Tok::Many => out.push('*'),
+            Tok::One => out.push('?'),
+            Tok::Lit(c) if matches!(c, '*' | '?' | '[') => {
+                out.push('[');
+                out.push(*c);
+                out.push(']');
+            }
+            Tok::Lit(c) => out.push(*c),
+        }
+    }
+    out
+}
+
+/// The pattern as a regular expression (MongoDB), anchored at both ends.
+pub fn like_regex(pattern: &[Tok]) -> String {
+    let mut out = String::with_capacity(pattern.len() + 8);
+    out.push('^');
+    for k in pattern {
+        match k {
+            Tok::Many => out.push_str(".*"),
+            Tok::One => out.push('.'),
+            Tok::Lit(c) => {
+                if "\\^$.|?*+()[]{}/-".contains(*c) {
+                    out.push('\\');
+                }
+                out.push(*c);
+            }
+        }
+    }
+    out.push('$');
+    out
+}
+
+/// A text where nothing is a wildcard.
+fn literal(text: &str) -> Vec<Tok> {
+    text.chars().map(Tok::Lit).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -56,15 +188,37 @@ pub struct Cond {
     pub column: String,
     pub op: Op,
     pub value: Cell,
-    /// For `in` and `not_in`.
+    /// For `in` and `not_in`; the two bounds of `between`.
     pub values: Vec<Cell>,
+    /// For `like` and `ilike`: the pattern, read once (lowercase for `ilike`).
+    pub pattern: Vec<Tok>,
 }
 
-/// One condition, or several of which one is enough (`where_any`).
+impl Cond {
+    /// `column op value`.
+    pub fn new(column: &str, op: Op, value: Cell) -> Cond {
+        let pattern = match op {
+            Op::Like => like_tokens(&value.as_text()),
+            Op::ILike => like_tokens(&value.as_text().to_lowercase()),
+            _ => Vec::new(),
+        };
+        Cond { column: column.to_string(), op, value, values: Vec::new(), pattern }
+    }
+
+    /// `column IN (values)`, `NOT IN`, or `BETWEEN` its two values.
+    pub fn among(column: &str, op: Op, values: Vec<Cell>) -> Cond {
+        Cond { column: column.to_string(), op, value: Cell::Null, values, pattern: Vec::new() }
+    }
+}
+
+/// What a query keeps: a condition, one of several (`where_any`), all of
+/// several (a group inside `where_any`), or the opposite of one (`where_not`).
 #[derive(Clone, Debug)]
 pub enum Filter {
     One(Cond),
-    Any(Vec<Cond>),
+    Any(Vec<Filter>),
+    All(Vec<Filter>),
+    Not(Box<Filter>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,6 +229,35 @@ pub struct Query {
     pub offset: Option<i64>,
     pub includes: Vec<String>,
     pub pick: Vec<String>,
+}
+
+impl Query {
+    /// The rows whose `column` is `value`.
+    pub fn eq(column: &str, value: Cell) -> Query {
+        Query { filters: vec![Filter::One(Cond::new(column, Op::Eq, value))], ..Query::default() }
+    }
+
+    /// Whether the query is all the rows of the table, in the order of their ids.
+    pub fn is_all(&self) -> bool {
+        self.filters.is_empty() && self.limit.is_none() && self.offset.is_none()
+    }
+
+    /// The ids asked for, when the query is only `id = n` or `id IN (...)`.
+    pub fn only_ids(&self) -> Option<Vec<i64>> {
+        let [Filter::One(c)] = self.filters.as_slice() else { return None };
+        if c.column != "id" {
+            return None;
+        }
+        let int = |c: &Cell| match c {
+            Cell::Int(n) => Some(*n),
+            _ => None,
+        };
+        match c.op {
+            Op::Eq => Some(vec![int(&c.value)?]),
+            Op::In => c.values.iter().map(int).collect(),
+            _ => None,
+        }
+    }
 }
 
 /// A value of Rythme as a cell of the database, for a column of this kind.
@@ -120,8 +303,8 @@ impl Query {
             let op_name = field(w, "op").and_then(name_of).unwrap_or_else(|| "=".into());
             let op = Op::parse(&op_name).ok_or_else(|| {
                 tr(
-                    &format!("unknown operator `{op_name}`: use =, !=, <, <=, >, >=, contains, starts_with, ends_with, in, not_in"),
-                    &format!("opérateur inconnu `{op_name}` : utilisez =, !=, <, <=, >, >=, contains, starts_with, ends_with, in, not_in"),
+                    &format!("unknown operator `{op_name}`: use {OPERATORS}"),
+                    &format!("opérateur inconnu `{op_name}` : utilisez {OPERATORS}"),
                 )
             })?;
             let value = field(w, "value").cloned().unwrap_or(Value::Unit);
@@ -139,30 +322,44 @@ impl Query {
                     )
                 })
             };
-            let cell = match op {
-                Op::Contains | Op::StartsWith | Op::EndsWith => Cell::Text(cell.as_text()),
-                Op::In | Op::NotIn | Op::IsNull | Op::NotNull => Cell::Null,
-                _ => fit(cell)?,
-            };
-            let values = match (&op, &value) {
-                (Op::In | Op::NotIn, Value::List(l)) => l.iter().map(|x| fit(cell_of(x))).collect::<Result<Vec<_>, _>>()?,
+            Ok(match (op, &value) {
+                (Op::In | Op::NotIn, Value::List(l)) => {
+                    Cond::among(&column, op, l.iter().map(|x| fit(cell_of(x))).collect::<Result<Vec<_>, _>>()?)
+                }
                 (Op::In | Op::NotIn, _) => {
                     return Err(tr("`in` and `not_in` take a list of values", "`in` et `not_in` prennent une liste de valeurs"));
                 }
-                _ => Vec::new(),
-            };
-            Ok(Cond { column, op, value: cell, values })
-        };
-        for w in list("wheres") {
-            if let Some(Value::List(any)) = field(&w, "any") {
-                let mut cs = Vec::new();
-                for c in any.iter() {
-                    cs.push(cond(c)?);
+                (Op::Between, Value::List(l)) if l.len() == 2 => {
+                    Cond::among(&column, op, l.iter().map(|x| fit(cell_of(x))).collect::<Result<Vec<_>, _>>()?)
                 }
-                q.filters.push(Filter::Any(cs));
+                (Op::Between, _) => {
+                    return Err(tr(
+                        "`between` takes the two bounds in a list: `where(q :price :between [10 20])`",
+                        "`between` prend les deux bornes dans une liste : `where(q :prix :between [10 20])`",
+                    ));
+                }
+                (Op::Contains | Op::StartsWith | Op::EndsWith | Op::Like | Op::ILike, _) => {
+                    Cond::new(&column, op, Cell::Text(cell.as_text()))
+                }
+                (Op::IsNull | Op::NotNull, _) => Cond::new(&column, op, Cell::Null),
+                _ => Cond::new(&column, op, fit(cell)?),
+            })
+        };
+        // A condition, or a group: `{any: [...]}`, `{all: [...]}`, `{not: ...}`.
+        fn filter(w: &Value, cond: &dyn Fn(&Value) -> Result<Cond, String>) -> Result<Filter, String> {
+            let group = |l: &rythme::value::List| l.iter().map(|c| filter(c, cond)).collect::<Result<Vec<_>, _>>();
+            if let Some(Value::List(any)) = field(w, "any") {
+                Ok(Filter::Any(group(any)?))
+            } else if let Some(Value::List(all)) = field(w, "all") {
+                Ok(Filter::All(group(all)?))
+            } else if let Some(inner) = field(w, "not") {
+                Ok(Filter::Not(Box::new(filter(inner, cond)?)))
             } else {
-                q.filters.push(Filter::One(cond(&w)?));
+                Ok(Filter::One(cond(w)?))
             }
+        }
+        for w in list("wheres") {
+            q.filters.push(filter(&w, &cond)?);
         }
         for o in list("order") {
             let c = check(&field(&o, "field").and_then(name_of).unwrap_or_default())?;
@@ -187,10 +384,12 @@ impl Query {
 
 // ----- SQL --------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
     Sqlite,
     Postgres,
+    /// MySQL and MariaDB.
+    Mysql,
 }
 
 /// SQL being written, with its parameters.
@@ -205,16 +404,20 @@ impl Sql {
         Sql { text: String::new(), params: Vec::new(), dialect }
     }
 
+    pub fn dialect(&self) -> Dialect {
+        self.dialect
+    }
+
     pub fn push(&mut self, s: &str) -> &mut Sql {
         self.text.push_str(s);
         self
     }
 
-    /// A parameter: `?` for SQLite, `$n` for PostgreSQL.
+    /// A parameter: `?` for SQLite and MySQL, `$n` for PostgreSQL.
     pub fn param(&mut self, c: Cell) -> &mut Sql {
         self.params.push(c);
         match self.dialect {
-            Dialect::Sqlite => self.text.push('?'),
+            Dialect::Sqlite | Dialect::Mysql => self.text.push('?'),
             Dialect::Postgres => {
                 self.text.push('$');
                 self.text.push_str(&self.params.len().to_string());
@@ -225,19 +428,56 @@ impl Sql {
 
     pub fn ident(&mut self, name: &str) -> &mut Sql {
         // Names were checked by `valid_name`; quoted all the same.
-        self.text.push('"');
+        let quote = quote_of(self.dialect);
+        self.text.push(quote);
         self.text.push_str(name);
-        self.text.push('"');
+        self.text.push(quote);
         self
+    }
+
+    /// The column as a text, for LIKE (a number is compared as it is written).
+    fn text_of(&mut self, column: &str) -> &mut Sql {
+        match self.dialect {
+            Dialect::Sqlite => self.ident(column),
+            Dialect::Postgres => self.push("CAST(").ident(column).push(" AS TEXT)"),
+            Dialect::Mysql => self.push("CAST(").ident(column).push(" AS CHAR)"),
+        }
     }
 }
 
-fn like_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+/// What a name is written between: `"taches"`, or `` `taches` `` for MySQL.
+pub fn quote_of(d: Dialect) -> char {
+    if d == Dialect::Mysql {
+        '`'
+    } else {
+        '"'
+    }
+}
+
+/// `column LIKE pattern`, case ignored or not, as each database says it.
+fn write_like(sql: &mut Sql, column: &str, pattern: &[Tok], ignore_case: bool) {
+    match (sql.dialect, ignore_case) {
+        // LIKE ignores the case of ASCII letters in SQLite; GLOB does not.
+        (Dialect::Sqlite, true) => {
+            sql.ident(column).push(" LIKE ").param(Cell::Text(like_sql(pattern))).push(" ESCAPE '|'");
+        }
+        (Dialect::Sqlite, false) => {
+            sql.ident(column).push(" GLOB ").param(Cell::Text(like_glob(pattern)));
+        }
+        (Dialect::Postgres, _) => {
+            sql.text_of(column).push(if ignore_case { " ILIKE " } else { " LIKE " });
+            sql.param(Cell::Text(like_sql(pattern))).push(" ESCAPE '|'");
+        }
+        (Dialect::Mysql, true) => {
+            sql.push("LOWER(").text_of(column).push(") LIKE LOWER(").param(Cell::Text(like_sql(pattern))).push(") ESCAPE '|'");
+        }
+        (Dialect::Mysql, false) => {
+            sql.text_of(column).push(" COLLATE utf8mb4_bin LIKE ").param(Cell::Text(like_sql(pattern))).push(" ESCAPE '|'");
+        }
+    }
 }
 
 fn write_cond(sql: &mut Sql, c: &Cond) {
-    let ci = sql.dialect == Dialect::Postgres;
     match c.op {
         Op::IsNull => {
             sql.ident(&c.column).push(" IS NULL");
@@ -259,20 +499,23 @@ fn write_cond(sql: &mut Sql, c: &Cond) {
             }
             sql.push(")");
         }
-        Op::Contains | Op::StartsWith | Op::EndsWith => {
-            let t = like_escape(&c.value.as_text());
-            let pattern = match c.op {
-                Op::Contains => format!("%{t}%"),
-                Op::StartsWith => format!("{t}%"),
-                _ => format!("%{t}"),
-            };
-            if ci {
-                sql.push("CAST(").ident(&c.column).push(" AS TEXT) ILIKE ");
-            } else {
-                sql.ident(&c.column).push(" LIKE ");
-            }
-            sql.param(Cell::Text(pattern)).push(" ESCAPE '\\'");
+        Op::Between => {
+            let (lo, hi) = (c.values.first().cloned().unwrap_or(Cell::Null), c.values.get(1).cloned().unwrap_or(Cell::Null));
+            sql.ident(&c.column).push(" BETWEEN ").param(lo).push(" AND ").param(hi);
         }
+        Op::Contains | Op::StartsWith | Op::EndsWith => {
+            let mut pattern = literal(&c.value.as_text());
+            if c.op != Op::StartsWith {
+                pattern.insert(0, Tok::Many);
+            }
+            if c.op != Op::EndsWith {
+                pattern.push(Tok::Many);
+            }
+            write_like(sql, &c.column, &pattern, true);
+        }
+        Op::Like => write_like(sql, &c.column, &c.pattern, false),
+        // The pattern was put in lowercase for the rows in memory: the database gets it as written.
+        Op::ILike => write_like(sql, &c.column, &like_tokens(&c.value.as_text()), true),
         op => {
             sql.ident(&c.column);
             sql.push(match op {
@@ -288,32 +531,44 @@ fn write_cond(sql: &mut Sql, c: &Cond) {
     }
 }
 
+fn write_group(sql: &mut Sql, fs: &[Filter], joiner: &str, empty: &str) {
+    sql.push("(");
+    if fs.is_empty() {
+        sql.push(empty);
+    }
+    for (j, f) in fs.iter().enumerate() {
+        if j > 0 {
+            sql.push(joiner);
+        }
+        write_filter(sql, f);
+    }
+    sql.push(")");
+}
+
+fn write_filter(sql: &mut Sql, f: &Filter) {
+    match f {
+        Filter::One(c) => write_cond(sql, c),
+        Filter::Any(fs) => write_group(sql, fs, " OR ", "1 = 0"),
+        Filter::All(fs) => write_group(sql, fs, " AND ", "1 = 1"),
+        Filter::Not(inner) => {
+            sql.push("NOT (");
+            write_filter(sql, inner);
+            sql.push(")");
+        }
+    }
+}
+
 /// ` WHERE ...` for the filters of a query.
 pub fn write_where(sql: &mut Sql, q: &Query) {
     for (i, f) in q.filters.iter().enumerate() {
         sql.push(if i == 0 { " WHERE " } else { " AND " });
-        match f {
-            Filter::One(c) => write_cond(sql, c),
-            Filter::Any(cs) => {
-                sql.push("(");
-                if cs.is_empty() {
-                    sql.push("1 = 0");
-                }
-                for (j, c) in cs.iter().enumerate() {
-                    if j > 0 {
-                        sql.push(" OR ");
-                    }
-                    write_cond(sql, c);
-                }
-                sql.push(")");
-            }
-        }
+        write_filter(sql, f);
     }
 }
 
 pub fn write_order_limit(sql: &mut Sql, q: &Query) {
     if q.order.is_empty() {
-        sql.push(" ORDER BY \"id\"");
+        sql.push(" ORDER BY ").ident("id");
     } else {
         for (i, (c, desc)) in q.order.iter().enumerate() {
             sql.push(if i == 0 { " ORDER BY " } else { ", " });
@@ -322,8 +577,13 @@ pub fn write_order_limit(sql: &mut Sql, q: &Query) {
     }
     if let Some(l) = q.limit {
         sql.push(&format!(" LIMIT {l}"));
-    } else if q.offset.is_some() && sql.dialect == Dialect::Sqlite {
-        sql.push(" LIMIT -1");
+    } else if q.offset.is_some() {
+        // An offset alone: these two want a limit before it.
+        match sql.dialect {
+            Dialect::Sqlite => sql.push(" LIMIT -1"),
+            Dialect::Mysql => sql.push(" LIMIT 18446744073709551615"),
+            Dialect::Postgres => sql,
+        };
     }
     if let Some(o) = q.offset {
         sql.push(&format!(" OFFSET {o}"));
@@ -355,24 +615,40 @@ pub fn order_cells(a: &Cell, b: &Cell) -> Ordering {
     }
 }
 
-fn holds(c: &Cond, get: &dyn Fn(&str) -> Cell) -> bool {
+/// Whether a condition holds for a row, as SQL says it: `None` when the
+/// cell is empty (NULL is neither equal to nor different from anything, so
+/// the opposite of the condition does not hold either).
+fn holds(c: &Cond, get: &dyn Fn(&str) -> Cell) -> Option<bool> {
     let v = get(&c.column);
-    let eq = |x: &Cell, y: &Cell| cmp_cells(x, y) == Some(Ordering::Equal);
     match c.op {
-        Op::IsNull => matches!(v, Cell::Null),
-        Op::NotNull => !matches!(v, Cell::Null),
+        Op::IsNull => return Some(matches!(v, Cell::Null)),
+        Op::NotNull => return Some(!matches!(v, Cell::Null)),
+        // No value is among none, an empty cell either (SQL is given `1 = 0` for it).
+        Op::In if c.values.is_empty() => return Some(false),
+        Op::NotIn if c.values.is_empty() => return Some(true),
+        _ => {}
+    }
+    if matches!(v, Cell::Null) {
+        return None;
+    }
+    let eq = |x: &Cell, y: &Cell| cmp_cells(x, y) == Some(Ordering::Equal);
+    Some(match c.op {
         Op::Eq => eq(&v, &c.value),
-        Op::Ne => !matches!(v, Cell::Null) && !eq(&v, &c.value),
+        Op::Ne => !eq(&v, &c.value),
         Op::Lt => cmp_cells(&v, &c.value) == Some(Ordering::Less),
         Op::Le => matches!(cmp_cells(&v, &c.value), Some(Ordering::Less | Ordering::Equal)),
         Op::Gt => cmp_cells(&v, &c.value) == Some(Ordering::Greater),
         Op::Ge => matches!(cmp_cells(&v, &c.value), Some(Ordering::Greater | Ordering::Equal)),
         Op::In => c.values.iter().any(|x| eq(&v, x)),
-        Op::NotIn => !matches!(v, Cell::Null) && !c.values.iter().any(|x| eq(&v, x)),
-        Op::Contains | Op::StartsWith | Op::EndsWith => {
-            if matches!(v, Cell::Null) {
-                return false;
+        Op::NotIn => !c.values.iter().any(|x| eq(&v, x)),
+        Op::Between => match (c.values.first(), c.values.get(1)) {
+            (Some(lo), Some(hi)) => {
+                matches!(cmp_cells(&v, lo), Some(Ordering::Greater | Ordering::Equal))
+                    && matches!(cmp_cells(&v, hi), Some(Ordering::Less | Ordering::Equal))
             }
+            _ => false,
+        },
+        Op::Contains | Op::StartsWith | Op::EndsWith => {
             let hay = v.as_text().to_lowercase();
             let needle = c.value.as_text().to_lowercase();
             match c.op {
@@ -381,13 +657,142 @@ fn holds(c: &Cond, get: &dyn Fn(&str) -> Cell) -> bool {
                 _ => hay.ends_with(&needle),
             }
         }
+        Op::Like => like_matches(&c.pattern, &v.as_text()),
+        Op::ILike => like_matches(&c.pattern, &v.as_text().to_lowercase()),
+        Op::IsNull | Op::NotNull => unreachable!(),
+    })
+}
+
+/// A filter for a row, with SQL's three values: true, false, unknown.
+fn truth(f: &Filter, get: &dyn Fn(&str) -> Cell) -> Option<bool> {
+    match f {
+        Filter::One(c) => holds(c, get),
+        Filter::Not(inner) => truth(inner, get).map(|b| !b),
+        Filter::Any(fs) => {
+            let mut unknown = false;
+            for f in fs {
+                match truth(f, get) {
+                    Some(true) => return Some(true),
+                    None => unknown = true,
+                    Some(false) => {}
+                }
+            }
+            if unknown {
+                None
+            } else {
+                Some(false)
+            }
+        }
+        Filter::All(fs) => {
+            let mut unknown = false;
+            for f in fs {
+                match truth(f, get) {
+                    Some(false) => return Some(false),
+                    None => unknown = true,
+                    Some(true) => {}
+                }
+            }
+            if unknown {
+                None
+            } else {
+                Some(true)
+            }
+        }
     }
 }
 
 /// Whether a row (read by `get`) is kept by the filters.
 pub fn keeps(q: &Query, get: &dyn Fn(&str) -> Cell) -> bool {
-    q.filters.iter().all(|f| match f {
-        Filter::One(c) => holds(c, get),
-        Filter::Any(cs) => cs.iter().any(|c| holds(c, get)),
-    })
+    q.filters.iter().all(|f| truth(f, get) == Some(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn like(pattern: &str, text: &str) -> bool {
+        like_matches(&like_tokens(pattern), text)
+    }
+
+    #[test]
+    fn patterns() {
+        assert!(like("%lait%", "du lait frais"));
+        assert!(like("lait", "lait"));
+        assert!(!like("lait", "du lait"));
+        assert!(like("l_it", "lait"));
+        assert!(!like("l_it", "laait"));
+        assert!(like("%", ""));
+        assert!(like("a%b%c", "a-b-b-c"));
+        assert!(!like("a%b%c", "a-b-b-d"));
+        assert!(like("100\\%", "100%"));
+        assert!(!like("100\\%", "1000"));
+        assert!(like("a\\_b", "a_b"));
+        assert!(!like("a\\_b", "axb"));
+        assert!(like("é_é", "éàé"));
+        assert!(!like("Lait", "lait"));
+        // The same pattern for each database.
+        let p = like_tokens("50\\%_|%");
+        assert_eq!(like_sql(&p), "50|%_||%");
+        assert_eq!(like_glob(&like_tokens("a*b?_[%")), "a[*]b[?]?[[]*");
+        assert_eq!(like_regex(&like_tokens("a.b_%")), "^a\\.b..*$");
+    }
+
+    fn row(a: Cell) -> impl Fn(&str) -> Cell {
+        move |_| a.clone()
+    }
+
+    #[test]
+    fn three_values() {
+        let gt = Filter::One(Cond::new("a", Op::Gt, Cell::Int(3)));
+        let not_gt = Filter::Not(Box::new(gt.clone()));
+        let q = |f: &Filter| Query { filters: vec![f.clone()], ..Query::default() };
+        assert!(keeps(&q(&gt), &row(Cell::Int(4))));
+        assert!(!keeps(&q(&not_gt), &row(Cell::Int(4))));
+        assert!(keeps(&q(&not_gt), &row(Cell::Int(2))));
+        // An empty cell is neither above 3 nor not above 3.
+        assert!(!keeps(&q(&gt), &row(Cell::Null)));
+        assert!(!keeps(&q(&not_gt), &row(Cell::Null)));
+        let null = Filter::One(Cond::new("a", Op::IsNull, Cell::Null));
+        assert!(keeps(&q(&Filter::Not(Box::new(null.clone()))), &row(Cell::Int(1))));
+        assert!(keeps(&q(&Filter::Any(vec![gt.clone(), null])), &row(Cell::Null)));
+        let between = Filter::One(Cond::among("a", Op::Between, vec![Cell::Int(2), Cell::Int(4)]));
+        assert!(keeps(&q(&between), &row(Cell::Int(2))) && keeps(&q(&between), &row(Cell::Int(4))));
+        assert!(!keeps(&q(&between), &row(Cell::Int(5))));
+        let all = Filter::All(vec![gt, Filter::One(Cond::new("a", Op::Lt, Cell::Int(9)))]);
+        assert!(keeps(&q(&all), &row(Cell::Int(5))) && !keeps(&q(&all), &row(Cell::Int(9))));
+    }
+
+    #[test]
+    fn writes_groups() {
+        let q = Query {
+            filters: vec![
+                Filter::Not(Box::new(Filter::One(Cond::new("a", Op::Eq, Cell::Int(1))))),
+                Filter::Any(vec![
+                    Filter::All(vec![
+                        Filter::One(Cond::new("b", Op::Like, Cell::Text("x%".into()))),
+                        Filter::One(Cond::among("c", Op::Between, vec![Cell::Int(1), Cell::Int(2)])),
+                    ]),
+                    Filter::One(Cond::new("d", Op::ILike, Cell::Text("%Y".into()))),
+                ]),
+            ],
+            ..Query::default()
+        };
+        let text = |d| {
+            let mut s = Sql::new(d);
+            write_where(&mut s, &q);
+            s.text
+        };
+        assert_eq!(
+            text(Dialect::Postgres),
+            " WHERE NOT (\"a\" = $1) AND ((CAST(\"b\" AS TEXT) LIKE $2 ESCAPE '|' AND \"c\" BETWEEN $3 AND $4) OR CAST(\"d\" AS TEXT) ILIKE $5 ESCAPE '|')"
+        );
+        assert_eq!(
+            text(Dialect::Sqlite),
+            " WHERE NOT (\"a\" = ?) AND ((\"b\" GLOB ? AND \"c\" BETWEEN ? AND ?) OR \"d\" LIKE ? ESCAPE '|')"
+        );
+        assert_eq!(
+            text(Dialect::Mysql),
+            " WHERE NOT (`a` = ?) AND ((CAST(`b` AS CHAR) COLLATE utf8mb4_bin LIKE ? ESCAPE '|' AND `c` BETWEEN ? AND ?) OR LOWER(CAST(`d` AS CHAR)) LIKE LOWER(?) ESCAPE '|')"
+        );
+    }
 }

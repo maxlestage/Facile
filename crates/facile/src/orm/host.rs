@@ -25,7 +25,7 @@ use rythme::symbol::Sym;
 use rythme::value::{List, Record, Shape, Value};
 
 use super::model::{model_named, model_of, valid_name, Field, Kind, Model};
-use super::query::{cell_of, Cond, Filter, Op, Query};
+use super::query::{cell_of, Cond, Filter, Op, Query, OPERATORS};
 use super::Cell;
 
 // ----- models -----------------------------------------------------------
@@ -192,7 +192,11 @@ fn check_field(r: &Record, f: &str, name: &str, span: Span) -> Fallible<()> {
 fn condition(f: &str, a: &[Value], span: Span) -> Fallible<Value> {
     let name = name_arg(a, 0, f, span)?;
     let (op, value) = match a.len() {
-        2 => ("=".to_string(), a[1].clone()),
+        // `where(q :due :is_null)`: an operator that needs no value.
+        2 => match &a[1] {
+            Value::Symbol(s) if matches!(&*s.name(), "is_null" | "not_null") => (s.name().to_string(), Value::Unit),
+            v => ("=".to_string(), v.clone()),
+        },
         3 => (name_arg(a, 1, f, span)?, a[2].clone()),
         _ => {
             return Err(error(
@@ -205,25 +209,90 @@ fn condition(f: &str, a: &[Value], span: Span) -> Fallible<Value> {
             ))
         }
     };
-    if Op::parse(&op).is_none() {
+    let Some(parsed) = Op::parse(&op) else {
+        return Err(error(
+            f,
+            tr(&format!("unknown operator `{op}`: use {OPERATORS}"), &format!("opérateur inconnu `{op}` : utilisez {OPERATORS}")),
+            span,
+        ));
+    };
+    match (parsed, &value) {
+        (Op::Between, Value::List(l)) if l.len() == 2 => {}
+        (Op::Between, _) => {
+            return Err(error(
+                f,
+                tr(
+                    "`:between` takes the two bounds in a list: `where(q :price :between [10 20])`",
+                    "`:between` prend les deux bornes dans une liste : `where(q :prix :between [10 20])`",
+                ),
+                span,
+            ))
+        }
+        (Op::In | Op::NotIn, v) if !matches!(v, Value::List(_)) => {
+            return Err(error(
+                f,
+                tr(
+                    "`:in` and `:not_in` take a list of values: `where(q :status :in [\"open\" \"late\"])`",
+                    "`:in` et `:not_in` prennent une liste de valeurs : `where(q :statut :in [\"ouverte\" \"en_retard\"])`",
+                ),
+                span,
+            ))
+        }
+        _ => {}
+    }
+    Ok(util::record(vec![("field", Value::text(&name)), ("op", Value::text(&op)), ("value", value)]))
+}
+
+/// A condition on a field of the query's model.
+fn field_condition(q: &Record, f: &str, parts: &[Value], span: Span) -> Fallible<Value> {
+    let c = condition(f, parts, span)?;
+    check_field(q, f, &field(&c, "field").map(|x| x.display()).unwrap_or_default(), span)?;
+    Ok(c)
+}
+
+/// A condition written as a list, in `where_any` and `where_not`:
+/// `[field value]`, `[field operator value]`, `[:not condition]`, or a list
+/// of conditions that must all hold (`[[:a 1] [:b 2]]`).
+fn listed(q: &Record, f: &str, c: &Value, span: Span) -> Fallible<Value> {
+    let Value::List(l) = c else {
         return Err(error(
             f,
             tr(
-                &format!("unknown operator `{op}`: use =, !=, <, <=, >, >=, :contains, :starts_with, :ends_with, :in, :not_in"),
-                &format!("opérateur inconnu `{op}` : utilisez =, !=, <, <=, >, >=, :contains, :starts_with, :ends_with, :in, :not_in"),
+                "each condition is a list: `[field value]`, `[field operator value]`, `[:not [...]]`, or `[[...] [...]]` for conditions that must all hold",
+                "chaque condition est une liste : `[champ valeur]`, `[champ opérateur valeur]`, `[:not [...]]`, ou `[[...] [...]]` pour des conditions à remplir toutes",
             ),
             span,
         ));
+    };
+    let parts: Vec<Value> = l.iter().cloned().collect();
+    if matches!(parts.first(), Some(Value::List(_))) {
+        let all = parts.iter().map(|p| listed(q, f, p, span)).collect::<Fallible<Vec<_>>>()?;
+        return Ok(util::record(vec![("all", Value::list(all))]));
     }
-    Ok(util::record(vec![("field", Value::text(&name)), ("op", Value::text(&op)), ("value", value)]))
+    // `[:not [...]]`, unless the model has a field named `not`.
+    let negation = parts.len() == 2 && parts.first().and_then(name_of).as_deref() == Some("not") && matches!(parts[1], Value::List(_));
+    if negation && model_of(&Value::Record(Rc::new(q.clone()))).is_ok_and(|m| m.kind_of("not").is_none()) {
+        return Ok(util::record(vec![("not", listed(q, f, &parts[1], span)?)]));
+    }
+    field_condition(q, f, &parts, span)
 }
 
 /// `where(q :fait false)`, `where(q :priorite ">" 2)`, `where(q :titre :contains "lait")`.
 fn where_fn(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let q = query_arg(a, "where", span)?;
-    let c = condition("where", &a[1..], span)?;
-    check_field(q, "where", &field(&c, "field").map(|x| x.display()).unwrap_or_default(), span)?;
-    Ok(push(q, "wheres", c))
+    Ok(push(q, "wheres", field_condition(q, "where", &a[1..], span)?))
+}
+
+/// `where_not(q :statut "fermee")`, `where_not(q :priorite :in [1 2])`: the
+/// rows for which the condition is false. `where_not(q [[:a 1] [:b 2]])`:
+/// the rows that do not meet all the conditions of the list.
+fn where_not(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let q = query_arg(a, "where_not", span)?;
+    let c = match &a[1..] {
+        [group @ Value::List(_)] => listed(q, "where_not", group, span)?,
+        parts => field_condition(q, "where_not", parts, span)?,
+    };
+    Ok(push(q, "wheres", util::record(vec![("not", c)])))
 }
 
 /// `where_any(q [[:titre :contains "x"] [:notes :contains "x"]])`: one of them is enough.
@@ -236,25 +305,7 @@ fn where_any(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             span,
         ));
     };
-    let mut conds = Vec::new();
-    for c in l.iter() {
-        let parts: Vec<Value> = match c {
-            Value::List(p) => p.iter().cloned().collect(),
-            _ => {
-                return Err(error(
-                    "where_any",
-                    tr(
-                        "each condition is a list `[field value]` or `[field operator value]`",
-                        "chaque condition est une liste `[champ valeur]` ou `[champ opérateur valeur]`",
-                    ),
-                    span,
-                ))
-            }
-        };
-        let c = condition("where_any", &parts, span)?;
-        check_field(q, "where_any", &field(&c, "field").map(|x| x.display()).unwrap_or_default(), span)?;
-        conds.push(c);
-    }
+    let conds = l.iter().map(|c| listed(q, "where_any", c, span)).collect::<Fallible<Vec<_>>>()?;
     Ok(push(q, "wheres", util::record(vec![("any", Value::list(conds))])))
 }
 
@@ -454,10 +505,7 @@ fn attach(it: &mut Interp, m: &Model, rel: &str, values: Vec<Value>, span: Span)
         let (table, _) = f.refers.clone().unwrap_or_default();
         let other = related(&table, span)?;
         let ids: Vec<Cell> = values.iter().filter_map(|v| field(v, &f.name).and_then(id_of)).map(Cell::Int).collect();
-        let q = Query {
-            filters: vec![Filter::One(Cond { column: "id".into(), op: Op::In, value: Cell::Null, values: ids })],
-            ..Query::default()
-        };
+        let q = Query { filters: vec![Filter::One(Cond::among("id", Op::In, ids))], ..Query::default() };
         let found = super::select(&other, &q).map_err(|e| error("include", e, span))?;
         let reader = RowReader::new(&other);
         let by_id: HashMap<i64, Value> = found
@@ -492,10 +540,7 @@ fn attach(it: &mut Interp, m: &Model, rel: &str, values: Vec<Value>, span: Span)
             ));
         }
         let ids: Vec<Cell> = values.iter().filter_map(|v| field(v, "id").and_then(id_of)).map(Cell::Int).collect();
-        let q = Query {
-            filters: vec![Filter::One(Cond { column: h.foreign.clone(), op: Op::In, value: Cell::Null, values: ids })],
-            ..Query::default()
-        };
+        let q = Query { filters: vec![Filter::One(Cond::among(&h.foreign, Op::In, ids))], ..Query::default() };
         let found = super::select(&other, &q).map_err(|e| error("include", e, span))?;
         let fk = other.columns().iter().position(|c| *c == h.foreign).unwrap_or(0);
         let mut groups: HashMap<i64, Vec<Value>> = HashMap::new();
@@ -678,9 +723,9 @@ fn check_value(f: &Field, v: &Value) -> Result<Cell, String> {
 }
 
 fn unique_taken(m: &Model, f: &Field, c: &Cell, current: Option<i64>) -> bool {
-    let mut filters = vec![Filter::One(Cond { column: f.name.clone(), op: Op::Eq, value: c.clone(), values: vec![] })];
+    let mut filters = vec![Filter::One(Cond::new(&f.name, Op::Eq, c.clone()))];
     if let Some(id) = current {
-        filters.push(Filter::One(Cond { column: "id".into(), op: Op::Ne, value: Cell::Int(id), values: vec![] }));
+        filters.push(Filter::One(Cond::new("id", Op::Ne, Cell::Int(id))));
     }
     let q = Query { filters, ..Query::default() };
     matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
@@ -717,7 +762,7 @@ fn model_arg(a: &[Value], f: &str, span: Span) -> Fallible<Rc<Model>> {
 }
 
 fn by_id(id: i64) -> Query {
-    Query { filters: vec![Filter::One(Cond { column: "id".into(), op: Op::Eq, value: Cell::Int(id), values: vec![] })], ..Query::default() }
+    Query::eq("id", Cell::Int(id))
 }
 
 fn db_all(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -1008,16 +1053,20 @@ fn db_paginate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 }
 
 /// `db.transaction(fn() = ...)`: everything the function writes, or nothing
-/// when it returns `Err(...)` or stops on an error.
+/// when it returns `Err(...)` or stops on an error. When the database says
+/// the transaction conflicted with another one (a serialization failure, a
+/// deadlock, a database that stayed busy), it is undone and the function
+/// runs again, five times in all.
 fn db_transaction(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let f = func_arg(a, 0, "db.transaction", span)?.clone();
     // Inside another transaction, a savepoint: undone alone, kept with the other.
-    super::begin().map_err(|e| error("db.transaction", e, span))?;
-    let out = it.call(f, vec![], span);
-    let commit = matches!(&out, Ok(v) if variant_name(v).as_deref() != Some("Err"));
-    super::finish(commit).map_err(|e| error("db.transaction", e, span))?;
-    out
+    super::transaction(|| {
+        let out = it.call(f.clone(), vec![], span);
+        let commit = matches!(&out, Ok(v) if variant_name(v).as_deref() != Some("Err"));
+        (out, commit)
+    })
+    .map_err(|e| error("db.transaction", e, span))?
 }
 
 /// `db.sql("SELECT ... WHERE x = ?", [x])`: SQL written by hand, with parameters.
@@ -1087,11 +1136,14 @@ pub static ORM: &[Builtin] = &[
         "The rows of another table that refer to this one: `taches: has_many(\"taches\" :projet)`; `include(q :taches)` adds them.",
         "Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many(\"taches\" :projet)` ; `include(q :taches)` les ajoute."),
     host!("where", "where(query field operator value)", 3, 4, where_fn,
-        "Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:in`...",
-        "Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:in`..."),
+        "Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`.",
+        "Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:ends_with` (sans la casse), `:like` et `:ilike` (`%` un texte quelconque, `_` un caractère), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`."),
+    host!("where_not", "where_not(query field operator value)", 2, 4, where_not,
+        "Keeps the rows for which the condition is false: `where_not(q :statut \"fermee\")`, `where_not(q :prix :between [10 20])`. With a list of conditions, the rows that do not meet them all. A row whose field is empty is not kept (as in SQL): add `where_any` with `:is_null` to keep it.",
+        "Garde les lignes pour lesquelles la condition est fausse : `where_not(q :statut \"fermee\")`, `where_not(q :prix :between [10 20])`. Avec une liste de conditions, les lignes qui ne les remplissent pas toutes. Une ligne dont le champ est vide n'est pas gardée (comme en SQL) : ajoutez `where_any` avec `:is_null` pour la garder."),
     host!("where_any", "where_any(query conditions)", 2, 2, where_any,
-        "Keeps the rows that meet one of the conditions: `where_any(q [[:ville \"Paris\"] [:ville \"Lyon\"]])`.",
-        "Garde les lignes qui remplissent l'une des conditions : `where_any(q [[:ville \"Paris\"] [:ville \"Lyon\"]])`."),
+        "Keeps the rows that meet one of the conditions: `where_any(q [[:ville \"Paris\"] [:ville \"Lyon\"]])`. A condition can be a list of conditions that must all hold (`[[:a 1] [:b 2]]`), or the opposite of one (`[:not [:a 1]]`).",
+        "Garde les lignes qui remplissent l'une des conditions : `where_any(q [[:ville \"Paris\"] [:ville \"Lyon\"]])`. Une condition peut être une liste de conditions à remplir toutes (`[[:a 1] [:b 2]]`), ou le contraire d'une condition (`[:not [:a 1]]`)."),
     host!("search", "search(query fields text)", 3, 3, search,
         "The rows where one of the fields contains the text (case ignored).", "Les lignes où l'un des champs contient le texte (sans tenir compte de la casse)."),
     host!("order_by", "order_by(query field direction)", 2, 3, order_by,
@@ -1250,8 +1302,8 @@ pub static DB: &[Builtin] = &[
         1,
         1,
         db_transaction,
-        "Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise.",
-        "Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon."
+        "Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all.",
+        "Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. Quand la base signale un conflit avec une autre transaction (un interblocage, un échec de sérialisation), la fonction est exécutée de nouveau, cinq fois en tout."
     ),
     host!(
         "sql",
@@ -1259,8 +1311,8 @@ pub static DB: &[Builtin] = &[
         1,
         2,
         db_sql,
-        "SQL written by hand, with `?` for the parameters: `Ok(records)` or `Err(message)`.",
-        "Du SQL écrit à la main, avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`."
+        "SQL written by hand (SQLite, PostgreSQL, MySQL), with `?` for the parameters: `Ok(records)` or `Err(message)`.",
+        "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`."
     ),
     host!(
         "validate",

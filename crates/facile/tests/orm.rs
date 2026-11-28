@@ -1,5 +1,12 @@
-//! The ORM on each database: memory://, SQLite, and PostgreSQL when
-//! FACILE_TEST_POSTGRES gives its URL (`postgres://user:pass@localhost/db`).
+//! The ORM on each database: memory://, a memory file, SQLite, and the
+//! servers whose address a variable gives:
+//!
+//! | Variable | Address |
+//! |---|---|
+//! | `FACILE_TEST_POSTGRES` | `postgres://user:pass@localhost/db` |
+//! | `FACILE_TEST_MYSQL` | `mysql://user:pass@localhost/db` (MySQL or MariaDB) |
+//! | `FACILE_TEST_REDIS` | `redis://localhost/5` |
+//! | `FACILE_TEST_MONGODB` | `mongodb://localhost/db` (with the feature `mongodb`) |
 
 use std::path::PathBuf;
 use std::sync::Once;
@@ -91,12 +98,262 @@ fn sqlite() {
     let _ = std::fs::remove_file(&file);
 }
 
+/// The address a variable gives, or a word about the database not being tested.
+fn server(variable: &str) -> Option<String> {
+    let url = std::env::var(variable).ok().filter(|u| !u.is_empty());
+    if url.is_none() {
+        eprintln!("{variable} is not set: not tested");
+    }
+    url
+}
+
+/// The tests of one server use the same tables: one at a time.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the conditions refuse, said when the query is written.
+fn refusals(url: &str) {
+    with_app(url, |rt| {
+        for (case, said) in [
+            ("between", "two bounds in a list"),
+            ("in", "take a list of values"),
+            ("operateur", "unknown operator `environ`"),
+            ("champ", "has no field `inconnu`"),
+            ("liste", "each condition is a list"),
+        ] {
+            let (s, b) = get(rt, &format!("/refus?cas={case}"));
+            assert!(s == 500 && b.contains(said), "{case}: {s} {b}");
+        }
+    });
+}
+
+#[test]
+fn memory_refuses_what_it_cannot_run() {
+    refusals("memory://");
+    with_app("memory://", |rt| {
+        let (s, b) = get(rt, "/sql");
+        assert!(s == 400 && b.contains("needs an SQL database") && b.contains("memory"), "{s} {b}");
+    });
+}
+
+/// `memory://file`: what was written is there when the server starts again,
+/// and what a transaction undid is not.
+#[test]
+fn memory_kept_in_a_file() {
+    let file = std::env::temp_dir().join(format!("facile-orm-{}", std::process::id())).join("base.facile");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    let url = format!("memory://{}", file.display());
+    scenario(&url);
+    let expected = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = expected.clone();
+    with_app(&url, move |rt| {
+        // Another worker of the same server: the same tables.
+        let (s, b) = get(rt, "/api/taches?order=id");
+        assert!(s == 200 && b.contains("Maquette v2") && b.contains("Nouvelle"), "{s} {b}");
+        assert!(!b.contains("Fantôme") && !b.contains("Par l'API"), "undone or deleted rows: {b}");
+        *seen.lock().unwrap() = b;
+        // Written outside any transaction, then changed and removed.
+        let (_, b) = send(rt, "POST", "/api/taches", r#"{"titre": "Reste"}"#);
+        let id = serde_json::from_str::<serde_json::Value>(&b).unwrap()["id"].as_i64().unwrap();
+        let (s, _) = send(rt, "PATCH", &format!("/api/taches/{id}"), r#"{"priorite": 5}"#);
+        assert_eq!(s, 200);
+        let (_, b) = send(rt, "POST", "/api/taches", r#"{"titre": "Part"}"#);
+        let gone = serde_json::from_str::<serde_json::Value>(&b).unwrap()["id"].as_i64().unwrap();
+        assert_eq!(send(rt, "DELETE", &format!("/api/taches/{gone}"), "").0, 204);
+    });
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("facile-memory 1\n") && text.ends_with('\n'), "{text}");
+
+    // The server stops, and starts again: the file is all it has.
+    facile::orm::memory::close(&file);
+    let before = expected.lock().unwrap().clone();
+    with_app(&url, move |rt| {
+        let (s, b) = get(rt, "/api/taches?order=id");
+        assert_eq!(s, 200);
+        let rows: serde_json::Value = serde_json::from_str(&b).unwrap();
+        let was: serde_json::Value = serde_json::from_str(&before).unwrap();
+        let rows = rows.as_array().unwrap();
+        // Every row of before the stop, as it was, then the one added since.
+        assert_eq!(&rows[..rows.len() - 1], was.as_array().unwrap().as_slice());
+        let last = rows.last().unwrap();
+        assert_eq!((last["titre"].as_str(), last["priorite"].as_i64()), (Some("Reste"), Some(5)));
+        assert!(!b.contains("Part"), "{b}");
+        // Ids go on from where they were: the id of the deleted row is not given again.
+        let (_, b) = send(rt, "POST", "/api/taches", r#"{"titre": "Suite"}"#);
+        let id = serde_json::from_str::<serde_json::Value>(&b).unwrap()["id"].as_i64().unwrap();
+        assert_eq!(id, last["id"].as_i64().unwrap() + 2, "{b}");
+        // Relations and unique fields work on what was read back.
+        let (s, b) = send(rt, "GET", "/scenario", "");
+        assert_eq!((s, b.as_str()), (200, "ok"));
+    });
+    facile::orm::memory::close(&file);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+#[test]
+fn a_file_of_something_else_is_refused() {
+    let file = std::env::temp_dir().join(format!("facile-orm-other-{}.txt", std::process::id()));
+    std::fs::write(&file, "notes\n").unwrap();
+    let e = facile::orm::connect(&format!("memory://{}", file.display())).err().expect("refused");
+    assert!(e.contains("is not a database file of Facile"), "{e}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "notes\n");
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn addresses_of_databases() {
+    global();
+    let e = facile::orm::connect("oracle://x").err().expect("unknown");
+    assert!(e.contains("unknown database") && e.contains("mysql://") && e.contains("redis://") && e.contains("mongodb://"), "{e}");
+    // A server that is not there: said, with the name of the database.
+    let e = facile::orm::connect("redis://127.0.0.1:1").err().expect("nothing listens there");
+    assert!(e.starts_with("Redis:"), "{e}");
+    let e = facile::orm::connect("redis://").err().expect("no host");
+    assert!(e.contains("is not a Redis address"), "{e}");
+    #[cfg(feature = "mysql")]
+    {
+        let e = facile::orm::connect("mysql://root@127.0.0.1:1/x").err().expect("nothing listens there");
+        assert!(e.starts_with("MySQL:"), "{e}");
+    }
+    #[cfg(feature = "mongodb")]
+    {
+        let e = facile::orm::connect("mongodb://127.0.0.1:1/x?serverSelectionTimeoutMS=300").err().expect("nothing listens there");
+        assert!(e.starts_with("MongoDB:"), "{e}");
+    }
+    #[cfg(not(feature = "mongodb"))]
+    {
+        let e = facile::orm::connect("mongodb://localhost/x").err().expect("not compiled in");
+        assert!(e.contains("has no MongoDB") && e.contains("--features mongodb"), "{e}");
+    }
+}
+
+/// Two requests take two rows in opposite orders: the database stops one of
+/// them (a deadlock), which `db.transaction` runs again. Both end well.
+fn deadlock(url: &str) {
+    let ids = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = ids.clone();
+    with_app(url, move |rt| {
+        let (s, b) = get(rt, "/depart");
+        assert_eq!(s, 200, "{b}");
+        *seen.lock().unwrap() = b;
+    });
+    let ids = ids.lock().unwrap().clone();
+    let (a, b) = ids.split_once(' ').expect("two ids");
+    let (a, b) = (a.to_string(), b.to_string());
+    let url2 = url.to_string();
+    let (a2, b2) = (a.clone(), b.clone());
+    // Both applications loaded before either request starts.
+    let ready = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let ready2 = ready.clone();
+    let other = std::thread::spawn(move || {
+        with_app(&url2, move |rt| {
+            ready2.wait();
+            let (s, body) = get(rt, &format!("/croise?a={b2}&b={a2}"));
+            assert_eq!((s, body.as_str()), (200, "fait"));
+        })
+    });
+    with_app(url, move |rt| {
+        ready.wait();
+        let (s, body) = get(rt, &format!("/croise?a={a}&b={b}"));
+        assert_eq!((s, body.as_str()), (200, "fait"));
+    });
+    other.join().unwrap();
+    with_app(url, |rt| {
+        let (_, b) = get(rt, "/soldes");
+        assert_eq!(b, "[2,2]", "each request added one to each row");
+    });
+}
+
+/// A transaction reads, waits, and writes; another request writes
+/// meanwhile. The database notices it when the first one writes (SQLite)
+/// or ends (Redis): the transaction runs again, and sees the other's row.
+fn lost_race(url: &str) {
+    with_app(url, |rt| {
+        assert_eq!(get(rt, "/depart").0, 200);
+    });
+    let url2 = url.to_string();
+    // Both applications loaded before either request starts.
+    let ready = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let ready2 = ready.clone();
+    let other = std::thread::spawn(move || {
+        with_app(&url2, move |rt| {
+            ready2.wait();
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            assert_eq!(get(rt, "/vite").0, 200);
+        })
+    });
+    with_app(url, move |rt| {
+        ready.wait();
+        let (s, b) = get(rt, "/lent");
+        // 2 rows at first; 3 when it ran again, after the other request.
+        assert_eq!((s, b.as_str()), (200, "3"));
+    });
+    other.join().unwrap();
+    with_app(url, |rt| {
+        let (_, b) = get(rt, "/soldes");
+        assert_eq!(b, "[0,0,-1,3]");
+    });
+}
+
+#[test]
+fn sqlite_runs_a_transaction_again_when_another_wrote() {
+    let file = std::env::temp_dir().join(format!("facile-orm-race-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    lost_race(&format!("sqlite://{}", file.display()));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
+    }
+}
+
 #[test]
 fn postgres() {
-    let Ok(url) = std::env::var("FACILE_TEST_POSTGRES") else {
-        eprintln!("FACILE_TEST_POSTGRES is not set: PostgreSQL not tested");
-        return;
-    };
+    let Some(url) = server("FACILE_TEST_POSTGRES") else { return };
+    let _alone = alone();
     scenario(&url);
     scenario(&url);
+    refusals(&url);
+    deadlock(&url);
+}
+
+#[test]
+fn mysql() {
+    let Some(url) = server("FACILE_TEST_MYSQL") else { return };
+    let _alone = alone();
+    scenario(&url);
+    // A second start finds the tables and their indexes, and keeps them.
+    scenario(&url);
+    // The same server by its other name.
+    scenario(&url.replacen("mysql://", "mariadb://", 1));
+    refusals(&url);
+    with_app(&url, |rt| {
+        let (s, b) = get(rt, "/sql");
+        assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
+    });
+    deadlock(&url);
+}
+
+#[test]
+fn redis() {
+    let Some(url) = server("FACILE_TEST_REDIS") else { return };
+    let _alone = alone();
+    scenario(&url);
+    scenario(&url);
+    refusals(&url);
+    lost_race(&url);
+    with_app(&url, |rt| {
+        let (s, b) = get(rt, "/sql");
+        assert!(s == 400 && b.contains("needs an SQL database") && b.contains("redis"), "{s} {b}");
+    });
+}
+
+#[cfg(feature = "mongodb")]
+#[test]
+fn mongodb() {
+    let Some(url) = server("FACILE_TEST_MONGODB") else { return };
+    let _alone = alone();
+    scenario(&url);
+    scenario(&url);
+    refusals(&url);
 }

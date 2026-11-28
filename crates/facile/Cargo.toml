@@ -15,11 +15,18 @@ name = "facile"
 path = "src/main.rs"
 
 [features]
-default = ["sqlite", "postgres"]
+default = ["sqlite", "postgres", "mysql"]
 ## SQLite databases (`DATABASE_URL=sqlite://app.db`), compiled in.
 sqlite = ["dep:rusqlite"]
 ## PostgreSQL, with TLS (Heroku Postgres, Supabase...).
-postgres = ["dep:postgres", "dep:tokio-postgres-rustls", "dep:rustls", "dep:webpki-roots"]
+postgres = ["dep:postgres", "dep:tokio-postgres-rustls", "tls"]
+## MySQL and MariaDB (`mysql://...`, `mariadb://...`), with TLS.
+mysql = ["dep:mysql", "tls"]
+## MongoDB (`mongodb://...`): the official driver brings an asynchronous
+## runtime, so it is only compiled when asked: `--features mongodb`.
+mongodb = ["dep:mongodb"]
+## TLS for the databases reached over the network (`rediss://` too).
+tls = ["dep:rustls", "dep:webpki-roots"]
 
 [dev-dependencies]
 httparse = "1.10"
@@ -43,3 +50,5 @@ postgres = { version = "0.19", optional = true }
 tokio-postgres-rustls = { version = "0.14", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki-roots = { version = "1.0", optional = true }
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"], optional = true }
+mongodb = { version = "3.10", default-features = false, features = ["sync", "compat-3-3-0", "bson-2", "rustls-tls", "dns-resolver"], optional = true }
