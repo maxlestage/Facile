@@ -1013,6 +1013,47 @@ mod tests {
     }
 
     #[test]
+    fn rows_are_sorted_the_same_way_by_every_database() {
+        let text = |name: &str, kind: Kind| Field {
+            name: name.into(),
+            kind,
+            required: false,
+            unique: false,
+            index: false,
+            default: None,
+            min: None,
+            max: None,
+            email: false,
+            one_of: vec![],
+            refers: None,
+        };
+        let m = Model {
+            table: "taches".into(),
+            fields: vec![text("titre", Kind::Text), text("poids", Kind::Float), text("echeance", Kind::Date)],
+            has_many: vec![],
+            timestamps: false,
+        };
+        let q = Query {
+            order: vec![("titre".into(), false), ("poids".into(), true), ("echeance".into(), true), ("id".into(), false)],
+            ..Query::default()
+        };
+        // PostgreSQL is told what the others do by themselves: an empty
+        // field is the smallest value, texts are compared byte by byte.
+        let s = select_sql(&m, &q, Dialect::Postgres);
+        assert!(
+            s.text.ends_with(
+                " ORDER BY \"titre\" COLLATE \"C\" ASC NULLS FIRST, \"poids\" DESC NULLS LAST, \"echeance\" COLLATE \"C\" DESC NULLS LAST, \"id\" ASC NULLS FIRST"
+            ),
+            "{}",
+            s.text
+        );
+        let s = select_sql(&m, &q, Dialect::Sqlite);
+        assert!(s.text.ends_with(" ORDER BY \"titre\" ASC, \"poids\" DESC, \"echeance\" DESC, \"id\" ASC"), "{}", s.text);
+        let s = select_sql(&m, &q, Dialect::Mysql);
+        assert!(s.text.ends_with(" ORDER BY `titre` ASC, `poids` DESC, `echeance` DESC, `id` ASC"), "{}", s.text);
+    }
+
+    #[test]
     fn writes_parameters_per_dialect() {
         let q = Query { filters: vec![Filter::One(Cond::new("id", Op::Gt, Cell::Int(3)))], limit: Some(5), ..Query::default() };
         let s = select_sql(&model(), &q, Dialect::Postgres);

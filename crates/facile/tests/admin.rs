@@ -1278,9 +1278,9 @@ fn behind_the_shield_the_pages_keep_their_policy() {
 
 #[test]
 fn a_secret_the_model_requires_is_said_above_the_form() {
-    let app = "keys = model(\"adm_keys\" {label: field(:text {required: true max: 40}) api_token: field(:text {required: true}) password: :text client_secret: :text})\n\n\
-               fn seed() = db.insert(keys {label: \"Made by code\" api_token: \"tok-123456\" password: \"hunter2hunter2\" client_secret: \"s3cr3t-value\"})\n\n\
-               app(\"Keys\") |> admin_panel({models: keys}) |> on_start(seed)\n";
+    let app = "vault = model(\"adm_keys\" {label: field(:text {required: true max: 40}) api_token: field(:text {required: true}) password: :text client_secret: :text})\n\n\
+               fn seed() = db.insert(vault {label: \"Made by code\" api_token: \"tok-123456\" password: \"hunter2hunter2\" client_secret: \"s3cr3t-value\"})\n\n\
+               app(\"Keys\") |> admin_panel({models: vault}) |> on_start(seed)\n";
     with_app("admin-keys", &[("app.ry", app)], |rt| {
         let mut b = Browser::local();
         // Nothing of the three fields: not their names, not what they hold.

@@ -138,6 +138,8 @@ app("Tâches")
 | `two_factor` | `true` quand l'utilisateur a activé les codes à deux facteurs ; remettez-le à `false` pour un utilisateur qui a perdu son téléphone |
 | `created_at`, `updated_at` | comme pour tout modèle |
 
+`admin_panel(app {models: [auth.users]})` liste les utilisateurs dans le [panneau d'administration](/docs/admin), où un administrateur rend quelqu'un administrateur.
+
 La table a trois colonnes de plus, que le modèle ne connaît pas : l'empreinte du mot de passe, le secret à deux facteurs (chiffré) et la version des sessions. Aucun enregistrement, aucun JSON, aucun filtre (`?password_hash=…`), aucun tri et aucune recherche faits à partir d'`auth.users` ne peut les lire. `db.sql`, qui exécute le SQL que vous écrivez, le peut.
 
 Les comptes créés par le code passent par les règles de la page d'inscription :
@@ -237,4 +239,5 @@ Il est refusé en production (`facile serve`) : l'application ne se charge pas, 
 
 - [Sécurité](/docs/security) : le bouclier devant chaque requête, et l'adresse du client derrière un proxy.
 - [Middlewares](/docs/middlewares) : les vôtres, pour une route, un groupe ou l'application.
+- [Panneau d'administration](/docs/admin) : les utilisateurs, et vos modèles, gérés dans le navigateur par les administrateurs.
 - [ORM](/docs/orm) : interroger `auth.users`.

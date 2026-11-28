@@ -71,6 +71,8 @@ found = tasks |> search([:title :email] "ada")                       # a text in
 light = tasks |> pick([:id :title])                                   # only these fields
 ```
 
+Rows come in the same order from every database: by their `id` without `order_by`; with it, an empty field before the others and texts byte by byte (`"Zoe"` before `"adam"`, `"é"` after `"z"`). Rows with the same value have no order of their own: add `order_by(:id)` after the others to give them one. The comparisons that ignore the case (`:contains`, `:starts_with`, `:ends_with`, `:ilike`, `search`) ignore it for accented letters too (`É` and `é`).
+
 ### Conditions
 
 `where(query field value)` keeps the rows where the field has the value; `where(query field operator value)` compares it. Several `where` must all hold.
@@ -192,6 +194,14 @@ app("API") |> resource("/api/tasks" tasks)
 | the method has no action (`resource(app path model [:list :show])`) | `405` | with the `Allow` header |
 
 `resource(app path model [:list :show])` keeps only some actions. The middlewares of the application apply to these routes too; to guard an API, mount it: `mount(app "/api" api)` with `middleware(api mw.bearer(token))`.
+
+## An admin panel in one line
+
+```rythme
+app("Tasks") |> admin_panel({models: [tasks projects]})
+```
+
+`/admin` lists the rows of each model, searches, sorts and filters them, and creates, changes and deletes them through forms made from the fields and checked by their rules. See [Admin panel](/en/docs/admin).
 
 ## Migrations
 

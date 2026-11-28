@@ -71,6 +71,8 @@ trouvees = taches |> search([:titre :courriel] "ada")                # un texte 
 legeres = taches |> pick([:id :titre])                                # seulement ces champs
 ```
 
+Les lignes sortent dans le même ordre de chaque base : selon leur `id` sans `order_by` ; avec lui, un champ vide avant les autres et les textes octet par octet (`"Zoe"` avant `"adam"`, `"é"` après `"z"`). Les lignes de même valeur n'ont pas d'ordre à elles : ajoutez `order_by(:id)` après les autres pour leur en donner un. Les comparaisons qui ignorent la casse (`:contains`, `:starts_with`, `:ends_with`, `:ilike`, `search`) l'ignorent aussi pour les lettres accentuées (`É` et `é`).
+
 ### Conditions
 
 `where(requête champ valeur)` garde les lignes où le champ a la valeur ; `where(requête champ opérateur valeur)` le compare. Plusieurs `where` doivent tous être remplis.
@@ -192,6 +194,14 @@ app("API") |> resource("/api/taches" taches)
 | la méthode n'a pas d'action (`resource(app chemin modele [:list :show])`) | `405` | avec l'en-tête `Allow` |
 
 `resource(app chemin modele [:list :show])` ne garde que certaines actions. Les middlewares de l'application s'appliquent aussi à ces routes ; pour garder une API, montez-la : `mount(app "/api" api)` avec `middleware(api mw.bearer(jeton))`.
+
+## Un panneau d'administration en une ligne
+
+```rythme
+app("Tâches") |> admin_panel({models: [taches projets]})
+```
+
+`/admin` liste les lignes de chaque modèle, les cherche, les trie et les filtre, et les crée, les modifie et les supprime par des formulaires faits à partir des champs et vérifiés par leurs règles. Voir [Panneau d'administration](/docs/admin).
 
 ## Migrations
 

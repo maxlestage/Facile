@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+An admin panel, to do what Paquets does:
+
+- **`admin_panel(app {models: [tasks projects auth.users]})`** gives the
+  models an admin panel made from their fields: `GET /admin` (every model
+  with its number of rows), `GET /admin/<table>` (the rows, 25 per page,
+  with `?q=` searching every text field, `?sort=<field>&dir=desc`,
+  `?<bool field>=true` for the filters shown above the table, `?page=`),
+  `GET/POST /admin/<table>/new`, `/admin/<table>/:id` and
+  `/admin/<table>/:id/delete` (after a confirmation). Options: `{models
+  path title per_page allow}`; the tables of the models are created at
+  startup, as with `models`. The function is called `admin_panel` because
+  applications already call an application of theirs `admin`
+  (`mount(app "/admin" admin)`).
+- **Forms** follow the kinds and the rules of the fields: a checkbox for a
+  boolean, number fields with `min` and `max`, a list for `one_of`, a text
+  area for a text without `max` (or with one above 255) and for JSON, date
+  fields, and for a `belongs_to` the list of the rows it may refer to when
+  their table is in the panel (their id to type otherwise). They are
+  checked by the rules `db.insert` and `db.update` apply, and come back
+  (`422`) with what was typed and each message under its field. The key and
+  the timestamps are shown, never changed; a field whose name contains
+  `password`, `secret` or `token` is never shown, searched, sorted,
+  filtered nor written.
+- **Who gets in**: with `auth.accounts`, the users whose `admin` is true
+  (visitors are sent to the login page, other users get `403`); without
+  accounts, only outside production and only the requests of this machine
+  that no proxy relayed (in production nobody, and the server says so when
+  it starts). `allow: fn(req)` decides otherwise.
+- **The pages** are rendered on the server with the built-in theme, in
+  English or French (`settings(app {lang})`), `noindex`, with a
+  Content-Security-Policy of their own and no script, `no-store`, never
+  kept by the cache of pure responses, left out of the API documentation;
+  forms sent by another site are refused as `mw.csrf` does.
+- **`auth.users` in `models`** lists the users and lets an administrator
+  make someone an administrator, without ever showing a hash or a secret:
+  addresses are kept in lowercase, and the two-factor codes can only be
+  turned off there.
+- **The same list from every database**, which the panel needs and every
+  query gets. **Changed** on PostgreSQL: `order_by` puts the rows whose
+  field is empty first (they came last) and sorts texts byte by byte
+  (`COLLATE "C"`: they followed the collation of the database), as SQLite,
+  MySQL, Redis and the database in memory already did. **Changed** on
+  SQLite: `:contains`, `:starts_with`, `:ends_with`, `:ilike` and `search`
+  ignore the case of accented letters too (`É` finds `é`), as the other
+  databases do.
+- A new page of documentation, Admin panel (English and French).
+
 Nuage DB, a key-value store, versioned migrations and seeds, to do what
 Paquets does:
 

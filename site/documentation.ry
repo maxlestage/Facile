@@ -15,6 +15,7 @@ sujets = [
   ["views" "Vues et SEO" "Views and SEO"]
   ["islands" "Îlots WebAssembly" "WebAssembly islands"]
   ["authentication" "Authentification" "Authentication"]
+  ["admin" "Panneau d'administration" "Admin panel"]
   ["security" "Sécurité" "Security"]
   ["operations" "Exploitation" "Operations"]
   ["deploy" "Déployer" "Deploying"]

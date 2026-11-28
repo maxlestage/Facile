@@ -138,6 +138,8 @@ app("Tasks")
 | `two_factor` | `true` once the user turned two-factor codes on; set it back to `false` for a user who lost their phone |
 | `created_at`, `updated_at` | as for every model |
 
+`admin_panel(app {models: [auth.users]})` lists the users in the [admin panel](/en/docs/admin), where an administrator makes someone an administrator.
+
 The table has three more columns, which the model does not know: the hash of the password, the two-factor secret (encrypted) and the version of the sessions. No record, no JSON, no filter (`?password_hash=…`), no sort and no search made from `auth.users` can read them. `db.sql`, which runs the SQL you write, can.
 
 Accounts made by code go through the rules of the sign-up page:
@@ -237,4 +239,5 @@ It is refused in production (`facile serve`): the application does not load, and
 
 - [Security](/en/docs/security): the shield in front of every request, and the client's address behind a proxy.
 - [Middlewares](/en/docs/middlewares): your own, for one route, a group or the application.
+- [Admin panel](/en/docs/admin): the users, and your models, managed in the browser by the administrators.
 - [ORM](/en/docs/orm): querying `auth.users`.
