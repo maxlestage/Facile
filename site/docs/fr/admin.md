@@ -39,6 +39,8 @@ Les pages sont rendues sur le serveur avec les vues de Facile et le [thème int�
 
 `admin_panel` appartient à l'application servie : une application montée dans une autre avec `mount` ne l'apporte pas.
 
+Dans une application rendue installable par [`pwa`](/docs/views), les pages du panneau viennent toujours du réseau : le service worker n'en garde aucune copie.
+
 ## Les formulaires
 
 Chaque champ reçoit le contrôle de sa sorte et de ses règles :

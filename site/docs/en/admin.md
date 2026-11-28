@@ -39,6 +39,8 @@ The pages are rendered on the server with Facile's views and the [built-in theme
 
 `admin_panel` belongs to the application that is served: an application mounted in another one with `mount` does not bring it.
 
+In an application made installable by [`pwa`](/en/docs/views), the pages of the panel always come from the network: the service worker keeps no copy of them.
+
 ## The forms
 
 Each field gets the control of its kind and its rules:

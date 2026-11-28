@@ -262,7 +262,7 @@ impl Pwa {
         for url in texts(options, "precache") {
             keep(url);
         }
-        // What always goes to the network: the REST APIs and the operations' routes.
+        // What always goes to the network: the REST APIs, the operations' routes, the admin panel.
         let mut network_only: Vec<String> = Vec::new();
         if let Some(Value::List(routes)) = field(app, "routes") {
             for r in routes.iter() {
@@ -279,6 +279,8 @@ impl Pwa {
             network_only.extend(opt_text(ops, "health"));
             network_only.extend(field(ops, "metrics").and_then(|m| opt_text(m, "path")));
         }
+        // The admin panel shows the rows of the tables: no copy of its pages is kept.
+        network_only.extend(field(app, "admin").and_then(|a| opt_text(a, "path")));
         for prefix in texts(options, "network_only") {
             if !network_only.contains(&prefix) {
                 network_only.push(prefix);

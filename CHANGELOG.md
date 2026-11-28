@@ -34,7 +34,8 @@ An admin panel, to do what Paquets does:
   English or French (`settings(app {lang})`), `noindex`, with a
   Content-Security-Policy of their own and no script, `no-store`, never
   kept by the cache of pure responses, left out of the API documentation;
-  forms sent by another site are refused as `mw.csrf` does.
+  forms sent by another site are refused as `mw.csrf` does; the service
+  worker of `pwa` keeps no copy of them.
 - **`auth.users` in `models`** lists the users and lets an administrator
   make someone an administrator, without ever showing a hash or a secret:
   addresses are kept in lowercase, and the two-factor codes can only be

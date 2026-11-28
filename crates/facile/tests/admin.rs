@@ -1194,6 +1194,21 @@ fn the_panel_is_not_in_the_api_documentation() {
 }
 
 #[test]
+fn an_installed_application_keeps_no_copy_of_the_panel() {
+    // The service worker of `pwa` saves the pages it sees, for when the network is down: not these.
+    let app = app_with("adm_pwa", "path: \"/backoffice\"", "  |> pwa({name: \"Essai\"})\n");
+    with_app("admin-pwa", &[("app.ry", &app)], |rt| {
+        let a = Browser::local().get(rt, "/sw.js");
+        assert_eq!(a.status, 200);
+        let always = between(&a.body, "const NETWORK_ONLY = ", ";");
+        assert!(always.contains("\"/backoffice\""), "{always}");
+        // And the pages of the panel do not register the worker: they have no script at all.
+        let a = Browser::local().get(rt, "/backoffice");
+        assert!(a.status == 200 && !a.body.contains("<script") && !a.body.contains("manifest"), "{}", a.body);
+    });
+}
+
+#[test]
 fn allow_decides_who_gets_in() {
     // Without accounts: the rule alone, wherever the request comes from.
     let app = app_with("adm_allow", "allow: fn(req) = req.header(\"x-key\") == Some(\"open sesame\")", "");
@@ -1337,5 +1352,30 @@ fn a_pure_page_of_the_application_is_still_kept() {
         // Asked by another machine after this one: computed again, and refused.
         assert_eq!(Browser::from("10.0.0.7").get(rt, "/admin").status, 403);
         assert_eq!(Browser::from("10.0.0.7").get(rt, "/pure").body, "always the same");
+    });
+}
+
+#[test]
+fn a_relation_is_chosen_in_a_list_until_its_rows_are_too_many() {
+    let app = |parents: &str, children: &str, count: u32| {
+        format!(
+            "parents = model(\"{parents}\" {{name: :text}})\n\n\
+             children = model(\"{children}\" {{name: :text parent: belongs_to(\"{parents}\" {{required: true}})}})\n\n\
+             app(\"Family\")\n  |> admin_panel({{models: [parents children]}})\n  \
+             |> on_start(fn() = db.insert_all(parents, (1..{count}).map {{ |i| {{name: \"Parent {{i}}\"}} }}))\n"
+        )
+    };
+    // 200 rows: a list of them, each with its id and its first text.
+    with_app("admin-choices", &[("app.ry", &app("adm_parents", "adm_children", 200))], |rt| {
+        let a = Browser::local().get(rt, "/admin/adm_children/new");
+        assert_eq!(a.status, 200, "{}", a.body);
+        let list = between(&a.body, "<label for=\"parent_id\">Parent<select name=\"parent_id\" id=\"parent_id\" required>", "</select>");
+        assert_eq!(list.matches("<option").count(), 201, "an empty choice first, then the rows: {list}");
+        assert!(list.starts_with("<option value=\"\"></option>") && list.contains(" · Parent 200</option>"), "{list}");
+    });
+    // One more: their id is typed.
+    with_app("admin-choices-many", &[("app.ry", &app("adm_many_parents", "adm_many_children", 201))], |rt| {
+        let a = Browser::local().get(rt, "/admin/adm_many_children/new");
+        assert!(a.body.contains("<label for=\"parent_id\">Parent<input type=\"number\" name=\"parent_id\" id=\"parent_id\" value=\"\" required step=\"1\"></label>"), "{}", a.body);
     });
 }
