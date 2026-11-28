@@ -194,12 +194,96 @@ function eventValue(e, name) {
   return ["", 0];
 }
 
+// The address of a socket: `/chat/ada` is on this site, with `wss` when the page came by `https`.
+function socketUrl(url) {
+  const u = new URL(url, location.href);
+  if (u.protocol === "http:") u.protocol = "ws:";
+  else if (u.protocol === "https:") u.protocol = "wss:";
+  return u.href;
+}
+
+// Messages sent while the socket is not open wait, up to this many.
+const SOCKET_QUEUE = 256;
+
 class Island {
   constructor(el) {
     this.el = el;
     this.name = el.dataset.component;
     this.id = -1;
     this.view = null;
+    this.link = null; // its socket (`ws_open`)
+  }
+
+  // ----- the island's socket ---------------------------------------------
+
+  socketOpen(url, cb) {
+    this.socketDrop();
+    this.link = { url, cb, ws: null, queue: [], tries: 0, timer: 0, over: false, down: false };
+    this.socketConnect(this.link);
+  }
+
+  socketConnect(link) {
+    let ws;
+    try {
+      ws = new WebSocket(socketUrl(link.url));
+    } catch (err) {
+      // An address that is not one, or one the page's policy refuses.
+      link.over = true;
+      this.callback(link.cb, { ws: { type: "close", code: 1006, reason: String(err.message || err) } });
+      return;
+    }
+    link.ws = ws;
+    ws.onopen = () => {
+      link.tries = 0;
+      link.down = false;
+      for (const text of link.queue.splice(0)) ws.send(text);
+      this.callback(link.cb, { ws: { type: "open" } });
+    };
+    ws.onmessage = (e) => {
+      if (typeof e.data === "string") this.callback(link.cb, { ws: { type: "message", text: e.data } });
+    };
+    ws.onclose = (e) => {
+      link.ws = null;
+      // Told once: the tries that fail while it is down say nothing more.
+      if (!link.down) {
+        link.down = true;
+        this.callback(link.cb, { ws: { type: "close", code: e.code, reason: e.reason } });
+      }
+      if (link.over) return;
+      // Opened again, waiting longer each time: about 1 s, 2 s, 4 s... up to 30 s.
+      const wait = Math.min(30000, 1000 * 2 ** link.tries) * (0.75 + Math.random() / 2);
+      link.tries += 1;
+      link.timer = setTimeout(() => this.socketConnect(link), wait);
+    };
+  }
+
+  socketSend(text) {
+    const link = this.link;
+    if (!link || link.over) return;
+    if (link.ws && link.ws.readyState === WebSocket.OPEN) link.ws.send(text);
+    else if (link.queue.push(text) > SOCKET_QUEUE) link.queue.shift();
+  }
+
+  // `ws_close()`: closed for good; the island is told by the socket's last event.
+  socketClose() {
+    const link = this.link;
+    if (!link || link.over) return;
+    link.over = true;
+    clearTimeout(link.timer);
+    if (link.ws) link.ws.close(1000);
+  }
+
+  // Another socket takes the place of this one: it ends without a word.
+  socketDrop() {
+    const link = this.link;
+    if (!link) return;
+    link.over = true;
+    clearTimeout(link.timer);
+    if (link.ws) {
+      link.ws.onopen = link.ws.onmessage = link.ws.onclose = null;
+      link.ws.close(1000);
+    }
+    this.link = null;
   }
 
   async start() {
@@ -286,6 +370,15 @@ class Island {
         if (el) el.focus();
         break;
       }
+      case "ws_open":
+        this.socketOpen(effect.url, effect.cb);
+        break;
+      case "ws_send":
+        this.socketSend(effect.text);
+        break;
+      case "ws_close":
+        this.socketClose();
+        break;
     }
   }
 }

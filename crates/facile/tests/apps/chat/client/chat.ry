@@ -1,0 +1,30 @@
+# The island of the chat: it lives on a socket. What the room says arrives
+# in `update`; a connection that drops is opened again.
+
+type Message = Socket(event) | Typed(text) | Send
+
+fn init(props) = with_effects({name: props.name lines: [] draft: "" online: false} [ws_open("/chat/{props.name}" Socket)])
+
+fn update(state message) = match message
+  Socket(event) -> match event.type
+    :open -> {..state online: true}
+    :message -> {..state lines: state.lines + [event.text]}
+    _ -> {..state online: false}
+  end
+  Typed(text) -> {..state draft: text}
+  Send -> if state.draft == "" then state else with_effects({..state draft: ""} [ws_send(state.draft)])
+end
+
+fn view(state)
+  status = if state.online then "online" else "offline"
+  div({class: "chat"} [
+    p({class: status} status)
+    ul({class: "log"} state.lines.map(fn(line) = li([line])))
+    form({on_submit: Send} [
+      h("input" {name: "message" value: state.draft on_input: Typed autocomplete: "off" "aria-label": "Message"})
+      button("Send")
+    ])
+  ])
+end
+
+component = {name: "chat" init update view}

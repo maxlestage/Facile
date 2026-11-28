@@ -18,12 +18,30 @@ use slab::Slab;
 
 use crate::http::{self, Request, Response};
 
+pub mod ws;
+
 /// What a worker does with the requests it reads.
 pub trait Service {
     /// Writes the whole response to `req` (status line, headers, body) at the end of `out`.
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>);
     /// Called after each turn of the event loop (to write the logs, say).
     fn after_turn(&mut self) {}
+    /// The rooms of the service's WebSocket routes. A service without
+    /// WebSocket has none (the default): the engine then never looks for an
+    /// upgrade, and its connections only ever speak HTTP.
+    fn hub(&self) -> Option<Arc<ws::Hub>> {
+        None
+    }
+    /// Asked right after `handle`, of a service that has a hub: the socket
+    /// that `handle` just accepted, when the response it wrote is the `101`
+    /// of a WebSocket handshake. The connection then leaves HTTP.
+    fn accepted(&mut self) -> Option<ws::Accepted> {
+        None
+    }
+    /// An event of a socket (opened, a message, closed). `req` is the
+    /// request of its handshake, `state` what [`ws::Accepted`] carried;
+    /// what the service wants done goes through `socket`.
+    fn socket(&mut self, _socket: &mut ws::Out<'_>, _req: &Request, _state: &mut dyn std::any::Any, _event: ws::Event<'_>) {}
 }
 
 #[derive(Clone)]
@@ -132,6 +150,8 @@ fn listener(addr: SocketAddr, reuse_port: bool) -> io::Result<std::net::TcpListe
 }
 
 const LISTENER: Token = Token(usize::MAX);
+/// Another worker left something in this worker's inbox (WebSocket rooms).
+const WAKER: Token = Token(usize::MAX - 1);
 
 /// How long a worker keeps looking for events after a busy turn.
 const SPIN: Duration = Duration::from_micros(15);
@@ -151,6 +171,17 @@ struct Conn {
     close_after_write: bool,
     writable: bool,
     sent_continue: bool,
+    /// The connection left HTTP for WebSocket: its frames, its rooms.
+    ws: Option<Box<ws::Socket>>,
+}
+
+/// Forgets a connection; a socket's `Close` event is given, and its rooms left.
+fn remove(poll: &Poll, conns: &mut Slab<Conn>, key: usize, sockets: &mut Option<ws::Local>, service: &mut dyn Service) {
+    let Some(mut c) = conns.try_remove(key) else { return };
+    let _ = poll.registry().deregister(&mut c.stream);
+    if let (Some(socket), Some(local)) = (c.ws.take(), sockets.as_mut()) {
+        ws::closed(conns, key, socket, local, service);
+    }
 }
 
 fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<dyn Service>) -> io::Result<()> {
@@ -159,6 +190,12 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
     let mut listener = TcpListener::from_std(socket);
     poll.registry().register(&mut listener, LISTENER, Interest::READABLE)?;
     let mut conns: Slab<Conn> = Slab::with_capacity(1024);
+    // The worker's seat in the rooms of the service, when it has WebSocket routes.
+    let mut sockets = match service.hub() {
+        Some(hub) => Some(ws::Local::new(hub, Arc::new(mio::Waker::new(poll.registry(), WAKER)?))),
+        None => None,
+    };
+    let upgrades = sockets.is_some();
     let mut req = Request::default();
     let mut last_sweep = Instant::now();
     let mut listening = true;
@@ -168,9 +205,14 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
             if listening {
                 let _ = poll.registry().deregister(&mut listener);
                 listening = false;
+                // Sockets are told the server goes away.
+                if upgrades {
+                    ws::shutdown(&poll, &mut conns, &mut sockets, service.as_mut());
+                }
             }
             // Finish what is being written, then stop.
-            conns.retain(|_, c| c.wpos < c.wbuf.len());
+            let now = Instant::now();
+            conns.retain(|_, c| c.wpos < c.wbuf.len() && ws::lingers(c, now));
             if conns.is_empty() {
                 return Ok(());
             }
@@ -209,18 +251,31 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                 accept(&poll, &mut listener, &mut conns);
                 continue;
             }
+            if event.token() == WAKER {
+                // The inbox is read after the events of the turn.
+                continue;
+            }
             let key = event.token().0;
             let Some(conn) = conns.get_mut(key) else { continue };
             let mut alive = true;
             if event.is_writable() || conn.writable {
                 alive = flush(conn);
             }
-            if alive && (event.is_readable() || event.is_read_closed()) {
-                alive = read(conn, config);
+            if conn.ws.is_none() {
+                if alive && (event.is_readable() || event.is_read_closed()) {
+                    alive = read(conn, config);
+                }
+                if alive {
+                    alive = process(conn, config, &mut req, service.as_mut(), upgrades);
+                }
+                // The request was a handshake the service accepted: a socket opens.
+                if alive && conn.ws.is_some() {
+                    alive = sockets.as_mut().is_some_and(|local| ws::opened(&mut conns, key, local, service.as_mut()));
+                }
+            } else if alive {
+                alive = sockets.as_mut().is_some_and(|local| ws::turn(&mut conns, key, local, service.as_mut()));
             }
-            if alive {
-                alive = process(conn, config, &mut req, service.as_mut());
-            }
+            let Some(conn) = conns.get_mut(key) else { continue };
             if alive {
                 alive = flush(conn);
             }
@@ -228,9 +283,11 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                 alive = interest(&poll, key, conn);
             }
             if !alive || (conn.close_after_write && conn.wpos >= conn.wbuf.len()) {
-                let mut c = conns.remove(key);
-                let _ = poll.registry().deregister(&mut c.stream);
+                remove(&poll, &mut conns, key, &mut sockets, service.as_mut());
             }
+        }
+        if upgrades {
+            ws::after_events(&poll, &mut conns, &mut sockets, service.as_mut());
         }
         service.after_turn();
         let now = Instant::now();
@@ -238,15 +295,21 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
             last_sweep = now;
             let stale: Vec<usize> = conns
                 .iter()
-                .filter(|(_, c)| match c.started {
-                    Some(t) => now.duration_since(t) > config.read_timeout,
-                    None => now.duration_since(c.last) > config.keep_alive,
+                .filter(|(_, c)| {
+                    c.ws.is_none()
+                        && match c.started {
+                            Some(t) => now.duration_since(t) > config.read_timeout,
+                            None => now.duration_since(c.last) > config.keep_alive,
+                        }
                 })
                 .map(|(k, _)| k)
                 .collect();
             for k in stale {
                 let mut c = conns.remove(k);
                 let _ = poll.registry().deregister(&mut c.stream);
+            }
+            if upgrades {
+                ws::sweep(&poll, &mut conns, &mut sockets, service.as_mut(), now);
             }
         }
     }
@@ -274,6 +337,7 @@ fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>) {
                     close_after_write: false,
                     writable: false,
                     sent_continue: false,
+                    ws: None,
                 });
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
@@ -367,8 +431,10 @@ fn engine_response(status: u16, msg: &str, out: &mut Vec<u8>) {
 }
 
 /// Answers every whole request in the buffer. False when the connection
-/// must be closed now.
-fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dyn Service) -> bool {
+/// must be closed now. With `upgrades` (the service has WebSocket routes),
+/// a request the service accepted as a handshake ends HTTP on the
+/// connection: what follows it are frames.
+fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dyn Service, upgrades: bool) -> bool {
     let mut start = 0;
     // Stop reading requests while the client does not read the answers.
     while start < conn.rlen && conn.wbuf.len() - conn.wpos < 4 << 20 && !conn.close_after_write_now() {
@@ -507,6 +573,12 @@ fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dy
         start += consumed;
         conn.sent_continue = false;
         conn.last = Instant::now();
+        if upgrades {
+            if let Some(accepted) = service.accepted() {
+                conn.ws = Some(ws::Socket::new(accepted, req));
+                break;
+            }
+        }
         if close {
             conn.close_after_write = true;
             start = conn.rlen;

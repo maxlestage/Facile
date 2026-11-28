@@ -12,6 +12,7 @@ pub mod request;
 pub mod respond;
 pub mod session;
 pub mod store;
+pub mod ws;
 
 use rythme::interp::Interp;
 
@@ -30,4 +31,5 @@ pub fn install(it: &mut Interp) {
     facile_core::util::namespace(it, "mw", mw::MW);
     crate::orm::host::install(it);
     store::install(it);
+    ws::install(it);
 }

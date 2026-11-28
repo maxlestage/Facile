@@ -27,6 +27,9 @@ struct Instance {
     /// What to do with the results of effects (fetch, load, after), by number.
     callbacks: HashMap<u32, Value>,
     next_callback: u32,
+    /// The function that turns the events of the island's socket into
+    /// messages (`ws_open`), and its number: called at each event.
+    socket: Option<(u32, Value)>,
 }
 
 struct Loaded {
@@ -173,6 +176,18 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
         "focus" => {
             o.insert("selector".into(), Json::String(field(e, "selector").map(|m| m.display()).unwrap_or_default()));
         }
+        "ws_open" => {
+            o.insert("url".into(), Json::String(field(e, "url").map(|m| m.display()).unwrap_or_default()));
+            // One socket per island: the function of the one before is forgotten.
+            let n = inst.next_callback;
+            inst.next_callback += 1;
+            inst.socket = Some((n, field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
+            o.insert("cb".into(), Json::from(n));
+        }
+        "ws_send" => {
+            o.insert("text".into(), Json::String(field(e, "text").map(|m| m.display()).unwrap_or_default()));
+        }
+        "ws_close" => {}
         _ => return None,
     }
     Some(Json::Object(o))
@@ -196,7 +211,8 @@ pub unsafe extern "C" fn facile_mount(name: *mut u8, name_len: usize, props: *mu
             Ok(x) => x,
             Err(d) => return json!({ "error": d.render(false) }),
         };
-        let mut inst = Instance { component: name.clone(), state, handlers: Vec::new(), callbacks: HashMap::new(), next_callback: 0 };
+        let mut inst =
+            Instance { component: name.clone(), state, handlers: Vec::new(), callbacks: HashMap::new(), next_callback: 0, socket: None };
         INSTANCES.with(|all| {
             let mut all = all.borrow_mut();
             let id = all.len();
@@ -281,7 +297,8 @@ pub unsafe extern "C" fn facile_event(id: usize, handler: usize, value: *mut u8,
 }
 
 /// The result of an effect: `{"ok": v}`, `{"err": "message"}`, `{"some": v}`,
-/// `{"none": true}` or `{"tick": true}`.
+/// `{"none": true}`, `{"tick": true}`, or an event of the island's socket,
+/// `{"ws": {"type": "message", "text": "..."}}`.
 ///
 /// # Safety
 /// The buffer comes from `facile_alloc` and holds UTF-8.
@@ -289,7 +306,12 @@ pub unsafe extern "C" fn facile_event(id: usize, handler: usize, value: *mut u8,
 pub unsafe extern "C" fn facile_callback(id: usize, cb: u32, value: *mut u8, value_len: usize) {
     let value = unsafe { take(value, value_len) };
     prepare();
-    let f = INSTANCES.with(|all| all.borrow_mut().get_mut(id).and_then(|i| i.as_mut()).and_then(|i| i.callbacks.remove(&cb)));
+    let f = INSTANCES.with(|all| {
+        let mut all = all.borrow_mut();
+        let inst = all.get_mut(id).and_then(|i| i.as_mut())?;
+        // The function of the socket stays: it is called at each event.
+        inst.callbacks.remove(&cb).or_else(|| inst.socket.as_ref().filter(|(n, _)| *n == cb).map(|(_, f)| f.clone()))
+    });
     let Some(f) = f else {
         return answer(json!({ "error": "no such callback" }));
     };
@@ -301,6 +323,9 @@ pub unsafe extern "C" fn facile_callback(id: usize, cb: u32, value: *mut u8, val
             let Some(l) = c.get(&name) else { return Value::Unit };
             let it = &l.driver.interp;
             let parsed = parse_json(it, value.as_bytes()).unwrap_or(Value::Unit);
+            if let Some(event) = field(&parsed, "ws") {
+                return facile_core::effects::socket_event(event);
+            }
             match (field(&parsed, "ok"), field(&parsed, "err"), field(&parsed, "some"), field(&parsed, "none")) {
                 (Some(v), _, _, _) => it.ok(v.clone()),
                 (_, Some(e), _, _) => it.err(e.clone()),

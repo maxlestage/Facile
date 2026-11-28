@@ -1,0 +1,37 @@
+# A chat room on a WebSocket: tests/websocket.rs talks to it with a raw
+# client, tests/browser/chat.cjs opens it in two pages of Chromium.
+#   facile serve crates/facile/tests/apps/chat --port 3302
+
+use client/chat
+
+fn room(event)
+  name = event.req.params.name
+  match event.type
+    :open -> [ws.join("chat") ws.broadcast("chat" "* {name} joined")]
+    :message -> match event.text
+      "/kick" -> [ws.close(4000 "kicked")]
+      said -> [ws.broadcast("chat" "{name}: {said}")]
+    end
+    :close -> [ws.broadcast("chat" "* {name} left")]
+  end
+end
+
+fn home(req) = page({title: "Chat" lang: "en"} [
+  h1("Chat")
+  island(chat.component {name: unwrap_or(get(req.query "name") "guest")})
+])
+
+# An ordinary route tells the room what happened.
+fn announce(req) = match req.json()
+  Ok(notice) -> {reached: ws.publish("chat" "notice: {notice.text}")}
+  Err(e) -> Err(e)
+end
+
+fn online(req) = {online: ws.count("chat")}
+
+app("Chat")
+  |> on_get("/" home)
+  |> on_ws("/chat/:name" room)
+  |> on_post("/announce" announce)
+  |> on_get("/online" online)
+  |> middleware(mw.shield())

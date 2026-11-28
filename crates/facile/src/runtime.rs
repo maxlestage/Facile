@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use facile_core::util::{self, field, name_of};
@@ -17,10 +17,11 @@ use rythme::interp::Mode;
 use rythme::source::Span;
 use rythme::value::Value;
 
-use crate::host::{chain, request, respond};
+use crate::host::{chain, request, respond, ws};
 use crate::http::{self, IpSource, Request, Response};
 use crate::natives::Natives;
 use crate::router::{params_record, Pattern, Router};
+use crate::server::ws::{Accepted, Event, Hub, Out};
 use crate::server::Service;
 use crate::statics::{safe_join, Asset, Statics};
 
@@ -117,7 +118,12 @@ pub fn note_component(name: &str) {
 
 enum Handler {
     Func(Value),
-    Resource { model: Value, action: String },
+    Resource {
+        model: Value,
+        action: String,
+    },
+    /// `on_ws(app path handler)`: the route answers a WebSocket handshake.
+    Socket(Rc<ws::Route>),
 }
 
 struct Entry {
@@ -279,6 +285,10 @@ pub struct Runtime {
     /// The response being written has its Content-Security-Policy already
     /// (see [`Natives::write_head`]): told to `finish`, which forgets it.
     own_policy: bool,
+    /// The rooms of the application's sockets, when it has WebSocket routes.
+    hub: Option<Arc<Hub>>,
+    /// The socket whose handshake was just accepted: the engine takes it.
+    accepted: Option<Accepted>,
 }
 
 /// A runtime whose requests are counted (`metrics(app)`).
@@ -291,6 +301,18 @@ impl Service for Counted {
 
     fn after_turn(&mut self) {
         self.0.after_turn()
+    }
+
+    fn hub(&self) -> Option<Arc<Hub>> {
+        self.0.hub.clone()
+    }
+
+    fn accepted(&mut self) -> Option<Accepted> {
+        self.0.accepted.take()
+    }
+
+    fn socket(&mut self, socket: &mut Out<'_>, req: &Request, state: &mut dyn std::any::Any, event: Event<'_>) {
+        self.0.socket_event(socket, req, state, event)
     }
 }
 
@@ -340,12 +362,15 @@ impl Runtime {
             }
         };
         let app_middlewares: Rc<[Value]> = list("middlewares").into();
+        // The same on every worker of this application, and only on them.
+        let seed = entry.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let mut router = Router::default();
         let mut routes = Vec::new();
         let mut route_natives: Vec<(usize, Vec<Value>)> = Vec::new();
         let mut head_routes = false;
+        let mut hub: Option<Arc<Hub>> = None;
         for r in list("routes") {
-            let method = field(&r, "method").and_then(name_of).unwrap_or_else(|| "get".into()).to_ascii_uppercase();
+            let mut method = field(&r, "method").and_then(name_of).unwrap_or_else(|| "get".into()).to_ascii_uppercase();
             let path = field(&r, "path").map(|p| p.display()).unwrap_or_default();
             let pattern = Pattern::parse(&path).map_err(LoadError)?;
             let handler = match field(&r, "handler") {
@@ -353,6 +378,15 @@ impl Runtime {
                     model: h.get("resource").cloned().unwrap_or(Value::Unit),
                     action: h.get("action").and_then(name_of).unwrap_or_default(),
                 },
+                Some(Value::Record(h)) if h.get("socket").is_some() => {
+                    // The rooms and the counters are those of the application: its workers share them.
+                    let hub = hub.get_or_insert_with(|| Hub::of(seed));
+                    Handler::Socket(Rc::new(ws::Route {
+                        handler: h.get("socket").cloned().unwrap_or(Value::Unit),
+                        options: ws::Options::read(h.get("options")).map_err(LoadError)?,
+                        open: hub.route(router.routes().len()),
+                    }))
+                }
                 Some(f) => Handler::Func(f.clone()),
                 None => continue,
             };
@@ -366,9 +400,14 @@ impl Runtime {
                 }
             }
             head_routes |= method == "HEAD" || method == "ANY";
-            routes.push((method.clone(), path));
             router.add(&method, pattern, Entry { handler, middlewares: mws.into() });
+            if matches!(router.routes().last().map(|r| &r.target.handler), Some(Handler::Socket(_))) {
+                // A handshake is a `GET`; the list of routes says what it opens.
+                method = "WS".to_string();
+            }
+            routes.push((method, path));
         }
+        ws::set_hub(hub.clone());
         // What `health`, `metrics`, `api_docs` and `pwa` serve, and what pages read.
         let operations = crate::ops::prepare(&value).map_err(LoadError)?;
         for (path, handler) in &operations.routes {
@@ -379,8 +418,6 @@ impl Runtime {
             }
             router.add("GET", pattern, Entry { handler: Handler::Func(Value::Builtin(handler)), middlewares: app_middlewares.clone() });
         }
-        // The same on every worker of this application, and only on them.
-        let seed = entry.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let mut natives = Natives::from_values(&list("natives"), &route_natives, production, seed);
         let mut statics = Statics::new(!production);
         for a in list("assets") {
@@ -446,6 +483,8 @@ impl Runtime {
             seeds: list("seeds"),
             metrics: operations.metrics.clone(),
             own_policy: false,
+            hub,
+            accepted: None,
             cache_enabled: settings.cache,
             ip: settings.client_ip,
             route: None,
@@ -872,6 +911,10 @@ impl Service for Runtime {
         let params = params_record(&found);
         let entry = &self.router.routes()[found.index].target;
         let rv = request::request_value(req, path, params);
+        if let Handler::Socket(route) = &entry.handler {
+            let (route, mws) = (route.clone(), entry.middlewares.clone());
+            return self.handshake(req, &route, &mws, rv, started, out);
+        }
         util::reset_impure();
         let (it, ip) = (&mut self.driver.interp, self.ip);
         if self.natives.strict_cookies {
@@ -886,6 +929,8 @@ impl Service for Runtime {
                 let (mws, model, action) = (entry.middlewares.clone(), model.clone(), action.clone());
                 request::with_request(req, ip, || crate::orm::resource::run(it, &mws, &model, &action, rv, Span::default()))
             }
+            // Answered above.
+            Handler::Socket(_) => Ok(Value::Unit),
         };
         if self.natives.strict_cookies {
             respond::strict_cookies(false);
@@ -927,6 +972,140 @@ impl Service for Runtime {
             let _ = stdout.write_all(&self.log);
             let _ = stdout.flush();
             self.log.clear();
+        }
+    }
+
+    fn hub(&self) -> Option<Arc<Hub>> {
+        self.hub.clone()
+    }
+
+    fn accepted(&mut self) -> Option<Accepted> {
+        self.accepted.take()
+    }
+
+    fn socket(&mut self, socket: &mut Out<'_>, req: &Request, state: &mut dyn std::any::Any, event: Event<'_>) {
+        self.socket_event(socket, req, state, event)
+    }
+}
+
+impl Runtime {
+    /// Answers the handshake of a WebSocket route: `101` and a socket for
+    /// the engine to take, or the response that refuses it. The shield and
+    /// the other middlewares of `mw` saw the request before, like any other.
+    #[allow(clippy::too_many_arguments)]
+    fn handshake(
+        &mut self,
+        req: &Request,
+        route: &Rc<ws::Route>,
+        mws: &Rc<[Value]>,
+        rv: Value,
+        started: Option<Instant>,
+        out: &mut Vec<u8>,
+    ) {
+        let has = |name: &str, token: &str| req.header(name).is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(token)));
+        // A browser that opens the address, a `GET` of another program: not a handshake.
+        if req.method() != "GET" || req.http10 || !has("upgrade", "websocket") || !has("connection", "upgrade") {
+            let mut r = respond::error_response(
+                426,
+                "this address opens a WebSocket: connect with ws:// or wss://",
+                "cette adresse ouvre un WebSocket : connectez-vous avec ws:// ou wss://",
+            );
+            r.set_header("upgrade", "websocket");
+            return self.answer(req, &r, started, out);
+        }
+        if req.header("sec-websocket-version").map(str::trim) != Some("13") {
+            let mut r = respond::error_response(
+                426,
+                "WebSocket version 13 is the one spoken here",
+                "la version 13 de WebSocket est celle parlée ici",
+            );
+            r.set_header("upgrade", "websocket");
+            r.set_header("sec-websocket-version", "13");
+            return self.answer(req, &r, started, out);
+        }
+        let key = req.header("sec-websocket-key").map(str::trim).unwrap_or("");
+        if crate::natives::base64_decode(key).is_none_or(|k| k.len() != 16) {
+            let r = respond::error_response(
+                400,
+                "the handshake has no valid Sec-WebSocket-Key",
+                "la poignée de main n'a pas de Sec-WebSocket-Key valide",
+            );
+            return self.answer(req, &r, started, out);
+        }
+        // Browsers send cookies with a handshake from any page: only the pages of the allowed sites may connect.
+        if !route.options.origin_allowed(req) {
+            let r =
+                respond::error_response(403, "this origin may not open a socket here", "cette origine ne peut pas ouvrir de socket ici");
+            return self.answer(req, &r, started, out);
+        }
+        if route.open.load(std::sync::atomic::Ordering::Relaxed) >= route.options.max_connections {
+            let mut r = respond::error_response(
+                503,
+                "too many sockets are open: try again later",
+                "trop de sockets sont ouverts : réessayez plus tard",
+            );
+            r.set_header("retry-after", "5");
+            return self.answer(req, &r, started, out);
+        }
+        // The middlewares written in Rythme: one that answers without `next` refuses the socket.
+        let rv = if mws.is_empty() {
+            rv
+        } else {
+            ws::forget_welcomed();
+            let (it, ip) = (&mut self.driver.interp, self.ip);
+            let welcome = Value::Builtin(&ws::WELCOME);
+            let answered = request::with_request(req, ip, || chain::run(it, mws, &welcome, 0, rv, Span::default()));
+            let refusal = match answered {
+                Ok(v) => respond::from_value(&v),
+                Err(d) => self.failure(req, &d.render(false)),
+            };
+            match ws::welcomed() {
+                Some(rv) if refusal.status == 101 => rv,
+                _ if refusal.status == 101 => {
+                    let r = self.failure(req, "a middleware answered 101 without calling `next`");
+                    return self.answer(req, &r, started, out);
+                }
+                _ => return self.answer(req, &refusal, started, out),
+            }
+        };
+        out.extend_from_slice(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ");
+        out.extend_from_slice(crate::server::ws::accept_key(key).as_bytes());
+        if let Some(protocol) = route.options.protocol(req) {
+            out.extend_from_slice(b"\r\nsec-websocket-protocol: ");
+            out.extend_from_slice(protocol.as_bytes());
+        }
+        out.extend_from_slice(b"\r\n\r\n");
+        if let (true, Some(t)) = (self.natives.logger, started) {
+            let _ = writeln!(self.log, "GET {} 101 {:.2}ms", req.target(), t.elapsed().as_secs_f64() * 1000.0);
+        }
+        self.accepted = Some(Accepted {
+            max_message: route.options.max_message,
+            idle: route.options.idle,
+            ping: route.options.ping,
+            open: route.open.clone(),
+            state: Box::new(ws::SocketState::new(route.clone(), rv)),
+        });
+    }
+
+    /// Gives an event of a socket to its handler, and does what it returns.
+    fn socket_event(&mut self, socket: &mut Out<'_>, req: &Request, state: &mut dyn std::any::Any, event: Event<'_>) {
+        let Some(state) = state.downcast_mut::<ws::SocketState>() else { return };
+        let value = ws::event_value(socket.id(), state, &event);
+        let handler = state.route.handler.clone();
+        let text = match event {
+            Event::Text(t) => Some(t),
+            _ => None,
+        };
+        let (it, ip) = (&mut self.driver.interp, self.ip);
+        let returned = request::with_request(req, ip, || ws::with_message(text, || it.call(handler, vec![value], Span::default())));
+        let failed = match returned {
+            Ok(v) => ws::perform(&v, socket, state).err(),
+            Err(d) => Some(d.render(false)),
+        };
+        if let Some(message) = failed {
+            // The handler stopped on an error: its socket is told, and closed.
+            eprintln!("facile: WS {}:\n{message}", req.target());
+            socket.close(1011, "");
         }
     }
 }

@@ -51,7 +51,7 @@ fn list_of<'a>(r: &'a Record, key: &str) -> &'a [Value] {
 }
 
 /// The application with `item` added at the end of its list `key`.
-fn push(r: &Record, key: &str, item: Value) -> Value {
+pub(super) fn push(r: &Record, key: &str, item: Value) -> Value {
     let list = match r.get(key) {
         Some(Value::List(l)) => l.push(item),
         _ => List::new(vec![item]),
@@ -67,7 +67,7 @@ const WHOLE_APP: [&str; 5] = ["logger", "compress", "request_id", "timing", "shi
 
 /// The middlewares given to one route (`on_get(app "/admin" page [only_admins])`):
 /// the functions written in Rythme, and those of `mw`.
-fn route_middlewares(a: &[Value], i: usize, f: &str, span: Span) -> Fallible<(Vec<Value>, Vec<Value>)> {
+pub(super) fn route_middlewares(a: &[Value], i: usize, f: &str, span: Span) -> Fallible<(Vec<Value>, Vec<Value>)> {
     let items: Vec<Value> = match a.get(i) {
         None => Vec::new(),
         Some(Value::List(l)) => l.iter().cloned().collect(),

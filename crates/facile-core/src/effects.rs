@@ -89,6 +89,42 @@ fn focus(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(effect("focus", vec![("selector", Value::text(selector))]))
 }
 
+fn ws_open(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let url = text_arg(a, 0, "ws_open", span)?;
+    let to_msg = func_arg(a, 1, "ws_open", span)?;
+    Ok(effect("ws_open", vec![("url", Value::text(url)), ("to_msg", to_msg.clone())]))
+}
+
+fn ws_send(_: &mut Interp, a: &[Value], _: Span) -> Fallible<Value> {
+    // A text is sent as it is, any other value as JSON: like `ws.send` on the server.
+    let text = match &a[0] {
+        Value::Text(_) => a[0].clone(),
+        other => Value::text(&crate::json::to_json_text(other)),
+    };
+    Ok(effect("ws_send", vec![("text", text)]))
+}
+
+fn ws_close(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
+    Ok(effect("ws_close", vec![]))
+}
+
+/// What `update` gets from the socket of an island, through the function
+/// given to `ws_open`: `{type text code reason}`, where `type` is `:open`,
+/// `:message` or `:close`. `fields` is what the page tells (`{"type":
+/// "message", "text": "..."}`).
+pub fn socket_event(fields: &Value) -> Value {
+    let kind = field(fields, "type").map(|t| t.display()).unwrap_or_default();
+    let text = |k: &str| match field(fields, k) {
+        Some(Value::Text(t)) => Value::Text(t.clone()),
+        _ => Value::text(""),
+    };
+    let code = match field(fields, "code") {
+        Some(Value::Int(n)) => Value::Int(*n),
+        _ => Value::Int(0),
+    };
+    util::record(vec![("type", util::sym(&kind)), ("text", text("text")), ("code", code), ("reason", text("reason"))])
+}
+
 pub static EFFECTS: &[Builtin] = &[
     host!("with_effects", "with_effects(state effects)", 2, 2, with_effects,
         "What `init` or `update` returns to ask the browser for effects with the new state: `with_effects(s [after(1000 :tic)])`.",
@@ -107,6 +143,15 @@ pub static EFFECTS: &[Builtin] = &[
         "Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`.", "Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`."),
     host!("navigate", "navigate(url)", 1, 1, navigate, "Goes to another page.", "Va sur une autre page."),
     host!("focus", "focus(selector)", 1, 1, focus, "Puts the focus on an element of the page (`\"#nom\"`).", "Met le focus sur un élément de la page (`\"#nom\"`)."),
+    host!("ws_open", "ws_open(url to_message)", 2, 2, ws_open,
+        "Opens the island's WebSocket (`\"/chat/ada\"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first.",
+        "Ouvre le WebSocket de l'îlot (`\"/chat/ada\"`, ou une adresse `wss://` entière). Chaque événement arrive à `update` comme `to_message({type text code reason})`, où `type` vaut `:open`, `:message` ou `:close`. Une connexion qui tombe est rouverte, en attendant plus longtemps à chaque fois (1 s, 2 s, 4 s... jusqu'à 30 s). Un îlot a un socket : en ouvrir un autre ferme le premier."),
+    host!("ws_send", "ws_send(message)", 1, 1, ws_send,
+        "Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens.",
+        "Envoie un message sur le socket de l'îlot : un texte tel quel, toute autre valeur en JSON. Ce qui est envoyé avant l'ouverture du socket part à son ouverture."),
+    host!("ws_close", "ws_close()", 0, 0, ws_close,
+        "Closes the island's socket, for good: it is not opened again.",
+        "Ferme le socket de l'îlot, pour de bon : il n'est pas rouvert."),
 ];
 
 pub fn define(it: &mut Interp) {

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A request whose head was read: its bytes are copied once, and the method,
 /// the target and the headers are positions in them (no allocation each).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Request {
     pub head: Vec<u8>,
     pub method: (u32, u32),
@@ -335,6 +335,7 @@ pub fn reason(status: u16) -> &'static str {
         414 => "URI Too Long",
         415 => "Unsupported Media Type",
         422 => "Unprocessable Content",
+        426 => "Upgrade Required",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",

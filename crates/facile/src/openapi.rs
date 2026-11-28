@@ -327,6 +327,10 @@ fn document(app: &Value, info: Map<String, Json>, extras: &[Extra]) -> Result<Js
         if doc.is_some_and(|d| matches!(field(d, "hidden"), Some(Value::Bool(true)))) {
             continue;
         }
+        // A WebSocket route answers a handshake, not a request of the API.
+        if field(r, "handler").is_some_and(|h| field(h, "socket").is_some()) {
+            continue;
+        }
         let method = field(r, "method").and_then(name_of).unwrap_or_else(|| "get".into()).to_ascii_lowercase();
         let pattern = Pattern::parse(&field(r, "path").map(|p| p.display()).unwrap_or_default())?;
         let resource = field(r, "handler").filter(|h| field(h, "resource").is_some());
