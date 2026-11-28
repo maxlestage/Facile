@@ -102,7 +102,7 @@ facile doctor
 | `.env` | | the file exists and `.gitignore` does not list it |
 | the port | | it is taken (`--port`, then `PORT`, then `settings(app {port})`, then 3000) |
 
-Run it on the host with `FACILE_ENV=production` to check an application as production runs it: the key is then required, and what production refuses (the hasher of tests, for instance) stops the application from loading. Outside a project it only shows the versions.
+The database is opened as the server opens it (a folder or a file that does not exist yet is made), and asked one question; nothing else starts. Run it on the host with `FACILE_ENV=production` to check an application as production runs it: the key is then required, and what production refuses (the hasher of tests, for instance) stops the application from loading. Outside a project it only shows the versions.
 
 ## The database
 

@@ -102,7 +102,7 @@ facile doctor
 | `.env` | | le fichier existe et `.gitignore` ne le liste pas |
 | le port | | il est pris (`--port`, puis `PORT`, puis `settings(app {port})`, puis 3000) |
 
-Lancez-le chez l'hébergeur avec `FACILE_ENV=production` pour vérifier une application comme la production l'exécute : la clé est alors exigée, et ce que la production refuse (le hacheur des tests, par exemple) empêche l'application de se charger. Hors d'un projet, il ne montre que les versions.
+La base est ouverte comme le serveur l'ouvre (un dossier ou un fichier qui n'existe pas encore est créé), et reçoit une question ; rien d'autre ne démarre. Lancez-le chez l'hébergeur avec `FACILE_ENV=production` pour vérifier une application comme la production l'exécute : la clé est alors exigée, et ce que la production refuse (le hacheur des tests, par exemple) empêche l'application de se charger. Hors d'un projet, il ne montre que les versions.
 
 ## La base de données
 
