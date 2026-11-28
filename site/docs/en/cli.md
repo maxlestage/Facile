@@ -14,6 +14,8 @@
 
 Options: `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (the language of the messages; `settings(app {lang: "en"})` sets it for the application).
 
+`dev`, `serve`, `check` and `routes` first read the `.env` file of the application's folder, if there is one: `KEY=value` lines, `#` comments, an optional `export`, quotes. A variable the environment already has keeps its value.
+
 ## Reloading
 
-`facile dev` starts the server again as soon as a `.ry` file changes. If the application has an error, the message shows and `facile dev` waits for the next fix. Static files are read again at each request: a changed stylesheet shows by reloading the page.
+`facile dev` starts the server again as soon as a `.ry` file, or the `.env` file, changes. If the application has an error, the message shows and `facile dev` waits for the next fix. Static files are read again at each request: a changed stylesheet shows by reloading the page.

@@ -1,6 +1,6 @@
 # Deploying
 
-`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL`, and stops cleanly on `SIGTERM`.
+`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL`, and stops cleanly on `SIGTERM`. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
 
 ```sh
 facile serve my-app --port 8080 --workers 4
@@ -25,7 +25,9 @@ heroku addons:create heroku-postgresql:essential-0
 git push heroku main
 ```
 
-Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS and creates the tables at startup. Behind Heroku's router, `req.ip()` reads `X-Forwarded-For` and `mw.https()` redirects to HTTPS.
+Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS and creates the tables at startup. Behind Heroku's router, `req.ip()` and the rate limit read the address the router adds to `X-Forwarded-For` (Facile sees `DYNO`: nothing to set), and `mw.https()` redirects to HTTPS.
+
+Behind another proxy (Render, Fly.io, Cloudflare, Nginx), say where the visitor's address is: `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (see [Security](/en/docs/security)). Without it, every visitor has the proxy's address and shares one rate limit.
 
 With the Rust buildpack (`emk/rust`) instead of the container stack, Facile's repository shows the setup for its own site: `RustConfig` skips the default build and runs `heroku-build.sh`, which builds the `facile` command into `bin/`, and the `Procfile` serves the application:
 
@@ -42,11 +44,14 @@ web: exec bin/facile serve site
 
 | Variable | Effect |
 |---|---|
-| `PORT` | the port (3000 by default) |
+| `PORT` | the port (after `--port`; before `settings(app {port: ...})`, then 3000) |
 | `WEB_CONCURRENCY` | the number of workers (one per core by default) |
 | `DATABASE_URL` | the database: `memory://`, `sqlite://...`, `postgres://...` |
 | `FACILE_ENV` | `development` for detailed errors with `facile serve` |
+| `DYNO` | set by Heroku: the client's address is then read from its router |
 | `SITE_URL` | read by your application with `env("SITE_URL")` |
+
+A `.env` file next to `app.ry` gives these variables while you develop (`KEY=value` lines); a variable the environment already has wins over the file (see [Routes](/en/docs/routes)).
 
 ## Check before sending
 

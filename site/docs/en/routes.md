@@ -12,11 +12,21 @@ app("Shop")
   |> on_put("/cart/:id" replace)
   |> on_patch("/cart/:id" change)
   |> on_delete("/cart/:id" remove)
-  |> route(:options "/cart" options)
-  |> route(:any "/probe" probe)
+  |> on_head("/cart" weight)
+  |> on_options("/cart" methods)
+  |> on_any("/probe" probe)
 ```
 
-`on_get(app path handler)` is `route(app :get path handler)`. `:any` accepts every method. A `HEAD` request uses the `GET` route, without a body in the response.
+| Function | Answers |
+|---|---|
+| `on_get(app path handler)` | `GET`, and `HEAD` too (the same response, without its body) |
+| `on_post`, `on_put`, `on_patch`, `on_delete` | `POST`, `PUT`, `PATCH`, `DELETE` |
+| `on_head` | `HEAD`, with its own handler |
+| `on_options` | `OPTIONS` |
+| `on_any` | every method |
+| `route(app method path handler)` | the method given: `:get`, `:post`, `:put`, `:patch`, `:delete`, `:head`, `:options`, `:any` |
+
+`on_get(app path handler)` is `route(app :get path handler)`. Without a route of its own, an `OPTIONS` request on a known path is answered `204` with the `Allow` header: the methods the path takes.
 
 ## Path parameters
 
@@ -51,7 +61,36 @@ app("Shop")
   |> mount("/admin" admin)
 ```
 
-The routes of `admin` become `/admin` and `/admin/orders`, and only they go through its authentication.
+The routes of `admin` become `/admin` and `/admin/orders`, and only they go through its authentication: its middlewares guard `/admin` and everything below it (`/admin/...`), not `/administrators`. This is how a whole section of a site is put behind a password or a token.
+
+## Middlewares for one route
+
+Every `on_*` function, and `route`, takes a last argument: the middlewares of that route only. They are functions `fn(req next)` written in Rythme, or middlewares of `mw`, in a list (or one alone):
+
+```rythme
+fn only_admins(req next) = match req.cookie("role")
+  Some("admin") -> next(req)
+  _ -> problem(403 "admins only")
+end
+
+app("Shop")
+  |> on_get("/" home)
+  |> on_get("/stats" stats [only_admins])
+  |> on_post("/api/orders" create [mw.bearer(token) mw.rate_limit(30)])
+  |> on_post("/payments" pay [mw.idempotency()])
+```
+
+`/stats` goes through `only_admins`, the other routes do not. The middlewares of the application run first, then those of the route, in their order. Those of `mw` run before everything, as always, for the route the request is for: `POST /api/orders` asks for the token, `GET /api/orders` (another route) does not.
+
+There are three places for a middleware:
+
+| Where | Written | Runs for |
+|---|---|---|
+| The whole application | `middleware(app m)` | every route |
+| A group | `middleware(group m)`, then `mount(app "/prefix" group)` | the routes under the prefix |
+| One route | `on_get(app path handler [m])` | that route |
+
+`mw.logger()`, `mw.compress()`, `mw.request_id()`, `mw.timing()` and `mw.shield()` are switches of the whole application: Facile refuses them on one route and says where to put them.
 
 ## Static files
 
@@ -73,7 +112,7 @@ app("Site")
   |> on_error(failed)
 ```
 
-Without `not_found`, Facile answers a plain 404 page (or JSON when the client does not accept HTML). A method not planned on a known path gives `405` with the `Allow` header. During development, a runtime error shows Rythme's whole message; in production, a short page.
+Without `not_found`, Facile answers a plain 404 page (or JSON when the client does not accept HTML). A method not planned on a known path gives `405` with the `Allow` header (and `OPTIONS` gives `204` with the same header). During development, a runtime error shows Rythme's whole message; in production, a short page.
 
 ## At startup
 
@@ -84,3 +123,38 @@ app("Tasks") |> models([tasks]) |> on_start(fill)
 ```
 
 `on_start` is called **once**, before the workers start serving.
+
+## Settings
+
+```rythme
+app("Shop") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloudflare})
+```
+
+| Setting | Effect | Default |
+|---|---|---|
+| `port` | the port to listen on, when neither `--port` nor `PORT` says | `3000` |
+| `workers` | the number of worker threads, when neither `--workers` nor `WEB_CONCURRENCY` says | one per core |
+| `quiet` | `true`: no startup line, and no request log even with `mw.logger()` | `false` |
+| `client_ip` | where the client's address is read (see [Security](/en/docs/security)) | the connection; on Heroku, its router |
+| `cache` | `false`: no cache of pure responses | `true` |
+| `body_limit` | the largest body the server reads, in bytes | 8 MiB |
+| `lang` | the language of the pages and of Facile's messages | the system's |
+
+The port is chosen in this order: the `--port` option, the `PORT` variable, `settings(app {port: ...})`, then 3000. What the host sets always wins over what the application wrote.
+
+Your own settings are read with Rythme's `env(name)`, which gives `Some(text)` or `None`:
+
+```rythme
+site_name = unwrap_or(env("SITE_NAME") "My site")
+```
+
+While you develop, write them in a **`.env` file** next to `app.ry`: `facile dev`, `serve`, `check` and `routes` read it at startup.
+
+```sh
+# .env
+PORT=8080
+SITE_NAME="My shop"
+export API_TOKEN='0123456789abcdef0123'
+```
+
+One `KEY=value` per line; `#` starts a comment; `export` is allowed; values may be between quotes. A variable the environment already has **keeps its value**: in production the host's settings count, not the file. `facile new` puts `.env` in `.gitignore`: keep secrets out of Git.

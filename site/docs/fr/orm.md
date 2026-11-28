@@ -105,7 +105,7 @@ db.delete_where(taches |> where(:statut "fermee"))      # le nombre de lignes
 db.validate(taches {titre: "x"})                        # vérifie sans écrire
 ```
 
-Chaque écriture est vérifiée par les règles des champs ; un champ inconnu est refusé ; une valeur `unique` déjà prise donne `422`.
+Chaque écriture est vérifiée par les règles des champs : un enregistrement qu'elles refusent donne `Err({status: 422 ...})`, un champ inconnu aussi ; une valeur `unique` qu'une autre ligne a déjà donne `Err({status: 409 ...})`, avec le champ dans `fields` tout de même.
 
 ## Transactions
 
@@ -136,11 +136,19 @@ app("API") |> resource("/api/taches" taches)
 
 | Requête | Effet |
 |---|---|
-| `GET /api/taches` | la liste ; `?fait=false` filtre, `?q=lait` cherche, `?order=-id` trie, `?limit=10&offset=20`, ou `?page=2&per_page=10` |
-| `POST /api/taches` | crée (JSON ou formulaire) : `201`, ou `422` avec les erreurs |
-| `GET /api/taches/:id` | une ligne, ou `404` |
+| `GET /api/taches` | la liste ; `?fait=false` filtre, `?q=lait` cherche, `?order=-id` trie, `?limit=10&offset=20`, ou `?page=2&per_page=10` ; le nombre de lignes avant `limit` et `offset` est dans l'en-tête `X-Total-Count` |
+| `POST /api/taches` | crée (JSON ou formulaire) : `201` et la ligne |
+| `GET /api/taches/:id` | une ligne |
 | `PUT /api/taches/:id` | remplace tous les champs |
 | `PATCH /api/taches/:id` | change les champs donnés |
-| `DELETE /api/taches/:id` | `204`, ou `404` |
+| `DELETE /api/taches/:id` | `204` |
 
-`resource(app chemin modele [:list :show])` ne garde que certaines actions. Les middlewares de l'application s'appliquent aussi à ces routes.
+| Quand | Statut | Corps |
+|---|---|---|
+| le corps n'est pas un objet JSON (ni un formulaire) | `400` | `{"error": "le corps doit être un objet JSON"}` |
+| aucune ligne n'a cet `id` | `404` | `{"error": "not found"}` |
+| une valeur `unique` est déjà prise | `409` | `{"status": 409, "error": "courriel est déjà pris", "fields": {"courriel": "est déjà pris"}}` |
+| les règles des champs refusent la ligne | `422` | `{"status": 422, "error": "...", "fields": {"titre": "est obligatoire"}}` |
+| la méthode n'a pas d'action (`resource(app chemin modele [:list :show])`) | `405` | avec l'en-tête `Allow` |
+
+`resource(app chemin modele [:list :show])` ne garde que certaines actions. Les middlewares de l'application s'appliquent aussi à ces routes ; pour garder une API, montez-la : `mount(app "/api" api)` avec `middleware(api mw.bearer(jeton))`.

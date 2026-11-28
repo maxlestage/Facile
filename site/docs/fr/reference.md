@@ -7,13 +7,16 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | Fonction | Effet |
 |---|---|
 | `app(name)` | Une nouvelle application web, encore sans routes. Le fichier se termine par l'application à servir. |
-| `route(app method path handler)` | L'application avec une route de plus : `route(app :get "/taches/:id" detail)`. Le handler reçoit la requête. |
-| `on_get(app path handler)` | `route(app :get chemin handler)`. |
-| `on_post(app path handler)` | `route(app :post chemin handler)`. |
-| `on_put(app path handler)` | `route(app :put chemin handler)`. |
-| `on_patch(app path handler)` | `route(app :patch chemin handler)`. |
-| `on_delete(app path handler)` | `route(app :delete chemin handler)`. |
-| `middleware(app middleware)` | L'application avec un middleware autour de chaque route : une fonction `fn(req next)`, ou l'un de `mw`. |
+| `route(app method path handler middlewares)` | L'application avec une route de plus : `route(app :get "/taches/:id" detail)`. Le handler reçoit la requête. En option : des middlewares pour cette route seulement (`[admins_seulement mw.bearer(jeton)]`). |
+| `on_get(app path handler middlewares)` | `route(app :get chemin handler)`. En option : des middlewares pour cette route seulement. |
+| `on_post(app path handler middlewares)` | `route(app :post chemin handler)`. |
+| `on_put(app path handler middlewares)` | `route(app :put chemin handler)`. |
+| `on_patch(app path handler middlewares)` | `route(app :patch chemin handler)`. |
+| `on_delete(app path handler middlewares)` | `route(app :delete chemin handler)`. |
+| `on_head(app path handler middlewares)` | `route(app :head chemin handler)` : sa propre réponse à `HEAD` (sans elle, `HEAD` prend la route `GET`). |
+| `on_options(app path handler middlewares)` | `route(app :options chemin handler)`. |
+| `on_any(app path handler middlewares)` | `route(app :any chemin handler)` : toutes les méthodes. |
+| `middleware(app middleware)` | L'application avec un middleware autour de chaque route : une fonction `fn(req next)`, ou l'un de `mw`. Pour une seule route, donnez-le à la route ; pour un groupe, à une application placée sous un préfixe par `mount`. |
 | `mount(app prefix other_app)` | Les routes d'une autre application sous un préfixe, avec ses middlewares : `mount(app "/admin" admin)`. |
 | `assets(app prefix folder)` | Sert les fichiers d'un dossier : `assets(app "/static" "public")`, avec gzip, ETag et en-têtes de cache. |
 | `models(app models)` | Les modèles dont le serveur crée ou complète les tables au démarrage. |
@@ -21,7 +24,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `not_found(app handler)` | Le handler des chemins sans route (une page 404). |
 | `on_error(app handler)` | Le handler appelé avec la requête et le message d'erreur quand un handler échoue. |
 | `on_start(app function)` | Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). |
-| `settings(app settings)` | Des réglages : `{cache: false}`, `{body_limit: 1000000}`, `{workers: 4}`, `{lang: "fr"}`. |
+| `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`. |
 | `database(app url)` | La base de données : `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` l'emporte s'il est défini. |
 
 ## Requête
@@ -33,7 +36,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `req.body()` | Le corps de la requête, en texte. |
 | `req.json()` | Le corps lu comme du JSON : `Ok(valeur)` ou `Err(message)`. |
 | `req.form()` | Les champs d'un formulaire envoyé par le navigateur, en enregistrement. |
-| `req.ip()` | L'adresse du client (la première de X-Forwarded-For derrière un proxy). |
+| `req.ip()` | L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :heroku})` le nomme. |
 
 ## Réponses
 
@@ -42,10 +45,10 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `html(content status)` | Une réponse HTML, à partir d'un texte ou d'une vue. |
 | `json(value status)` | Une réponse JSON : les enregistrements sont des objets, les listes des tableaux. |
 | `status(response code)` | La réponse avec un autre statut : `"Introuvable" \|> status(404)`. |
-| `redirect(url code)` | Une redirection (303 See Other sauf si donné : 301, 302, 307, 308). |
+| `redirect(url code)` | Une redirection : 303 See Other (après un formulaire) sauf si donné : 301 (déplacé pour de bon), 302, 307 et 308 (la méthode et le corps sont gardés). |
 | `with_header(response name value)` | La réponse avec un en-tête. |
-| `with_cookie(response name value options)` | La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}`. |
-| `send_file(path)` | Le contenu d'un fichier, avec son type. |
+| `with_cookie(response name value options)` | La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime. |
+| `send_file(path options)` | Le contenu d'un fichier, avec son type. `{download: "facture.pdf"}` demande au navigateur de l'enregistrer sous ce nom. |
 | `no_content()` | Une réponse vide (204). |
 | `problem(status detail)` | Une erreur JSON : `problem(422 "le titre manque")` donne `{"error": "le titre manque"}`. |
 
@@ -66,8 +69,8 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `mw.compress()` | Gzip pour les textes, le JSON, le SVG et le WebAssembly quand le navigateur l'accepte (calculé une fois pour les réponses en cache). |
 | `mw.request_id()` | Un `X-Request-Id` sur chaque réponse (celui reçu, ou un nouveau). |
 | `mw.timing()` | Un en-tête `Server-Timing` : le temps passé sur la requête, affiché par les outils des navigateurs. |
-| `mw.basic_auth(user password)` | L'authentification HTTP Basic (comparée en temps constant). |
-| `mw.bearer(token)` | Exige `Authorization: Bearer <jeton>` (comparé en temps constant). |
+| `mw.basic_auth(user password)` | L'authentification HTTP Basic (comparée en temps constant). Pour une partie du site : donnez-la à une route, ou à une application placée sous un préfixe par `mount`. |
+| `mw.bearer(token)` | Exige `Authorization: Bearer <jeton>` (comparé en temps constant). Pour une partie du site : donnez-le à une route, ou à une application placée sous un préfixe par `mount`. |
 | `mw.body_limit(bytes)` | Refuse les corps plus grands que cela (413). |
 | `mw.headers(headers)` | Des en-têtes ajoutés à chaque réponse : `mw.headers({"x-powered-by": "Facile"})`. |
 | `mw.cache_control(value)` | Un en-tête `Cache-Control` sur chaque réponse. |
@@ -75,7 +78,8 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `mw.waf()` | Un pare-feu applicatif : refuse les injections SQL, le XSS, la remontée de dossiers, Log4Shell et les injections de commandes dans les chemins et les requêtes (403). |
 | `mw.block_bots()` | Refuse les robots d'attaque et les chemins qu'ils sondent (`/.env`, `/wp-admin`...). |
 | `mw.csrf()` | Refuse les requêtes POST, PUT, PATCH et DELETE envoyées par un autre site (Origin et Sec-Fetch-Site vérifiés). |
-| `mw.shield()` | Toutes les protections d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes par minute, compression, identifiants de requête. |
+| `mw.idempotency(options)` | Un POST ou PATCH portant un en-tête `Idempotency-Key` ne s'exécute qu'une fois : renvoyé, il reçoit la première réponse, marquée `Idempotent-Replayed: true`. Gardée 24 heures (`{ttl: secondes}`), partagée par les workers. La même clé avec une autre requête : 422 ; pendant que la première s'exécute : 409. |
+| `mw.shield(options)` | Toutes les protections d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes par minute, compression, identifiants de requête. Options : `{preset: :strict}` (HTTPS, bannissements automatiques, limites et en-têtes plus stricts) ou `{preset: :api}` (JSON seulement, sans CSRF), `{without: [:block_bots]}`, `{rate_limit: 600}`, `{body_limit: 1000000}`, `{csp: "..."}`, `{log: true}` (une ligne par requête refusée). |
 
 ## Pages et vues
 
@@ -139,9 +143,9 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.min(query field)` | La plus petite valeur : `Some(x)` ou `None`. |
 | `db.max(query field)` | La plus grande valeur : `Some(x)` ou `None`. |
 | `db.count_by(query field)` | Combien de lignes pour chaque valeur d'un champ, en Dict. |
-| `db.insert(model record)` | Ajoute une ligne, vérifiée par les règles des champs : `Ok(enregistrement avec son id)` ou `Err({status: 422 error fields})`. |
+| `db.insert(model record)` | Ajoute une ligne, vérifiée par les règles des champs : `Ok(enregistrement avec son id)` ou `Err({status: 422 error fields})` (statut 409 quand une valeur unique est déjà prise). |
 | `db.insert_all(model records)` | Ajoute plusieurs lignes, toutes ou aucune : `Ok(enregistrements)` ou la première `Err`. |
-| `db.update(model id changes)` | Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422, ...})`. |
+| `db.update(model id changes)` | Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422, ...})` (409 pour une valeur unique déjà prise). |
 | `db.save(model record)` | Insère un enregistrement sans id, met à jour un enregistrement qui en a un. |
 | `db.update_where(query changes)` | Change toutes les lignes d'une requête : `Ok(nombre de lignes)`. |
 | `db.delete(model id)` | Supprime une ligne : si elle existait. |

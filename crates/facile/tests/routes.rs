@@ -360,7 +360,7 @@ fn mistakes_are_told_when_the_application_loads() {
 
 fn facile(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_facile"));
-    c.current_dir(dir).env_remove("PORT").env_remove("FACILE_TEST_MOT").env("WEB_CONCURRENCY", "1");
+    c.current_dir(dir).env_remove("PORT").env_remove("DYNO").env_remove("FACILE_TEST_MOT").env("WEB_CONCURRENCY", "1");
     c
 }
 
@@ -370,10 +370,15 @@ fn free_port() -> u16 {
 
 /// `GET path` on a server of this machine, waiting for it to listen: the status and the body.
 fn fetch(port: u16, path: &str) -> Option<(u16, String)> {
+    fetch_with(port, path, "")
+}
+
+/// Like `fetch`, with more header lines (each ended by `\r\n`).
+fn fetch_with(port: u16, path: &str, headers: &str) -> Option<(u16, String)> {
     let until = Instant::now() + Duration::from_secs(20);
     loop {
         if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
-            s.write_all(format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n").as_bytes()).ok()?;
+            s.write_all(format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n{headers}\r\n").as_bytes()).ok()?;
             let mut text = String::new();
             s.read_to_string(&mut text).ok()?;
             let (status, _, body) = parse_response(text.as_bytes());
@@ -389,10 +394,14 @@ fn fetch(port: u16, path: &str) -> Option<(u16, String)> {
 /// Serves the folder with these arguments and variables, asks for `/` on
 /// `port`, stops the server: the answer, and what the server printed.
 fn served(dir: &Path, args: &[&str], env: &[(&str, &str)], port: u16) -> (Option<(u16, String)>, String) {
+    served_with(dir, args, env, port, "")
+}
+
+fn served_with(dir: &Path, args: &[&str], env: &[(&str, &str)], port: u16, headers: &str) -> (Option<(u16, String)>, String) {
     let mut c = facile(dir);
     c.arg("serve").args(args).envs(env.iter().copied()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = c.spawn().unwrap();
-    let answer = fetch(port, "/");
+    let answer = fetch_with(port, "/", headers);
     // SIGTERM: the server stops by itself, and what it printed is whole.
     unsafe { kill(child.id() as i32, 15) };
     let mut printed = String::new();
@@ -458,5 +467,108 @@ fn a_quiet_application_prints_nothing() {
     let (answer, printed) = served(&dir, &[], &[], port);
     assert_eq!(answer.map(|a| a.0), Some(200));
     assert_eq!(printed, "");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ----- the client's address ----------------------------------------------
+
+/// An application that tells the client's address and counts two requests
+/// a minute for each, with `client_ip` set as given (or not at all).
+fn address_app(name: &str, client_ip: Option<&str>) -> PathBuf {
+    let setting = client_ip.map(|c| format!(" |> settings({{client_ip: {c}}})")).unwrap_or_default();
+    let app = format!("fn adresse(req) = req.ip()\n\napp(\"Adresses\") |> on_get(\"/\" adresse) |> middleware(mw.rate_limit(2)){setting}\n");
+    folder(&format!("address-{name}"), &[("app.ry", &app)])
+}
+
+/// The address the application sees for a request from `peer` with these headers.
+fn seen(rt: &mut Runtime, peer: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    let mut req = request("GET", "/", headers, "");
+    req.peer = Some(peer.parse().unwrap());
+    let (status, _, body) = parse_response(&rt.respond(&req));
+    (status, body)
+}
+
+fn with_folder(dir: PathBuf, f: impl FnOnce(&mut Runtime) + Send + 'static) {
+    global();
+    let entry = dir.join("app.ry");
+    std::thread::Builder::new()
+        .stack_size(facile::STACK_SIZE)
+        .spawn(move || {
+            runtime::prepare_thread();
+            let mut rt = Runtime::load(&entry, false).expect("the application loads");
+            rt.start(true).expect("it starts");
+            f(&mut rt);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_address_of_the_connection_unless_a_proxy_is_named() {
+    // Nothing said (and not on Heroku): the connection. What a client writes in a header is not read.
+    for (name, setting) in [("default", None), ("direct", Some(":direct"))] {
+        with_folder(address_app(name, setting), |rt| {
+            let forged = [("x-forwarded-for", "6.6.6.6"), ("cf-connecting-ip", "6.6.6.6"), ("x-real-ip", "6.6.6.6")];
+            assert_eq!(seen(rt, "203.0.113.1", &forged), (200, "203.0.113.1".into()));
+            // Never kept: the next client is told its own address.
+            assert_eq!(seen(rt, "203.0.113.2", &[]), (200, "203.0.113.2".into()));
+            assert_eq!(seen(rt, "2001:db8::2", &[]), (200, "2001:db8::2".into()));
+            // The limit counts the real address, whatever the header says.
+            assert_eq!(seen(rt, "203.0.113.1", &[("x-forwarded-for", "7.7.7.7")]).0, 200);
+            assert_eq!(seen(rt, "203.0.113.1", &[("x-forwarded-for", "8.8.8.8")]).0, 429);
+            assert_eq!(seen(rt, "203.0.113.2", &[]).0, 200);
+        });
+    }
+}
+
+#[test]
+fn the_address_a_proxy_gives() {
+    // Behind a proxy that adds to `X-Forwarded-For`: the last address is its word.
+    for (name, setting) in [("forwarded", ":forwarded"), ("heroku", ":heroku")] {
+        with_folder(address_app(name, Some(setting)), |rt| {
+            let proxy = "10.1.2.3";
+            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "203.0.113.1")]), (200, "203.0.113.1".into()));
+            // An address written by the client comes first: it is not believed.
+            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "6.6.6.6, 203.0.113.1")]), (200, "203.0.113.1".into()));
+            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "7.7.7.7, 203.0.113.1")]).0, 429);
+            // Another visitor behind the same proxy has its own count.
+            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "6.6.6.6, 203.0.113.2")]), (200, "203.0.113.2".into()));
+            // Without the header: the connection.
+            assert_eq!(seen(rt, "203.0.113.3", &[("cf-connecting-ip", "6.6.6.6")]), (200, "203.0.113.3".into()));
+        });
+    }
+    // A header with one address, set by the platform.
+    for (name, setting, header) in [
+        ("cloudflare", ":cloudflare", "cf-connecting-ip"),
+        ("fly", ":fly", "fly-client-ip"),
+        ("real-ip", "\"X-Real-IP\"", "x-real-ip"),
+    ] {
+        with_folder(address_app(name, Some(setting)), move |rt| {
+            let proxy = "10.1.2.3";
+            assert_eq!(seen(rt, proxy, &[(header, "203.0.113.1"), ("x-forwarded-for", "6.6.6.6")]), (200, "203.0.113.1".into()));
+            assert_eq!(seen(rt, proxy, &[(header, "203.0.113.1")]).0, 200);
+            assert_eq!(seen(rt, proxy, &[(header, "203.0.113.1")]).0, 429);
+            assert_eq!(seen(rt, proxy, &[(header, "203.0.113.2")]), (200, "203.0.113.2".into()));
+            // Missing, or not an address: the connection.
+            assert_eq!(seen(rt, "203.0.113.4", &[("x-forwarded-for", "6.6.6.6")]), (200, "203.0.113.4".into()));
+            assert_eq!(seen(rt, "203.0.113.5", &[(header, "<script>")]), (200, "203.0.113.5".into()));
+        });
+    }
+}
+
+#[test]
+fn on_heroku_the_router_gives_the_address() {
+    // `DYNO` is set on Heroku: without `client_ip`, the address its router adds is read.
+    let port = free_port();
+    let dir = address_app("dyno", None);
+    let forwarded = "x-forwarded-for: 6.6.6.6, 203.0.113.9\r\n";
+    let port_text = port.to_string();
+    let (answer, _) = served_with(&dir, &[], &[("PORT", &port_text), ("DYNO", "web.1")], port, forwarded);
+    assert_eq!(answer, Some((200, "203.0.113.9".into())));
+    // Elsewhere, the same request is seen from where it really comes.
+    let (answer, _) = served_with(&dir, &[], &[("PORT", &port_text)], port, forwarded);
+    assert_eq!(answer, Some((200, "127.0.0.1".into())));
     let _ = std::fs::remove_dir_all(&dir);
 }

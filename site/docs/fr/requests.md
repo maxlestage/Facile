@@ -17,7 +17,7 @@ Et des fonctions pour lire le reste :
 fn info(req) = {
   agent: req.header("user-agent")        # Some(texte) ou None
   theme: req.cookie("theme")             # Some(texte) ou None
-  ip: req.ip()                           # la première de X-Forwarded-For derrière un proxy
+  ip: req.ip()                           # l'adresse du client
 }
 
 fn creer(req) = match req.json()          # Ok(valeur) ou Err(message)
@@ -32,6 +32,8 @@ end
 ```
 
 `req.body()` donne le corps en texte. Le JSON est lu directement en valeurs Rythme : les objets deviennent des enregistrements, `null` devient `None`.
+
+`req.ip()` est l'adresse de la connexion. Derrière un proxy, c'est celle du proxy : nommez le proxy avec `settings(app {client_ip: :heroku})` (ou `:forwarded`, `:cloudflare`, `:fly`) et `req.ip()` est celle du visiteur, lue dans l'en-tête que ce proxy pose. Sur Heroku, c'est fait pour vous. Voir [Sécurité](/docs/security).
 
 ## Ce que renvoie un handler
 
@@ -65,6 +67,7 @@ json({ok: true} 201)                        # du JSON, avec un statut
 "Introuvable" |> status(404)                 # n'importe quelle réponse, autre statut
 redirect("/connexion")                       # 303 See Other (301, 302, 307, 308 possibles)
 send_file("rapports/mars.pdf")               # un fichier, avec son type
+send_file("fichiers/facture-42.pdf" {download: "facture.pdf"})   # enregistré par le navigateur sous ce nom
 no_content()                                 # 204
 problem(422 "le titre manque")              # {"error": "le titre manque"} et 422
 
@@ -73,7 +76,27 @@ json(produits)
   |> with_cookie("vu" "oui" {max_age: 86400 same_site: "lax"})
 ```
 
-`with_cookie` pose `HttpOnly` et `SameSite=Lax` par défaut, et `Secure` en production. Un en-tête ne peut pas contenir de retour à la ligne : Facile le refuse.
+`with_cookie` pose `HttpOnly` et `SameSite=Lax` par défaut, et `Secure` en production ; `with_cookie(res "session" "" {max_age: 0})` supprime un cookie. Un en-tête ne peut pas contenir de retour à la ligne : Facile le refuse.
+
+| Réponse | S'écrit |
+|---|---|
+| du texte, avec un statut | `"en attente" \|> status(202)` |
+| du JSON | un enregistrement ou une liste, ou `json(valeur 201)` |
+| du HTML | une vue, `page(...)`, ou `html(texte)` |
+| seulement un statut | `no_content()`, `"" \|> status(202)` |
+| une erreur | `problem(422 "le titre manque")`, `Err(:forbidden)` |
+| une redirection | `redirect(url)`, `redirect(url 301)` |
+| un fichier | `send_file(chemin)` |
+| un téléchargement | `send_file(chemin {download: "nom.pdf"})` |
+| un en-tête, un cookie | `with_header(res nom valeur)`, `with_cookie(res nom valeur options)` |
+
+| Redirection | Statut | Quand |
+|---|---|---|
+| `redirect(url)` | `303 See Other` | après un formulaire |
+| `redirect(url 302)` | `302 Found` | une redirection temporaire |
+| `redirect(url 307)` | `307 Temporary Redirect` | temporaire, la méthode et le corps sont gardés |
+| `redirect(url 301)` | `301 Moved Permanently` | une page déplacée pour de bon |
+| `redirect(url 308)` | `308 Permanent Redirect` | pour de bon, la méthode et le corps sont gardés |
 
 ## Le cache de la pureté
 

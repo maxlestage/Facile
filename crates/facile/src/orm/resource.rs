@@ -74,7 +74,10 @@ fn body_record(it: &mut Interp, req: &Value, span: Span) -> Fallible<Result<Reco
         _ => Ok(Err(respond::response_value(
             400,
             vec![("content-type".into(), "application/json".into())],
-            "{\"error\":\"the body must be a JSON object\"}",
+            &facile_core::json::to_json_text(&util::record(vec![(
+                "error",
+                Value::text(&tr("the body must be a JSON object", "le corps doit être un objet JSON")),
+            )])),
         ))),
     }
 }

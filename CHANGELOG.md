@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+Routes, requests, settings and security, to do what Paquets does:
+
+- **Every method has its shortcut**: `on_head`, `on_options` and `on_any`
+  next to `on_get`... An `OPTIONS` request on a known path without a route
+  of its own is answered `204` with `Allow`. A route that answers `HEAD`
+  itself no longer takes, nor leaves, the kept response of the `GET` route.
+- **Middlewares for one route**: a last argument on `route` and on every
+  `on_*`, a list of functions `fn(req next)` and of middlewares of `mw`:
+  `on_get(app "/stats" stats [only_admins])`,
+  `on_post(app "/api/orders" create [mw.bearer(token) mw.rate_limit(30)])`.
+  Those of `mw` run before the cache, for the route found for the request.
+  `mount` does the same for a group, and its middlewares now guard the
+  prefix and what is below it (`/admin`, `/admin/...`), no longer every path
+  that starts with the same letters (`/administrators`).
+- **Settings**: `settings(app {port: 8080})` (after `--port` and `PORT`),
+  `{quiet: true}` (no startup line, no request log), `{client_ip: ...}`.
+  The settings Facile reads are checked when they are written. A **`.env`
+  file** next to `app.ry` is read by `dev`, `serve`, `check` and `routes`
+  (`KEY=value`, comments, `export`, quotes); the environment wins over it,
+  and `facile dev` reloads when it changes.
+- **The client's address**, changed for safety: `req.ip()` and the rate
+  limits used to read the first address of `X-Forwarded-For`, which any
+  client can write. They now use the address of the connection, unless the
+  application names its proxy: `settings(app {client_ip: :forwarded})` or
+  `:heroku` (the last address of `X-Forwarded-For`, the one the proxy
+  added), `:cloudflare`, `:fly`, or a header's name (`"x-real-ip"`). On
+  Heroku (`DYNO` is set) the router's address is read without any setting.
+  **Behind another proxy, set `client_ip`**, or every visitor has the
+  proxy's address.
+- **`mw.idempotency(options)`**: a `POST` or `PATCH` carrying an
+  `Idempotency-Key` header runs once; sent again it gets the first answer,
+  marked `Idempotent-Replayed: true`, for 24 hours (`{ttl: seconds}`). The
+  same key with another request: `422`; while the first one runs: `409`.
+  Kept in memory within bounds, shared by the workers.
+- **`mw.shield(options)`**: `{preset: :strict}` (HTTPS, automatic bans,
+  150 requests a minute, bodies of 1 MiB that are JSON or forms, the
+  firewall on the headers too, stricter headers, `SameSite=Strict` cookies)
+  and `{preset: :api}` (no CSRF, JSON only, a policy that allows nothing,
+  `no-store`); `{without: [:block_bots]}`, `{rate_limit: 600}`,
+  `{body_limit: 1000000}`, `{csp: "..."}`, and `{log: true}` for a line per
+  refused request (protection, request, status, client address).
+  `mw.shield()` without options is unchanged.
+- **Rate limits are counted by all the workers together**: each worker
+  used to count its own window, so the real limit was the one written times
+  the number of workers.
+- **`resource`** sends the number of rows in `X-Total-Count` on its lists,
+  and answers `409` (it was `422`) when a `unique` value is already taken:
+  `db.insert` and `db.update` give `Err({status: 409 ...})` for it.
+- **Responses**: `send_file(path {download: "invoice.pdf"})` asks the
+  browser to save the file under a name; the documentation lists every
+  kind of response, the five redirections, and how a cookie is deleted.
+- Mounted security headers (`mw.security_headers` in a group or on a route)
+  are now the whole set, like those of the application.
+
 In step with Rythme, which takes the simplicity of REBOL (`read` for a file
 or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
 

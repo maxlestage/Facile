@@ -7,13 +7,16 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | Function | Effect |
 |---|---|
 | `app(name)` | A new web application, without routes yet. The file ends with the application to serve. |
-| `route(app method path handler)` | The application with one more route: `route(app :get "/taches/:id" detail)`. The handler gets the request. |
-| `on_get(app path handler)` | `route(app :get path handler)`. |
-| `on_post(app path handler)` | `route(app :post path handler)`. |
-| `on_put(app path handler)` | `route(app :put path handler)`. |
-| `on_patch(app path handler)` | `route(app :patch path handler)`. |
-| `on_delete(app path handler)` | `route(app :delete path handler)`. |
-| `middleware(app middleware)` | The application with a middleware around every route: a function `fn(req next)`, or one of `mw`. |
+| `route(app method path handler middlewares)` | The application with one more route: `route(app :get "/taches/:id" detail)`. The handler gets the request. Optional: middlewares for this route only (`[only_admins mw.bearer(token)]`). |
+| `on_get(app path handler middlewares)` | `route(app :get path handler)`. Optional: middlewares for this route only. |
+| `on_post(app path handler middlewares)` | `route(app :post path handler)`. |
+| `on_put(app path handler middlewares)` | `route(app :put path handler)`. |
+| `on_patch(app path handler middlewares)` | `route(app :patch path handler)`. |
+| `on_delete(app path handler middlewares)` | `route(app :delete path handler)`. |
+| `on_head(app path handler middlewares)` | `route(app :head path handler)`: its own answer to `HEAD` (without one, `HEAD` uses the `GET` route). |
+| `on_options(app path handler middlewares)` | `route(app :options path handler)`. |
+| `on_any(app path handler middlewares)` | `route(app :any path handler)`: every method. |
+| `middleware(app middleware)` | The application with a middleware around every route: a function `fn(req next)`, or one of `mw`. For one route, give it to the route; for a group, to an application put under a prefix by `mount`. |
 | `mount(app prefix other_app)` | The routes of another application under a prefix, with its middlewares: `mount(app "/admin" admin)`. |
 | `assets(app prefix folder)` | Serves the files of a folder: `assets(app "/static" "public")`, with gzip, ETag and cache headers. |
 | `models(app models)` | The models whose tables the server creates or completes when it starts. |
@@ -21,7 +24,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `not_found(app handler)` | The handler for paths without a route (a 404 page). |
 | `on_error(app handler)` | The handler called with the request and the error message when a handler fails. |
 | `on_start(app function)` | A function called once when the server starts (to fill a database, say). |
-| `settings(app settings)` | Settings: `{cache: false}`, `{body_limit: 1000000}`, `{workers: 4}`, `{lang: "fr"}`. |
+| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`. |
 | `database(app url)` | The database: `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` wins when it is set. |
 
 ## Request
@@ -33,7 +36,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `req.body()` | The body of the request, as text. |
 | `req.json()` | The body read as JSON: `Ok(value)` or `Err(message)`. |
 | `req.form()` | The fields of a form sent by the browser, as a record. |
-| `req.ip()` | The client's address (the first of X-Forwarded-For behind a proxy). |
+| `req.ip()` | The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :heroku})` names it. |
 
 ## Responses
 
@@ -42,10 +45,10 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `html(content status)` | An HTML response, from a text or a view. |
 | `json(value status)` | A JSON response: records are objects, lists arrays. |
 | `status(response code)` | The response with another status: `"Introuvable" \|> status(404)`. |
-| `redirect(url code)` | A redirection (303 See Other unless given: 301, 302, 307, 308). |
+| `redirect(url code)` | A redirection: 303 See Other (after a form) unless given: 301 (moved for good), 302, 307 and 308 (the method and the body are kept). |
 | `with_header(response name value)` | The response with a header. |
-| `with_cookie(response name value options)` | The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`. |
-| `send_file(path)` | The content of a file, with its media type. |
+| `with_cookie(response name value options)` | The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it. |
+| `send_file(path options)` | The content of a file, with its media type. `{download: "invoice.pdf"}` asks the browser to save it under that name. |
 | `no_content()` | An empty response (204). |
 | `problem(status detail)` | A JSON error: `problem(422 "le titre manque")` gives `{"error": "le titre manque"}`. |
 
@@ -66,8 +69,8 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `mw.compress()` | Gzip for texts, JSON, SVG and WebAssembly when the browser accepts it (computed once for cached responses). |
 | `mw.request_id()` | An `X-Request-Id` on every response (the one received, or a new one). |
 | `mw.timing()` | A `Server-Timing` header: the time spent on the request, shown by the browsers' tools. |
-| `mw.basic_auth(user password)` | HTTP Basic authentication (compared in constant time). |
-| `mw.bearer(token)` | Requires `Authorization: Bearer <token>` (compared in constant time). |
+| `mw.basic_auth(user password)` | HTTP Basic authentication (compared in constant time). For part of a site: give it to a route, or to an application put under a prefix by `mount`. |
+| `mw.bearer(token)` | Requires `Authorization: Bearer <token>` (compared in constant time). For part of a site: give it to a route, or to an application put under a prefix by `mount`. |
 | `mw.body_limit(bytes)` | Refuses bodies larger than this (413). |
 | `mw.headers(headers)` | Headers added to every response: `mw.headers({"x-powered-by": "Facile"})`. |
 | `mw.cache_control(value)` | A `Cache-Control` header on every response. |
@@ -75,7 +78,8 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `mw.waf()` | A web application firewall: refuses SQL injections, XSS, path traversal, Log4Shell and command injections in paths and queries (403). |
 | `mw.block_bots()` | Refuses attack robots and the paths they probe (`/.env`, `/wp-admin`...). |
 | `mw.csrf()` | Refuses POST, PUT, PATCH and DELETE requests sent by another site (Origin and Sec-Fetch-Site checked). |
-| `mw.shield()` | All the protections at once: WAF, robots, security headers, CSRF, 300 requests a minute, compression, request ids. |
+| `mw.idempotency(options)` | A POST or PATCH carrying an `Idempotency-Key` header runs once: sent again, it gets the first answer, marked `Idempotent-Replayed: true`. Kept 24 hours (`{ttl: seconds}`), shared by the workers. The same key with another request: 422; while the first one runs: 409. |
+| `mw.shield(options)` | All the protections at once: WAF, robots, security headers, CSRF, 300 requests a minute, compression, request ids. Options: `{preset: :strict}` (HTTPS, automatic bans, tighter limits and headers) or `{preset: :api}` (JSON only, no CSRF), `{without: [:block_bots]}`, `{rate_limit: 600}`, `{body_limit: 1000000}`, `{csp: "..."}`, `{log: true}` (a line per refused request). |
 
 ## Pages and views
 
@@ -139,9 +143,9 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.min(query field)` | The smallest value: `Some(x)` or `None`. |
 | `db.max(query field)` | The largest value: `Some(x)` or `None`. |
 | `db.count_by(query field)` | How many rows for each value of a field, as a Dict. |
-| `db.insert(model record)` | Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})`. |
+| `db.insert(model record)` | Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})` (status 409 when a unique value is already taken). |
 | `db.insert_all(model records)` | Adds several rows, all or none: `Ok(records)` or the first `Err`. |
-| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422, ...})`. |
+| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422, ...})` (409 for a unique value already taken). |
 | `db.save(model record)` | Inserts a record without id, updates a record with one. |
 | `db.update_where(query changes)` | Changes every row of a query: `Ok(number of rows)`. |
 | `db.delete(model id)` | Deletes a row: whether it existed. |

@@ -105,7 +105,7 @@ db.delete_where(tasks |> where(:status "closed"))       # the number of rows
 db.validate(tasks {title: "x"})                         # checks without writing
 ```
 
-Every write is checked by the rules of the fields; an unknown field is refused; a `unique` value already taken gives `422`.
+Every write is checked by the rules of the fields: a record they refuse gives `Err({status: 422 ...})`, an unknown field too; a `unique` value another row already has gives `Err({status: 409 ...})`, with the field in `fields` all the same.
 
 ## Transactions
 
@@ -136,11 +136,19 @@ app("API") |> resource("/api/tasks" tasks)
 
 | Request | Effect |
 |---|---|
-| `GET /api/tasks` | the list; `?done=false` filters, `?q=milk` searches, `?order=-id` sorts, `?limit=10&offset=20`, or `?page=2&per_page=10` |
-| `POST /api/tasks` | creates (JSON or form): `201`, or `422` with the errors |
-| `GET /api/tasks/:id` | one row, or `404` |
+| `GET /api/tasks` | the list; `?done=false` filters, `?q=milk` searches, `?order=-id` sorts, `?limit=10&offset=20`, or `?page=2&per_page=10`; the number of rows before `limit` and `offset` is in the `X-Total-Count` header |
+| `POST /api/tasks` | creates (JSON or form): `201` and the row |
+| `GET /api/tasks/:id` | one row |
 | `PUT /api/tasks/:id` | replaces every field |
 | `PATCH /api/tasks/:id` | changes the fields given |
-| `DELETE /api/tasks/:id` | `204`, or `404` |
+| `DELETE /api/tasks/:id` | `204` |
 
-`resource(app path model [:list :show])` keeps only some actions. The middlewares of the application apply to these routes too.
+| When | Status | Body |
+|---|---|---|
+| the body is not a JSON object (nor a form) | `400` | `{"error": "the body must be a JSON object"}` |
+| no row has this `id` | `404` | `{"error": "not found"}` |
+| a `unique` value is already taken | `409` | `{"status": 409, "error": "email is already taken", "fields": {"email": "is already taken"}}` |
+| the rules of the fields refuse the row | `422` | `{"status": 422, "error": "...", "fields": {"title": "is required"}}` |
+| the method has no action (`resource(app path model [:list :show])`) | `405` | with the `Allow` header |
+
+`resource(app path model [:list :show])` keeps only some actions. The middlewares of the application apply to these routes too; to guard an API, mount it: `mount(app "/api" api)` with `middleware(api mw.bearer(token))`.
