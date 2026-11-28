@@ -411,6 +411,8 @@ impl Runtime {
         // keys are looked for when a session is first used, or at the start.
         crate::session::configure(&s);
         crate::auth::prepare(&value, seed, production).map_err(LoadError)?;
+        // The admin panel: its models and who gets in.
+        crate::admin::prepare(&value).map_err(LoadError)?;
         if settings.quiet {
             natives.logger = false;
         }
@@ -498,6 +500,7 @@ impl Runtime {
         }
         // The accounts: their keys on every worker, their table once.
         crate::auth::start(first)?;
+        crate::admin::start(first, self.production);
         if first {
             for f in self.on_start.clone() {
                 if let Err(d) = self.driver.interp.call(f, vec![], Span::default()) {

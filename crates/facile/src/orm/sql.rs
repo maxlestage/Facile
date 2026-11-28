@@ -140,7 +140,7 @@ pub(super) fn select_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
     push_columns(&mut sql, m);
     sql.push(" FROM ").ident(&m.table);
     write_where(&mut sql, q);
-    write_order_limit(&mut sql, q);
+    write_order_limit(&mut sql, q, m);
     sql
 }
 
@@ -245,7 +245,7 @@ fn write_filtered(sql: &mut Sql, m: &Model, q: &Query) {
         }
         sql.push("SELECT ").ident("id").push(" FROM ").ident(&m.table);
         write_where(sql, q);
-        write_order_limit(sql, q);
+        write_order_limit(sql, q, m);
         if mysql {
             sql.push(") AS sub");
         }
@@ -300,6 +300,7 @@ fn number(t: String) -> Cell {
 mod lite {
     use super::*;
     use rusqlite::types::{ToSqlOutput, Value as SqlValue, ValueRef};
+    use rusqlite::functions::FunctionFlags;
     use rusqlite::{params_from_iter, Connection, ToSql};
 
     impl ToSql for Cell {
@@ -346,6 +347,16 @@ mod lite {
             c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
                 .map_err(|e| e.to_string())?;
             c.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+            // The lowercase of a text, for the comparisons that ignore the
+            // case (`:contains`, `:ilike`, `search`): SQLite's own `lower`
+            // and `LIKE` only know the ASCII letters.
+            c.create_scalar_function("facile_lower", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
+                Ok(match ctx.get_raw(0) {
+                    ValueRef::Text(t) => Some(String::from_utf8_lossy(t).to_lowercase()),
+                    _ => None,
+                })
+            })
+            .map_err(|e| e.to_string())?;
             Ok(Sqlite(c))
         }
 

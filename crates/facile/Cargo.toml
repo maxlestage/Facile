@@ -56,7 +56,7 @@ subtle = "2.6"
 getrandom = "0.4"
 signal-hook = { version = "0.4", default-features = false }
 mimalloc = { version = "0.1", default-features = false }
-rusqlite = { version = "0.41", features = ["bundled"], optional = true }
+rusqlite = { version = "0.41", features = ["bundled", "functions"], optional = true }
 postgres = { version = "0.19", optional = true }
 tokio-postgres-rustls = { version = "0.14", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

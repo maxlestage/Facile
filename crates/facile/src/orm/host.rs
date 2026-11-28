@@ -904,6 +904,43 @@ fn insert_one(it: &mut Interp, m: &Model, input: &Record, span: Span) -> Fallibl
     }
 }
 
+/// Why a row was not written, for the code of Facile that writes rows
+/// itself (the admin panel).
+pub(crate) enum Refused {
+    /// The rules of the fields refuse the record: the messages, by field.
+    Invalid(Vec<(String, String)>),
+    /// No row has this id.
+    Missing,
+    /// What the database said.
+    Database(String),
+}
+
+/// What `db.insert` does with a record: checked by the rules of the
+/// fields, then added. The row, in the order of `Model::columns`.
+pub(crate) fn insert_checked(m: &Model, input: &Record) -> Result<super::Row, Refused> {
+    mark_impure();
+    let (cols, cells) = prepare(m, input, false, None).map_err(Refused::Invalid)?;
+    super::insert(m, &cols, cells).map_err(Refused::Database)
+}
+
+/// What the rules of the fields say of a record, without writing it: of
+/// a new row, or of changes to the row of an id.
+pub(crate) fn rule_errors(m: &Model, input: &Record, id: Option<i64>) -> Vec<(String, String)> {
+    mark_impure();
+    prepare(m, input, id.is_some(), id).err().unwrap_or_default()
+}
+
+/// What `db.update` does with the fields given for the row of an id.
+pub(crate) fn update_checked(m: &Model, id: i64, input: &Record) -> Result<(), Refused> {
+    mark_impure();
+    let (cols, cells) = prepare(m, input, true, Some(id)).map_err(Refused::Invalid)?;
+    match super::update(m, &by_id(id), &cols, cells) {
+        Ok(0) => Err(Refused::Missing),
+        Ok(_) => Ok(()),
+        Err(e) => Err(Refused::Database(e)),
+    }
+}
+
 fn db_insert_all(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.insert_all", span)?;

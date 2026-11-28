@@ -1,0 +1,50 @@
+# The admin panel: tests/admin.rs lists, searches, sorts, filters, creates,
+# changes and deletes rows through it, on each database.
+
+projects = model("admin_projects" {
+  name: field(:text {required: true unique: true max: 80})
+  tasks: has_many("admin_tasks" :project)
+})
+
+tasks = model("admin_tasks" {
+  title: field(:text {required: true min: 2 max: 120})
+  notes: :text
+  done: field(:bool {default: false})
+  urgent: :bool
+  priority: field(:int {default: 1 min: 1 max: 5})
+  weight: :float
+  due: :date
+  remind_at: :datetime
+  tags: :json
+  email: field(:text {email: true})
+  status: field(:text {one_of: ["open" "closed"] default: "open"})
+  api_token: :text
+  project: belongs_to("admin_projects")
+})
+
+# A table the panel does not manage, which a task may still refer to.
+places = model("admin_places" {name: :text})
+
+visits = model("admin_visits" {note: :text place: belongs_to("admin_places")})
+
+# What the tests need besides the panel: rows made and read by code.
+fn seed(req) = db.insert(tasks {title: req.query.title api_token: "tk-secret-{req.query.title}"})
+
+fn token(req) = match db.find(tasks req.query.id)
+  Some(t) -> json({api_token: t.api_token tags: t.tags notes: t.notes})
+  None -> None
+end
+
+fn clear(req)
+  db.delete_where(tasks)
+  db.delete_where(projects)
+  db.delete_where(visits)
+  "cleared"
+end
+
+app("Admin test")
+  |> models(places)
+  |> admin_panel({models: [tasks projects visits] per_page: 3})
+  |> on_get("/seed" seed)
+  |> on_get("/token" token)
+  |> on_get("/clear" clear)

@@ -1,5 +1,6 @@
 //! The functions Facile adds to Rythme.
 
+pub mod admin;
 pub mod app;
 pub mod auth;
 pub mod chain;
@@ -20,6 +21,7 @@ pub fn install(it: &mut Interp) {
     facile_core::view::define(it);
     facile_core::util::define(it, app::APP);
     facile_core::util::define(it, ops::OPS);
+    facile_core::util::define(it, admin::ADMIN);
     facile_core::util::define(it, respond::RESPOND);
     facile_core::util::define(it, session::SESSION);
     facile_core::util::define(it, session::BY_NAME);

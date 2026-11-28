@@ -195,7 +195,7 @@ fn main() -> ExitCode {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{app, auth, chain, mw, ops, page, request, respond, session, store};
+    use facile::host::{admin, app, auth, chain, mw, ops, page, request, respond, session, store};
     use facile_core::{effects, evaluate, markdown, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -218,7 +218,7 @@ fn reference() -> String {
         }
     };
     let all = |l: &'static [Builtin]| l.iter().collect::<Vec<_>>();
-    section(&mut out, "Application", &all(app::APP), "");
+    section(&mut out, "Application", &[all(app::APP), all(admin::ADMIN)].concat(), "");
     section(&mut out, if fr { "Exploitation" } else { "Operations" }, &all(ops::OPS), "");
     section(&mut out, if fr { "Requête" } else { "Request" }, &request::ACCESSORS.iter().collect::<Vec<_>>(), "");
     section(&mut out, if fr { "Réponses" } else { "Responses" }, &all(respond::RESPOND), "");

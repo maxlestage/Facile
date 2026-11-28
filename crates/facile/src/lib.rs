@@ -4,6 +4,7 @@
 //! that runs them: the engine ([`server`]), the functions Rythme code calls
 //! ([`host`]), the middlewares of `mw` ([`natives`]), the ORM ([`orm`]).
 
+pub mod admin;
 pub mod assets;
 pub mod auth;
 pub mod csp;

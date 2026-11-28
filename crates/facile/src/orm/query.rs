@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use facile_core::util::{field, name_of, tr};
 use rythme::value::Value;
 
-use super::model::Model;
+use super::model::{Kind, Model};
 use super::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,10 +459,14 @@ pub fn quote_of(d: Dialect) -> char {
 /// `column LIKE pattern`, case ignored or not, as each database says it.
 fn write_like(sql: &mut Sql, column: &str, pattern: &[Tok], ignore_case: bool) {
     match (sql.dialect, ignore_case) {
-        // LIKE ignores the case of ASCII letters in SQLite; GLOB does not.
+        // SQLite only knows the case of ASCII letters: both sides go through
+        // `facile_lower`, which the connection is given when it opens and
+        // which knows the other letters (`É` and `é`), as the other databases do.
         (Dialect::Sqlite, true) => {
-            sql.ident(column).push(" LIKE ").param(Cell::Text(like_sql(pattern))).push(" ESCAPE '|'");
+            sql.push("facile_lower(CAST(").ident(column).push(" AS TEXT)) LIKE facile_lower(");
+            sql.param(Cell::Text(like_sql(pattern))).push(") ESCAPE '|'");
         }
+        // GLOB tells upper from lower case (LIKE does not there).
         (Dialect::Sqlite, false) => {
             sql.ident(column).push(" GLOB ").param(Cell::Text(like_glob(pattern)));
         }
@@ -568,13 +572,25 @@ pub fn write_where(sql: &mut Sql, q: &Query) {
     }
 }
 
-pub fn write_order_limit(sql: &mut Sql, q: &Query) {
+/// ` ORDER BY ... LIMIT ... OFFSET ...`. Rows come in the same order from
+/// every database: an empty field before the others, texts byte by byte.
+pub fn write_order_limit(sql: &mut Sql, q: &Query, m: &Model) {
     if q.order.is_empty() {
         sql.push(" ORDER BY ").ident("id");
     } else {
         for (i, (c, desc)) in q.order.iter().enumerate() {
             sql.push(if i == 0 { " ORDER BY " } else { ", " });
-            sql.ident(c).push(if *desc { " DESC" } else { " ASC" });
+            sql.ident(c);
+            if sql.dialect == Dialect::Postgres {
+                // PostgreSQL alone sorts texts by the collation of its database
+                // (`a` before `B` in `en_US`) and puts NULL after the values.
+                if matches!(m.kind_of(c), Some(Kind::Text | Kind::Date | Kind::DateTime | Kind::Json)) {
+                    sql.push(" COLLATE \"C\"");
+                }
+                sql.push(if *desc { " DESC NULLS LAST" } else { " ASC NULLS FIRST" });
+            } else {
+                sql.push(if *desc { " DESC" } else { " ASC" });
+            }
         }
     }
     if let Some(l) = q.limit {
@@ -790,7 +806,7 @@ mod tests {
         );
         assert_eq!(
             text(Dialect::Sqlite),
-            " WHERE NOT (\"a\" = ?) AND ((\"b\" GLOB ? AND \"c\" BETWEEN ? AND ?) OR \"d\" LIKE ? ESCAPE '|')"
+            " WHERE NOT (\"a\" = ?) AND ((\"b\" GLOB ? AND \"c\" BETWEEN ? AND ?) OR facile_lower(CAST(\"d\" AS TEXT)) LIKE facile_lower(?) ESCAPE '|')"
         );
         assert_eq!(
             text(Dialect::Mysql),

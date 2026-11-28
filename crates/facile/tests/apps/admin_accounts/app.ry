@@ -1,0 +1,23 @@
+# The admin panel of an application with accounts: tests/admin.rs lets the
+# administrators in, lists the users and makes one of them an administrator.
+
+notes = model("admin_notes" {text: field(:text {required: true max: 200}) author: belongs_to("users")})
+
+fn home(req) = match req.user()
+  Some(u) -> "Hello {u.name}"
+  None -> "Hello stranger"
+end
+
+# An administrator made by code, as an application does when it starts.
+fn boss(req) = auth.create_user({email: req.query.email name: "Boss" password: req.query.password admin: true})
+
+app("Admin accounts")
+  |> auth.accounts({
+    name: "My app"
+    admins: ["boss@example.com"]
+    secret: "the key of the tests of the admin panel, long enough"
+    hasher: :fast_for_tests
+  })
+  |> admin_panel({models: [auth.users notes] title: "Back office"})
+  |> on_get("/" home)
+  |> on_get("/boss" boss)
