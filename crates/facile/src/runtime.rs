@@ -18,7 +18,7 @@ use rythme::source::Span;
 use rythme::value::Value;
 
 use crate::host::{chain, request, respond};
-use crate::http::{self, Request, Response};
+use crate::http::{self, IpSource, Request, Response};
 use crate::natives::Natives;
 use crate::router::{params_record, Pattern, Router};
 use crate::server::Service;
@@ -136,6 +136,105 @@ pub struct Settings {
     pub body_limit: Option<usize>,
     pub database: Option<String>,
     pub lang: Option<String>,
+    /// `settings(app {port: 8080})`: used when neither `--port` nor `PORT` says.
+    pub port: Option<u16>,
+    /// `settings(app {quiet: true})`: no startup line, no request log.
+    pub quiet: bool,
+    /// `settings(app {client_ip: :heroku})`: where the client's address is read.
+    pub client_ip: IpSource,
+}
+
+/// The port to listen on: `--port`, then `PORT`, then the application's
+/// `settings(app {port: N})`, then 3000.
+pub fn choose_port(option: Option<u16>, env: Option<&str>, setting: Option<u16>) -> u16 {
+    option.or_else(|| env.and_then(|p| p.trim().parse().ok())).or(setting).unwrap_or(3000)
+}
+
+/// Where the client's address is read when the application does not say:
+/// from the connection, and behind Heroku's router (which sets `DYNO`)
+/// from the address the router adds to `X-Forwarded-For`.
+pub fn default_ip_source() -> IpSource {
+    static HEROKU: OnceLock<bool> = OnceLock::new();
+    if *HEROKU.get_or_init(|| std::env::var_os("DYNO").is_some_and(|d| !d.is_empty())) {
+        IpSource::Forwarded
+    } else {
+        IpSource::Direct
+    }
+}
+
+/// `client_ip` as the application wrote it (`settings` checked it).
+fn ip_source(v: Option<&Value>) -> IpSource {
+    match v {
+        Some(Value::Symbol(s)) => match &*s.name() {
+            "forwarded" | "heroku" => IpSource::Forwarded,
+            "cloudflare" => IpSource::Header("cf-connecting-ip"),
+            "fly" => IpSource::Header("fly-client-ip"),
+            _ => IpSource::Direct,
+        },
+        // Kept for the life of the process: applications are loaded a few times, not per request.
+        Some(Value::Text(name)) => IpSource::Header(Box::leak(name.to_ascii_lowercase().into_boxed_str())),
+        _ => default_ip_source(),
+    }
+}
+
+/// Reads the `.env` file of the application's folder into the environment:
+/// `KEY=value` lines, `#` comments, an optional `export`, quotes. A variable
+/// the environment already has keeps its value: what the host sets wins.
+/// Called once, before any thread starts. Returns the names it set.
+pub fn load_env_file(folder: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(folder.join(".env")) else { return Vec::new() };
+    let mut set = Vec::new();
+    for (name, value) in parse_env(&text) {
+        if std::env::var_os(&name).is_none() {
+            std::env::set_var(&name, value);
+            set.push(name);
+        }
+    }
+    set
+}
+
+/// The variables of a `.env` text, in order.
+pub fn parse_env(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else { continue };
+        let name = name.trim();
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || name.as_bytes()[0].is_ascii_digit() {
+            continue;
+        }
+        let value = value.trim();
+        let value = if let Some(rest) = value.strip_prefix('"') {
+            // Between double quotes: `\n`, `\"` and `\\` are read; what follows the closing quote is not.
+            let mut text = String::new();
+            let mut chars = rest.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => break,
+                    '\\' => match chars.next() {
+                        Some('n') => text.push('\n'),
+                        Some('t') => text.push('\t'),
+                        Some(other) => text.push(other),
+                        None => {}
+                    },
+                    c => text.push(c),
+                }
+            }
+            text
+        } else if let Some(rest) = value.strip_prefix('\'') {
+            // Between single quotes: as written.
+            rest.split('\'').next().unwrap_or("").to_string()
+        } else {
+            // Without quotes: up to a comment (` #`).
+            value.split(" #").next().unwrap_or("").trim_end().to_string()
+        };
+        out.push((name.to_string(), value));
+    }
+    out
 }
 
 pub struct Runtime {
@@ -150,6 +249,14 @@ pub struct Runtime {
     cache_enabled: bool,
     log: Vec<u8>,
     production: bool,
+    /// Where the client's address is read.
+    ip: IpSource,
+    /// The route of the request being answered, when middlewares of `mw`
+    /// were given to routes.
+    route: Option<usize>,
+    /// Whether a route answers `HEAD` itself: a `HEAD` request then never
+    /// takes, nor leaves, a kept response of the `GET` route.
+    head_routes: bool,
     pub name: String,
     pub settings: Settings,
     pub routes: Vec<(String, String)>,
@@ -205,6 +312,8 @@ impl Runtime {
         let app_middlewares: Rc<[Value]> = list("middlewares").into();
         let mut router = Router::default();
         let mut routes = Vec::new();
+        let mut route_natives: Vec<(usize, Vec<Value>)> = Vec::new();
+        let mut head_routes = false;
         for r in list("routes") {
             let method = field(&r, "method").and_then(name_of).unwrap_or_else(|| "get".into()).to_ascii_uppercase();
             let path = field(&r, "path").map(|p| p.display()).unwrap_or_default();
@@ -221,10 +330,18 @@ impl Runtime {
             if let Some(Value::List(l)) = field(&r, "middlewares") {
                 mws.extend(l.iter().cloned());
             }
+            if let Some(Value::List(l)) = field(&r, "natives") {
+                if !l.is_empty() {
+                    route_natives.push((router.routes().len(), l.iter().cloned().collect()));
+                }
+            }
+            head_routes |= method == "HEAD" || method == "ANY";
             routes.push((method.clone(), path));
             router.add(&method, pattern, Entry { handler, middlewares: mws.into() });
         }
-        let natives = Natives::from_values(&list("natives"), production);
+        // The same on every worker of this application, and only on them.
+        let seed = entry.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+        let mut natives = Natives::from_values(&list("natives"), &route_natives, production, seed);
         let mut statics = Statics::new(!production);
         for a in list("assets") {
             let prefix = field(&a, "prefix").map(|p| p.display()).unwrap_or_default();
@@ -242,7 +359,17 @@ impl Runtime {
             body_limit: int("body_limit"),
             database: field(&s, "database").map(|d| d.display()),
             lang: field(&s, "lang").map(|d| d.display()),
+            port: match field(&s, "port") {
+                Some(Value::Int(n)) => u16::try_from(*n).ok().filter(|p| *p > 0),
+                _ => None,
+            },
+            quiet: matches!(field(&s, "quiet"), Some(Value::Bool(true))),
+            client_ip: ip_source(field(&s, "client_ip")),
         };
+        natives.ip = settings.client_ip;
+        if settings.quiet {
+            natives.logger = false;
+        }
         let callable = |k: &str| field(&value, k).filter(|f| f.is_callable()).cloned();
         Ok(Runtime {
             name: field(&value, "name").map(|n| n.display()).unwrap_or_default(),
@@ -251,6 +378,9 @@ impl Runtime {
             on_start: list("on_start"),
             models: list("models"),
             cache_enabled: settings.cache,
+            ip: settings.client_ip,
+            route: None,
+            head_routes,
             settings,
             driver,
             router,
@@ -280,6 +410,12 @@ impl Runtime {
         Ok(())
     }
 
+    /// The lines waiting to be printed (the request log, the refusals a
+    /// shield was asked to show), taken instead of printed: for tests.
+    pub fn take_log(&mut self) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut self.log)).into_owned()
+    }
+
     /// Answers one request with an already parsed body (tests and tools).
     pub fn respond(&mut self, req: &Request) -> Vec<u8> {
         let mut out = Vec::new();
@@ -307,7 +443,7 @@ impl Runtime {
     /// Ends a response whose head is written: the headers that depend on the
     /// request, then the body.
     fn finish(&mut self, req: &Request, status: u16, body: &[u8], gz: Option<&[u8]>, started: Option<Instant>, out: &mut Vec<u8>) {
-        self.natives.dynamic_headers(req, out);
+        self.natives.dynamic_headers(req, self.route, out);
         let body = match gz {
             Some(g) => {
                 out.extend_from_slice(b"content-encoding: gzip\r\nvary: accept-encoding\r\n");
@@ -396,15 +532,20 @@ impl Runtime {
     fn not_found_response(&mut self, req: &Request, path: &str) -> Response {
         let allowed = self.router.methods_for(path);
         if !allowed.is_empty() {
-            let mut r = respond::error_response(405, "method not allowed", "méthode non permise");
+            // `OPTIONS` asks which methods the path takes: the same list, without an error.
+            let mut r = if req.method() == "OPTIONS" {
+                Response::empty(204)
+            } else {
+                respond::error_response(405, "method not allowed", "méthode non permise")
+            };
             r.set_header("allow", allowed.join(", "));
             return r;
         }
         if let Some(h) = self.not_found.clone() {
             let rv = request::request_value(req, path, util::record(vec![]));
             let mws = self.app_middlewares.clone();
-            let it = &mut self.driver.interp;
-            match request::with_request(req, || chain::run(it, &mws, &h, 0, rv, Span::default())) {
+            let (it, ip) = (&mut self.driver.interp, self.ip);
+            match request::with_request(req, ip, || chain::run(it, &mws, &h, 0, rv, Span::default())) {
                 Ok(v) => {
                     let mut r = respond::from_value(&v);
                     if r.status == 200 {
@@ -429,8 +570,8 @@ impl Runtime {
         eprintln!("facile: {} {}:\n{message}", req.method(), req.target());
         if let Some(h) = self.on_error.clone() {
             let rv = request::request_value(req, req.path(), util::record(vec![]));
-            let it = &mut self.driver.interp;
-            if let Ok(v) = request::with_request(req, || it.call(h, vec![rv, Value::text(message)], Span::default())) {
+            let (it, ip) = (&mut self.driver.interp, self.ip);
+            if let Ok(v) = request::with_request(req, ip, || it.call(h, vec![rv, Value::text(message)], Span::default())) {
                 let mut r = respond::from_value(&v);
                 if r.status == 200 {
                     r.status = 500;
@@ -489,18 +630,37 @@ impl Runtime {
     }
 }
 
+impl Runtime {
+    /// Writes the response of a handler (or of the application: 404, 405,
+    /// an error), after the middlewares that look at responses saw it.
+    fn answer(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
+        if self.natives.after {
+            self.natives.after(req, self.route, resp);
+        }
+        self.write(req, resp, started, out)
+    }
+}
+
 impl Service for Runtime {
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
         let started = self.clock();
+        let method = req.method();
+        if self.natives.by_route {
+            // Middlewares of `mw` given to one route: which route this is.
+            // A CORS preflight asks about the route of the method it names.
+            let path = req.path();
+            let asked = || req.header("access-control-request-method").filter(|_| method == "OPTIONS");
+            self.route = self.router.find(method, path).or_else(|| self.router.find(asked()?, path)).map(|f| f.index);
+        }
         if self.natives.checks {
-            if let Some(r) = self.natives.before(req, self.production) {
+            if let Some(r) = self.natives.before(req, self.route, self.production, &mut self.log) {
                 return self.write(req, &r, started, out);
             }
         }
-        let method = req.method();
         let get = method == "GET" || method == "HEAD";
+        let kept = get && self.cache_enabled && (method == "GET" || !self.head_routes);
         // A response given before, for the same path and query.
-        if get && self.cache_enabled {
+        if kept {
             if let Some(c) = self.cache.get(req.target_bytes()) {
                 out.extend_from_slice(&c.head);
                 let body = c.body.clone();
@@ -516,33 +676,38 @@ impl Service for Runtime {
         }
         let Some(found) = self.router.find(method, path) else {
             let r = self.not_found_response(req, path);
-            return self.write(req, &r, started, out);
+            return self.answer(req, &r, started, out);
         };
         let params = params_record(&found);
         let entry = &self.router.routes()[found.index].target;
         let rv = request::request_value(req, path, params);
         util::reset_impure();
-        let it = &mut self.driver.interp;
+        let (it, ip) = (&mut self.driver.interp, self.ip);
+        if self.natives.strict_cookies {
+            respond::strict_cookies(true);
+        }
         let result = match &entry.handler {
             Handler::Func(h) => {
                 let (mws, h) = (entry.middlewares.clone(), h.clone());
-                request::with_request(req, || chain::run(it, &mws, &h, 0, rv, Span::default()))
+                request::with_request(req, ip, || chain::run(it, &mws, &h, 0, rv, Span::default()))
             }
             Handler::Resource { model, action } => {
                 let (mws, model, action) = (entry.middlewares.clone(), model.clone(), action.clone());
-                request::with_request(req, || crate::orm::resource::run(it, &mws, &model, &action, rv, Span::default()))
+                request::with_request(req, ip, || crate::orm::resource::run(it, &mws, &model, &action, rv, Span::default()))
             }
         };
+        if self.natives.strict_cookies {
+            respond::strict_cookies(false);
+        }
         let resp = match result {
             Ok(v) => respond::from_value(&v),
             Err(d) => {
                 let msg = d.render(false);
                 let r = self.failure(req, &msg);
-                return self.write(req, &r, started, out);
+                return self.answer(req, &r, started, out);
             }
         };
-        let keep = get
-            && self.cache_enabled
+        let keep = kept
             && !util::was_impure()
             && resp.status == 200
             && resp.body.len() <= CACHE_MAX_BODY
@@ -562,7 +727,7 @@ impl Service for Runtime {
             self.cache.insert(req.target_bytes().into(), Cached { head, body: body.clone(), gz });
             return self.finish(req, 200, &body, send_gz.as_deref(), started, out);
         }
-        self.write(req, &resp, started, out)
+        self.answer(req, &resp, started, out)
     }
 
     fn after_turn(&mut self) {
@@ -577,6 +742,51 @@ impl Service for Runtime {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_port_is_the_option_then_the_environment_then_the_setting() {
+        use super::choose_port;
+        assert_eq!(choose_port(None, None, None), 3000);
+        assert_eq!(choose_port(None, None, Some(8080)), 8080);
+        assert_eq!(choose_port(None, Some("5000"), Some(8080)), 5000);
+        assert_eq!(choose_port(Some(4000), Some("5000"), Some(8080)), 4000);
+        // A `PORT` that is not a port says nothing.
+        assert_eq!(choose_port(None, Some("beaucoup"), Some(8080)), 8080);
+        assert_eq!(choose_port(None, Some(""), None), 3000);
+        assert_eq!(choose_port(None, Some(" 5000 "), None), 5000);
+    }
+
+    #[test]
+    fn env_files() {
+        let text = "# The settings of this machine.\n\
+            PORT=8080\n\
+            \n\
+            export SITE_NAME=\"Ma boutique\" # shown in the title\n\
+            \texport   TOKEN='abc # not a comment'\n\
+            VIDE=\n\
+            URL=postgres://ada:secret@localhost/app?sslmode=require#frag\n\
+            PHRASE = deux mots   # a comment\n\
+            LIGNES=\"un\\ndeux \\\"cité\\\" \\\\\"\n\
+            sans signe egal\n\
+            =sans nom\n\
+            1CHIFFRE=x\n\
+            NOM-AVEC-TIRET=x\n\
+            PORT=9090\n";
+        let pairs: Vec<(String, String)> = super::parse_env(text);
+        let expected = [
+            ("PORT", "8080"),
+            ("SITE_NAME", "Ma boutique"),
+            ("TOKEN", "abc # not a comment"),
+            ("VIDE", ""),
+            ("URL", "postgres://ada:secret@localhost/app?sslmode=require#frag"),
+            ("PHRASE", "deux mots"),
+            ("LIGNES", "un\ndeux \"cité\" \\"),
+            ("PORT", "9090"),
+        ];
+        assert_eq!(pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), expected);
+        assert!(super::parse_env("").is_empty());
+        assert!(super::load_env_file(std::path::Path::new("/nulle/part")).is_empty());
+    }
+
     #[test]
     fn request_ids_in_hexadecimal() {
         for x in [0, 1, 0xab, 0x0123_4567_89ab_cdef, u64::MAX, 1 << 63, 0xf00d] {

@@ -34,7 +34,7 @@ fn scenario(req) = db.transaction do
 
   # Rules of the fields.
   match db.insert(projets {nom: "Site web"})
-    Err(e) -> assert_eq(e.status 422)
+    Err(e) -> assert_eq(e.status 409)
     Ok(_) -> fail("a unique name was accepted twice")
   end
   match db.insert(taches {titre: "x" priorite: 9 courriel: "pas-un-mail" statut: "perdue" inconnu: 1})

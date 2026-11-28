@@ -266,6 +266,7 @@ app("Limites")
   |> mount("/admin", admin)
   |> mount("/api", api)
   |> middleware(mw.rate_limit(3))
+  |> settings({client_ip: :forwarded})
 "#;
     with_app("limits", &[("app.ry", APP)], |rt| {
         let ip = [("x-forwarded-for", "203.0.113.9")];

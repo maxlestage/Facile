@@ -85,46 +85,75 @@ impl Request {
         })
     }
 
-    /// The client's address: the first of `X-Forwarded-For` behind a proxy
-    /// (Heroku's router sets it), the socket's otherwise.
-    pub fn client_ip(&self) -> String {
-        self.client_ip_text().into_owned()
+    /// The client's address, read where `source` says (see [`IpSource`]).
+    pub fn client_ip(&self, source: IpSource) -> String {
+        self.with_client_ip(source, |ip| ip.to_string())
     }
 
-    /// Like `client_ip`, without a copy of `X-Forwarded-For`.
-    pub fn client_ip_text(&self) -> std::borrow::Cow<'_, str> {
-        match self.forwarded_for() {
-            Some(first) => std::borrow::Cow::Borrowed(first),
-            None => std::borrow::Cow::Owned(self.peer.map(|p| p.to_string()).unwrap_or_else(|| "0.0.0.0".into())),
-        }
-    }
-
-    /// Gives `f` what `client_ip_text` gives, without making a `String` for
-    /// an IPv4 socket address (the rate limit reads it at each request).
-    pub fn with_client_ip<R>(&self, f: impl FnOnce(&str) -> R) -> R {
-        match (self.forwarded_for(), self.peer) {
-            (Some(first), _) => f(first),
-            (None, Some(std::net::IpAddr::V4(a))) => {
+    /// Gives `f` the client's address, without making a `String` for an
+    /// IPv4 address (the rate limit reads it at each request).
+    pub fn with_client_ip<R>(&self, source: IpSource, f: impl FnOnce(&str) -> R) -> R {
+        let named = match source {
+            IpSource::Direct => None,
+            IpSource::Forwarded => self.last_header("x-forwarded-for").and_then(|v| v.rsplit(',').next()).and_then(parse_ip),
+            IpSource::Header(name) => self.last_header(name).and_then(parse_ip),
+        };
+        // An address that came as IPv4 inside IPv6 (`::ffff:1.2.3.4`) is that IPv4 address.
+        let ip = named.or(self.peer).map(|ip| match ip {
+            std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, std::net::IpAddr::V4),
+            v4 => v4,
+        });
+        match ip {
+            Some(std::net::IpAddr::V4(a)) => {
                 let mut buf = [0u8; 15];
                 let n = write_ipv4(a, &mut buf);
                 debug_assert!(buf[..n].iter().all(|b| b.is_ascii_digit() || *b == b'.'));
                 // SAFETY: `write_ipv4` writes only ASCII digits and dots.
                 f(unsafe { std::str::from_utf8_unchecked(&buf[..n]) })
             }
-            (None, Some(p)) => f(&p.to_string()),
-            (None, None) => f("0.0.0.0"),
+            Some(p) => f(&p.to_string()),
+            None => f("0.0.0.0"),
         }
     }
 
-    /// The first address of `X-Forwarded-For`, when there is one.
-    fn forwarded_for(&self) -> Option<&str> {
-        let first = self.header("x-forwarded-for")?.split(',').next()?.trim();
-        (!first.is_empty()).then_some(first)
+    /// The last header of this name: the one written by the nearest proxy.
+    fn last_header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().rev().find(|(n, _)| self.token(*n).eq_ignore_ascii_case(name)).map(|(_, v)| self.slice(*v))
     }
 
     pub fn accepts_gzip(&self) -> bool {
         self.header("accept-encoding").is_some_and(|e| e.contains("gzip"))
     }
+}
+
+/// Where the client's address is read (`settings(app {client_ip: :heroku})`).
+///
+/// A header is only believed when the application chose it: anyone can
+/// write `X-Forwarded-For` in a request sent straight to the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum IpSource {
+    /// The address of the connection.
+    #[default]
+    Direct,
+    /// The last address of `X-Forwarded-For`: the one the nearest proxy
+    /// added (Heroku's router, Render, an AWS load balancer, one Nginx).
+    /// The addresses before it were written by the client.
+    Forwarded,
+    /// A header holding one address, set by the platform
+    /// (`cf-connecting-ip`, `fly-client-ip`, `x-real-ip`).
+    Header(&'static str),
+}
+
+/// An address as proxies write it: `1.2.3.4`, `1.2.3.4:5678`, `::1`, `[::1]`, `[::1]:443`.
+fn parse_ip(s: &str) -> Option<std::net::IpAddr> {
+    let s = s.trim();
+    if let Ok(ip) = s.parse() {
+        return Some(ip);
+    }
+    if let Ok(a) = s.parse::<std::net::SocketAddr>() {
+        return Some(a.ip());
+    }
+    s.strip_prefix('[').and_then(|r| r.strip_suffix(']')).and_then(|r| r.parse().ok())
 }
 
 /// Writes `a.b.c.d` as `Ipv4Addr`'s `Display` does, without `fmt`: the
@@ -509,25 +538,76 @@ mod tests {
         }
     }
 
+    fn from(peer: Option<&str>, headers: &[(&str, &str)]) -> Request {
+        let mut head = String::from("GET / HTTP/1.1\r\n");
+        let mut r = Request::default();
+        for (k, v) in headers {
+            let n = head.len() as u32;
+            head.push_str(&format!("{k}: {v}"));
+            let k = k.len() as u32;
+            r.headers.push(((n, n + k), (n + k + 2, n + k + 2 + v.len() as u32)));
+            head.push_str("\r\n");
+        }
+        r.head = head.into_bytes();
+        r.peer = peer.map(|p| p.parse().unwrap());
+        r
+    }
+
+    #[test]
+    fn client_ip_from_the_connection_unless_a_proxy_is_named() {
+        // Straight from the socket: what the client wrote in a header is not read.
+        let r = from(Some("10.0.0.7"), &[("X-Forwarded-For", "6.6.6.6"), ("CF-Connecting-IP", "6.6.6.6")]);
+        assert_eq!(r.client_ip(IpSource::Direct), "10.0.0.7");
+        assert_eq!(from(None, &[]).client_ip(IpSource::Direct), "0.0.0.0");
+        assert_eq!(from(Some("::1"), &[]).client_ip(IpSource::Direct), "::1");
+        assert_eq!(from(Some("::ffff:1.2.3.4"), &[]).client_ip(IpSource::Direct), "1.2.3.4");
+        assert_eq!(from(Some("2001:db8::7"), &[]).client_ip(IpSource::Forwarded), "2001:db8::7");
+    }
+
+    #[test]
+    fn client_ip_behind_a_proxy_is_the_address_the_proxy_wrote() {
+        let peer = Some("10.0.0.7");
+        // The last address is the proxy's word; the ones before it are the client's.
+        for (xff, ip) in [
+            ("203.0.113.7", "203.0.113.7"),
+            ("6.6.6.6, 203.0.113.7", "203.0.113.7"),
+            (" 6.6.6.6 ,1.1.1.1 , 203.0.113.7 ", "203.0.113.7"),
+            ("6.6.6.6, 203.0.113.7:4711", "203.0.113.7"),
+            ("6.6.6.6, [2001:db8::7]:443", "2001:db8::7"),
+            ("6.6.6.6, ::ffff:203.0.113.7", "203.0.113.7"),
+            // Nothing usable: the address of the connection.
+            ("", "10.0.0.7"),
+            ("203.0.113.7, ", "10.0.0.7"),
+            ("unknown", "10.0.0.7"),
+            ("203.0.113.7, <script>", "10.0.0.7"),
+        ] {
+            assert_eq!(from(peer, &[("X-Forwarded-For", xff)]).client_ip(IpSource::Forwarded), ip, "{xff:?}");
+        }
+        // Several lines are one list: the last line is the nearest proxy's.
+        let r = from(peer, &[("x-forwarded-for", "6.6.6.6"), ("X-Forwarded-For", "203.0.113.7")]);
+        assert_eq!(r.client_ip(IpSource::Forwarded), "203.0.113.7");
+        assert_eq!(from(peer, &[]).client_ip(IpSource::Forwarded), "10.0.0.7");
+        // A header with one address, set by the platform.
+        let r = from(peer, &[("X-Forwarded-For", "6.6.6.6"), ("CF-Connecting-IP", "203.0.113.9"), ("Fly-Client-IP", "203.0.113.10")]);
+        assert_eq!(r.client_ip(IpSource::Header("cf-connecting-ip")), "203.0.113.9");
+        assert_eq!(r.client_ip(IpSource::Header("fly-client-ip")), "203.0.113.10");
+        assert_eq!(r.client_ip(IpSource::Header("x-real-ip")), "10.0.0.7");
+        assert_eq!(from(peer, &[("X-Real-IP", "1.2.3.4, 5.6.7.8")]).client_ip(IpSource::Header("x-real-ip")), "10.0.0.7");
+    }
+
     #[test]
     fn client_ip_with_and_without_a_copy() {
         let peers = [None, Some("127.0.0.1"), Some("10.0.0.255"), Some("::1"), Some("::ffff:1.2.3.4"), Some("2001:db8::7")];
         let forwarded = [None, Some("203.0.113.7"), Some(" 203.0.113.7 , 10.0.0.1"), Some(""), Some(" , 1.1.1.1"), Some("x")];
         for peer in peers {
             for xff in forwarded {
-                let mut head = String::from("GET / HTTP/1.1\r\n");
-                let mut r = Request::default();
-                if let Some(v) = xff {
-                    let n = head.len() as u32;
-                    head.push_str("X-Forwarded-For: ");
-                    head.push_str(v);
-                    r.headers.push(((n, n + 15), (n + 17, n + 17 + v.len() as u32)));
-                    head.push_str("\r\n");
+                let headers: Vec<(&str, &str)> = xff.iter().map(|v| ("X-Forwarded-For", *v)).collect();
+                let r = from(peer, &headers);
+                for source in [IpSource::Direct, IpSource::Forwarded, IpSource::Header("x-forwarded-for")] {
+                    let text = r.client_ip(source);
+                    assert_eq!(r.with_client_ip(source, |s| s.to_string()), text, "{peer:?} {xff:?}");
+                    assert!(text.parse::<std::net::IpAddr>().is_ok(), "{text}");
                 }
-                r.head = head.into_bytes();
-                r.peer = peer.map(|p| p.parse().unwrap());
-                let text = r.client_ip_text().into_owned();
-                assert_eq!(r.with_client_ip(|s| s.to_string()), text, "{peer:?} {xff:?}");
             }
         }
     }

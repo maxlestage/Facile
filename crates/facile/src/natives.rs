@@ -1,47 +1,123 @@
 //! The middlewares of `mw`, run by the engine.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use facile_core::util::field;
+use facile_core::util::{field, name_of};
 use rythme::value::Value;
 
-use crate::http::{Request, Response};
+use crate::http::{IpSource, Request, Response};
+use crate::idempotency;
 
 #[derive(Clone)]
 enum Kind {
-    SecurityHeaders { csp: String },
-    Cors { origins: Vec<String>, methods: String, headers: String, credentials: bool, max_age: i64 },
-    RateLimit { per_minute: u32, id: usize },
-    BasicAuth { expected: String, realm: String },
-    Bearer { token: String },
+    /// Lines of headers written on every response, made once
+    /// (`mw.security_headers`, `mw.headers`, `mw.cache_control`).
+    Headers(Vec<u8>),
+    Cors {
+        origins: Vec<String>,
+        methods: String,
+        headers: String,
+        credentials: bool,
+        max_age: i64,
+    },
+    RateLimit {
+        per_minute: u32,
+        id: usize,
+    },
+    BasicAuth {
+        expected: String,
+        realm: String,
+    },
+    Bearer {
+        token: String,
+    },
     BodyLimit(usize),
-    Headers(Vec<(String, String)>),
     Https,
-    Waf,
+    /// `headers`: the firewall reads the headers too (the strict shield).
+    Waf {
+        headers: bool,
+    },
     BlockBots,
     Csrf,
+    /// Bodies must say they are JSON (or, without `json_only`, a form).
+    ContentType {
+        json_only: bool,
+    },
+    /// An address refused too often is refused for a while.
+    AutoBan {
+        id: usize,
+    },
+    Idempotency {
+        id: usize,
+        ttl: Duration,
+    },
+    /// Cookies are `SameSite=Strict` unless they say otherwise.
+    StrictCookies,
     Logger,
     Compress,
     RequestId,
     Timing,
 }
 
+impl Kind {
+    /// The name `mw` and the logs give it.
+    fn name(&self) -> &'static str {
+        match self {
+            Kind::Headers(_) => "headers",
+            Kind::Cors { .. } => "cors",
+            Kind::RateLimit { .. } => "rate_limit",
+            Kind::BasicAuth { .. } => "basic_auth",
+            Kind::Bearer { .. } => "bearer",
+            Kind::BodyLimit(_) => "body_limit",
+            Kind::Https => "https",
+            Kind::Waf { .. } => "waf",
+            Kind::BlockBots => "block_bots",
+            Kind::Csrf => "csrf",
+            Kind::ContentType { .. } => "content_type",
+            Kind::AutoBan { .. } => "auto_ban",
+            Kind::Idempotency { .. } => "idempotency",
+            Kind::StrictCookies => "cookies",
+            Kind::Logger => "logger",
+            Kind::Compress => "compress",
+            Kind::RequestId => "request_id",
+            Kind::Timing => "timing",
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Native {
     kind: Kind,
+    /// The prefix it guards (an application put there by `mount`).
     scope: String,
+    /// The one route it was given to, by its number in the router.
+    route: Option<usize>,
+    /// Whether a line is printed when it refuses a request (`mw.shield({log: true})`).
+    log: bool,
 }
 
 impl Native {
-    /// Whether it applies to this path. Most have no scope: that is known
-    /// without comparing (comparing zero bytes at the address of an empty
-    /// `String` calls `memcmp`, which costs about 90 ns on some processors).
+    /// Whether it applies to this path, or to the route found for the
+    /// request. Most have no scope: that is known without comparing
+    /// (comparing zero bytes at the address of an empty `String` calls
+    /// `memcmp`, which costs about 90 ns on some processors).
     #[inline]
-    fn applies(&self, path: &str) -> bool {
-        self.scope.is_empty() || path.starts_with(self.scope.as_str())
+    fn applies(&self, path: &str, route: Option<usize>) -> bool {
+        match self.route {
+            None => self.scope.is_empty() || under(path, &self.scope),
+            r => r == route,
+        }
     }
+}
+
+/// Whether `path` is `prefix` or below it: `/admin` holds `/admin` and
+/// `/admin/users`, not `/administrators`.
+fn under(path: &str, prefix: &str) -> bool {
+    path.starts_with(prefix) && matches!(path.as_bytes().get(prefix.len()), None | Some(b'/'))
 }
 
 /// The native middlewares of an application, ready to run.
@@ -56,22 +132,162 @@ pub struct Natives {
     pub timing: bool,
     /// Whether one of them looks at each request before the cache.
     pub checks: bool,
+    /// Whether one of them was given to one route: the route of each
+    /// request is then looked for before them.
+    pub by_route: bool,
+    /// Whether one of them looks at the responses of the handlers
+    /// (`mw.idempotency`, the automatic bans of the strict shield).
+    pub after: bool,
+    /// Whether cookies are `SameSite=Strict` by default (the strict shield).
+    pub strict_cookies: bool,
+    /// Where the client's address is read.
+    pub ip: IpSource,
+    /// The request `mw.idempotency` let through, until its response is known.
+    pending: RefCell<Option<idempotency::Pending>>,
 }
 
 const DEFAULT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self'; media-src 'self' blob: https:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
 
+/// The policy of the strict shield: the default one, in no frame at all.
+const STRICT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self'; media-src 'self' blob: https:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+/// The policy of an API: its responses load nothing and show in no frame.
+const API_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+/// Which set of security headers.
+#[derive(Clone, Copy, PartialEq)]
+enum Level {
+    Recommended,
+    Strict,
+    Api,
+}
+
+/// `name: value\r\n`, unless one of them would start another header.
+fn header_line(out: &mut Vec<u8>, name: &str, value: &str) {
+    if !name.is_empty() && !crate::http::bad_in_name(name) && !crate::http::breaks_line(value) {
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(b": ");
+        out.extend_from_slice(value.as_bytes());
+        out.extend_from_slice(b"\r\n");
+    }
+}
+
+/// The security headers, as lines.
+fn security_headers(csp: &str, level: Level, production: bool) -> Vec<u8> {
+    let strict = level != Level::Recommended;
+    let mut out = Vec::with_capacity(768);
+    header_line(&mut out, "content-security-policy", csp);
+    header_line(&mut out, "x-content-type-options", "nosniff");
+    header_line(&mut out, "x-frame-options", if strict { "DENY" } else { "SAMEORIGIN" });
+    header_line(&mut out, "referrer-policy", if strict { "no-referrer" } else { "strict-origin-when-cross-origin" });
+    header_line(&mut out, "permissions-policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()");
+    header_line(&mut out, "cross-origin-opener-policy", "same-origin");
+    match level {
+        Level::Recommended => {}
+        Level::Strict => header_line(&mut out, "cross-origin-embedder-policy", "require-corp"),
+        Level::Api => header_line(&mut out, "cache-control", "no-store"),
+    }
+    if production {
+        header_line(&mut out, "strict-transport-security", "max-age=31536000; includeSubDomains");
+    }
+    out
+}
+
+/// What makes the numbers of the limits, the same on every worker: the
+/// workers load the same application, so they count in the same windows.
+struct Ids {
+    seed: u64,
+    next: u64,
+}
+
+impl Ids {
+    fn take(&mut self) -> usize {
+        self.next += 1;
+        self.seed.wrapping_add(self.next.wrapping_mul(0x9e37_79b9_7f4a_7c15)) as usize
+    }
+}
+
+/// The protections of `mw.shield(options)`, in the order they run.
+fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
+    let opt = |k: &str| field(options, k);
+    let preset = opt("preset").and_then(name_of).unwrap_or_default();
+    let without: Vec<String> = match opt("without") {
+        Some(Value::List(l)) => l.iter().filter_map(name_of).collect(),
+        _ => Vec::new(),
+    };
+    let int = |k: &str| match opt(k) {
+        Some(Value::Int(n)) if *n > 0 => Some(*n),
+        _ => None,
+    };
+    let (level, default_csp, per_minute, body) = match preset.as_str() {
+        "strict" => (Level::Strict, STRICT_CSP, 150, Some(1 << 20)),
+        "api" => (Level::Api, API_CSP, 300, Some(1 << 20)),
+        _ => (Level::Recommended, DEFAULT_CSP, 300, None),
+    };
+    let csp = opt("csp").map(|c| c.display()).unwrap_or_else(|| default_csp.into());
+    let per_minute = int("rate_limit").map_or(per_minute, |n| n.clamp(1, u32::MAX as i64) as u32);
+    let body = int("body_limit").map(|n| n as usize).or(body);
+    let keep = |name: &str| !without.iter().any(|w| w == name);
+    let mut kinds = Vec::new();
+    if level == Level::Strict && keep("auto_ban") {
+        kinds.push(Kind::AutoBan { id: ids.take() });
+    }
+    if level == Level::Strict && keep("https") {
+        kinds.push(Kind::Https);
+    }
+    if keep("waf") {
+        kinds.push(Kind::Waf { headers: level == Level::Strict });
+    }
+    if keep("block_bots") {
+        kinds.push(Kind::BlockBots);
+    }
+    if keep("security_headers") {
+        kinds.push(Kind::Headers(security_headers(&csp, level, production)));
+    }
+    if level != Level::Api && keep("csrf") {
+        kinds.push(Kind::Csrf);
+    }
+    if keep("rate_limit") {
+        kinds.push(Kind::RateLimit { per_minute, id: ids.take() });
+    }
+    if let (Some(max), true) = (body, keep("body_limit")) {
+        kinds.push(Kind::BodyLimit(max));
+    }
+    if level != Level::Recommended && keep("content_type") {
+        kinds.push(Kind::ContentType { json_only: level == Level::Api });
+    }
+    if level == Level::Strict && keep("cookies") {
+        kinds.push(Kind::StrictCookies);
+    }
+    if keep("compress") {
+        kinds.push(Kind::Compress);
+    }
+    if keep("request_id") {
+        kinds.push(Kind::RequestId);
+    }
+    kinds
+}
+
 impl Natives {
-    pub fn from_values(values: &[Value], production: bool) -> Natives {
+    /// The middlewares of the application (`values`) and those given to
+    /// one route (`routes`: the number of the route in the router, and its
+    /// middlewares). `seed` tells this application from the others of the
+    /// process: its workers share their limits, two applications do not.
+    pub fn from_values(values: &[Value], routes: &[(usize, Vec<Value>)], production: bool, seed: u64) -> Natives {
         let mut list = Vec::new();
-        for v in values {
+        let mut ids = Ids { seed, next: 0 };
+        let all = values.iter().map(|v| (None, v)).chain(routes.iter().flat_map(|(i, vs)| vs.iter().map(move |v| (Some(*i), v))));
+        for (route, v) in all {
             let scope = field(v, "scope").map(|s| s.display()).unwrap_or_default();
-            let kind = field(v, "native").and_then(facile_core::util::name_of).unwrap_or_default();
+            let kind = field(v, "native").and_then(name_of).unwrap_or_default();
             let options = field(v, "options").cloned().unwrap_or(Value::Unit);
             let opt = |k: &str| field(&options, k).cloned();
-            let mut push = |k: Kind| list.push(Native { kind: k, scope: scope.clone() });
+            let log = kind == "shield" && matches!(opt("log"), Some(Value::Bool(true)));
+            let mut push = |k: Kind| list.push(Native { kind: k, scope: scope.clone(), route, log });
             match kind.as_str() {
                 "security_headers" => {
-                    push(Kind::SecurityHeaders { csp: opt("csp").map(|c| c.display()).unwrap_or_else(|| DEFAULT_CSP.into()) })
+                    let csp = opt("csp").map(|c| c.display()).unwrap_or_else(|| DEFAULT_CSP.into());
+                    push(Kind::Headers(security_headers(&csp, Level::Recommended, production)))
                 }
                 "cors" => {
                     let origins = match field(v, "origins") {
@@ -94,7 +310,7 @@ impl Natives {
                         Some(Value::Int(n)) => (*n).clamp(1, u32::MAX as i64) as u32,
                         _ => 60,
                     };
-                    let id = next_limiter();
+                    let id = ids.take();
                     push(Kind::RateLimit { per_minute: n, id })
                 }
                 "basic_auth" => {
@@ -111,30 +327,32 @@ impl Natives {
                     _ => 1 << 20,
                 })),
                 "headers" => {
-                    let hs = match field(v, "headers") {
-                        Some(Value::Record(r)) => r.iter().map(|(k, x)| (k.to_ascii_lowercase(), x.display())).collect(),
-                        _ => Vec::new(),
-                    };
-                    push(Kind::Headers(hs))
+                    let mut lines = Vec::new();
+                    if let Some(Value::Record(r)) = field(v, "headers") {
+                        for (k, x) in r.iter() {
+                            header_line(&mut lines, &k.to_ascii_lowercase(), &x.display());
+                        }
+                    }
+                    push(Kind::Headers(lines))
                 }
                 "https" => push(Kind::Https),
-                "waf" => push(Kind::Waf),
+                "waf" => push(Kind::Waf { headers: false }),
                 "block_bots" => push(Kind::BlockBots),
                 "csrf" => push(Kind::Csrf),
                 "logger" => push(Kind::Logger),
                 "compress" => push(Kind::Compress),
                 "request_id" => push(Kind::RequestId),
                 "timing" => push(Kind::Timing),
+                "idempotency" => {
+                    let ttl = match opt("ttl") {
+                        Some(Value::Int(n)) if n > 0 => n as u64,
+                        _ => idempotency::DEFAULT_TTL,
+                    };
+                    let id = ids.take();
+                    push(Kind::Idempotency { id, ttl: Duration::from_secs(ttl) })
+                }
                 "shield" => {
-                    for k in [
-                        Kind::Waf,
-                        Kind::BlockBots,
-                        Kind::SecurityHeaders { csp: DEFAULT_CSP.into() },
-                        Kind::Csrf,
-                        Kind::RateLimit { per_minute: 300, id: next_limiter() },
-                        Kind::Compress,
-                        Kind::RequestId,
-                    ] {
+                    for k in shield(&options, production, &mut ids) {
                         push(k);
                     }
                 }
@@ -143,41 +361,24 @@ impl Natives {
         }
         let mut n = Natives { list, ..Natives::default() };
         for x in &n.list {
-            let global = x.scope.is_empty();
+            let global = x.scope.is_empty() && x.route.is_none();
+            n.by_route |= x.route.is_some();
             match &x.kind {
                 Kind::Compress => n.compress = true,
                 Kind::Logger => n.logger = true,
                 Kind::RequestId => n.request_id = true,
                 Kind::Timing => n.timing = true,
-                Kind::SecurityHeaders { csp } if global => {
-                    let mut add = |k: &str, v: &str| {
-                        n.static_headers.extend_from_slice(k.as_bytes());
-                        n.static_headers.extend_from_slice(b": ");
-                        n.static_headers.extend_from_slice(v.as_bytes());
-                        n.static_headers.extend_from_slice(b"\r\n");
-                    };
-                    add("content-security-policy", csp);
-                    add("x-content-type-options", "nosniff");
-                    add("x-frame-options", "SAMEORIGIN");
-                    add("referrer-policy", "strict-origin-when-cross-origin");
-                    add("permissions-policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()");
-                    add("cross-origin-opener-policy", "same-origin");
-                    if production {
-                        add("strict-transport-security", "max-age=31536000; includeSubDomains");
-                    }
-                }
-                Kind::Headers(hs) if global => {
-                    for (k, v) in hs {
-                        if !k.contains(['\r', '\n', ':']) && !v.contains(['\r', '\n']) {
-                            n.static_headers.extend_from_slice(format!("{k}: {v}\r\n").as_bytes());
-                        }
-                    }
-                }
+                Kind::StrictCookies => n.strict_cookies = true,
+                Kind::Headers(lines) if global => n.static_headers.extend_from_slice(lines),
                 Kind::Cors { origins, .. } if global && origins.len() == 1 && origins[0] == "*" => {
                     n.static_headers.extend_from_slice(b"access-control-allow-origin: *\r\n");
                     n.checks = true;
                 }
-                Kind::SecurityHeaders { .. } | Kind::Headers(_) => {}
+                Kind::Headers(_) => {}
+                Kind::Idempotency { .. } | Kind::AutoBan { .. } => {
+                    n.checks = true;
+                    n.after = true;
+                }
                 _ => n.checks = true,
             }
         }
@@ -190,24 +391,30 @@ impl Natives {
     }
 
     /// Looks at a request before anything else: an answer when it is refused
-    /// (or when it is a CORS preflight).
-    pub fn before(&self, req: &Request, production: bool) -> Option<Response> {
+    /// (or when it is a CORS preflight). `route` is the route found for the
+    /// request, when middlewares were given to routes; a line is written to
+    /// `log` for a refusal the application asked to see.
+    pub fn before(&self, req: &Request, route: Option<usize>, production: bool, log: &mut Vec<u8>) -> Option<Response> {
         let path = req.path();
+        // The automatic bans that count the refusals below them.
+        let mut ban = None;
+        let mut idempotent = None;
         for n in &self.list {
-            if !n.applies(path) {
+            if !n.applies(path, route) {
                 continue;
             }
-            match &n.kind {
-                Kind::Waf => {
-                    if let Some(r) = waf(req) {
-                        return Some(r);
-                    }
+            let refused = match &n.kind {
+                Kind::AutoBan { id } => {
+                    let wait = req.with_client_ip(self.ip, |ip| banned(*id, ip));
+                    ban = ban.or(Some(*id));
+                    wait.map(|wait| {
+                        let mut r = Response::json(403, "{\"error\":\"too many refused requests: try again later\"}");
+                        r.set_header("retry-after", wait.to_string());
+                        r
+                    })
                 }
-                Kind::BlockBots => {
-                    if is_bot(req) {
-                        return Some(Response::text(404, "Not Found"));
-                    }
-                }
+                Kind::Waf { headers } => waf(req, *headers),
+                Kind::BlockBots => is_bot(req).then(|| Response::text(404, "Not Found")),
                 Kind::Https if production => {
                     if req.header("x-forwarded-proto") == Some("http") {
                         let host = req.header("host").unwrap_or("");
@@ -215,18 +422,18 @@ impl Natives {
                         r.set_header("location", format!("https://{host}{}", req.target()));
                         return Some(r);
                     }
+                    None
                 }
-                Kind::RateLimit { per_minute, id } => {
-                    if let Some(wait) = req.with_client_ip(|ip| limited(*id, *per_minute, ip)) {
-                        let mut r = Response::json(429, "{\"error\":\"too many requests\"}");
-                        r.set_header("retry-after", wait.to_string());
-                        return Some(r);
-                    }
-                }
-                Kind::BodyLimit(max) => {
-                    if req.body.len() > *max {
-                        return Some(Response::json(413, "{\"error\":\"body too large\"}"));
-                    }
+                Kind::RateLimit { per_minute, id } => req.with_client_ip(self.ip, |ip| limited(*id, *per_minute, ip)).map(|wait| {
+                    let mut r = Response::json(429, "{\"error\":\"too many requests\"}");
+                    r.set_header("retry-after", wait.to_string());
+                    r
+                }),
+                Kind::BodyLimit(max) => (req.body.len() > *max).then(|| Response::json(413, "{\"error\":\"body too large\"}")),
+                Kind::ContentType { json_only } => {
+                    let checked = matches!(req.method(), "POST" | "PUT" | "PATCH" | "DELETE") && !req.body.is_empty();
+                    (checked && !body_type_allowed(req.header("content-type").unwrap_or(""), *json_only))
+                        .then(|| Response::json(415, "{\"error\":\"unsupported content type\"}"))
                 }
                 Kind::BasicAuth { expected, realm } => {
                     let ok = req
@@ -234,28 +441,25 @@ impl Natives {
                         .and_then(|h| h.strip_prefix("Basic ").or_else(|| h.strip_prefix("basic ")))
                         .and_then(|b| base64_decode(b.trim()))
                         .is_some_and(|got| constant_eq(&got, expected.as_bytes()));
-                    if !ok {
+                    (!ok).then(|| {
                         let mut r = Response::text(401, "Unauthorized");
                         r.set_header("www-authenticate", format!("Basic realm=\"{realm}\", charset=\"UTF-8\""));
-                        return Some(r);
-                    }
+                        r
+                    })
                 }
                 Kind::Bearer { token } => {
                     let ok = req
                         .header("authorization")
                         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
                         .is_some_and(|t| constant_eq(t.trim().as_bytes(), token.as_bytes()));
-                    if !ok {
+                    (!ok).then(|| {
                         let mut r = Response::json(401, "{\"error\":\"unauthorized\"}");
                         r.set_header("www-authenticate", "Bearer");
-                        return Some(r);
-                    }
+                        r
+                    })
                 }
-                Kind::Csrf => {
-                    if !matches!(req.method(), "GET" | "HEAD" | "OPTIONS") && cross_site(req) {
-                        return Some(Response::json(403, "{\"error\":\"cross-site request refused\"}"));
-                    }
-                }
+                Kind::Csrf => (!matches!(req.method(), "GET" | "HEAD" | "OPTIONS") && cross_site(req))
+                    .then(|| Response::json(403, "{\"error\":\"cross-site request refused\"}")),
                 Kind::Cors { origins, methods, headers, credentials, max_age }
                     if req.method() == "OPTIONS" && req.header("access-control-request-method").is_some() =>
                 {
@@ -272,21 +476,66 @@ impl Natives {
                     }
                     return Some(r);
                 }
-                _ => {}
+                Kind::Idempotency { id, ttl } => {
+                    // After all the others: a request they refuse is not one that ran.
+                    idempotent = idempotent.or(Some((*id, *ttl)));
+                    None
+                }
+                _ => None,
+            };
+            if let Some(r) = refused {
+                if let (Some(id), false) = (ban, matches!(n.kind, Kind::AutoBan { .. })) {
+                    req.with_client_ip(self.ip, |ip| strike(id, ip));
+                }
+                if n.log {
+                    req.with_client_ip(self.ip, |ip| {
+                        let _ =
+                            writeln!(log, "shield: {} refused {} {} ({}) from {ip}", n.kind.name(), req.method(), req.target(), r.status);
+                    });
+                }
+                return Some(r);
             }
         }
-        None
+        let (id, ttl) = idempotent?;
+        // A request let through before, whose response never came: forgotten.
+        if let Some(stale) = self.pending.borrow_mut().take() {
+            idempotency::settle(stale, None);
+        }
+        match idempotency::check(id, ttl, req)? {
+            idempotency::Check::Answer(r) => Some(r),
+            idempotency::Check::Run(p) => {
+                *self.pending.borrow_mut() = Some(p);
+                None
+            }
+        }
+    }
+
+    /// Looks at the response of a handler (called when `after` is set):
+    /// `mw.idempotency` keeps it, the automatic bans count the refusals.
+    pub fn after(&self, req: &Request, route: Option<usize>, resp: &Response) {
+        if let Some(p) = self.pending.borrow_mut().take() {
+            idempotency::settle(p, Some(resp));
+        }
+        if matches!(resp.status, 401 | 403 | 429) {
+            let path = req.path();
+            for n in &self.list {
+                if let (Kind::AutoBan { id }, true) = (&n.kind, n.applies(path, route)) {
+                    req.with_client_ip(self.ip, |ip| strike(*id, ip));
+                }
+            }
+        }
     }
 
     /// Headers that depend on the request or on the path (written on each response).
-    pub fn dynamic_headers(&self, req: &Request, out: &mut Vec<u8>) {
+    pub fn dynamic_headers(&self, req: &Request, route: Option<usize>, out: &mut Vec<u8>) {
         let path = req.path();
         for n in &self.list {
-            if !n.applies(path) {
+            if !n.applies(path, route) {
                 continue;
             }
+            let global = n.scope.is_empty() && n.route.is_none();
             match &n.kind {
-                Kind::Cors { origins, credentials, .. } if !(n.scope.is_empty() && origins.len() == 1 && origins[0] == "*") => {
+                Kind::Cors { origins, credentials, .. } if !(global && origins.len() == 1 && origins[0] == "*") => {
                     if let Some(o) = allowed_origin(req, origins) {
                         out.extend_from_slice(format!("access-control-allow-origin: {o}\r\nvary: origin\r\n").as_bytes());
                         if *credentials {
@@ -294,20 +543,21 @@ impl Natives {
                         }
                     }
                 }
-                Kind::SecurityHeaders { csp } if !n.scope.is_empty() => {
-                    out.extend_from_slice(format!("content-security-policy: {csp}\r\nx-content-type-options: nosniff\r\nx-frame-options: SAMEORIGIN\r\nreferrer-policy: strict-origin-when-cross-origin\r\n").as_bytes());
-                }
-                Kind::Headers(hs) if !n.scope.is_empty() => {
-                    for (k, v) in hs {
-                        if !k.contains(['\r', '\n', ':']) && !v.contains(['\r', '\n']) {
-                            out.extend_from_slice(format!("{k}: {v}\r\n").as_bytes());
-                        }
-                    }
-                }
+                Kind::Headers(lines) if !global => out.extend_from_slice(lines),
                 _ => {}
             }
         }
     }
+}
+
+/// Whether a body of this content type is one the shield lets in: JSON,
+/// and without `json_only` the forms browsers send.
+fn body_type_allowed(content_type: &str, json_only: bool) -> bool {
+    let essence = content_type.split(';').next().unwrap_or("").trim();
+    let Some((kind, sub)) = essence.split_once('/') else { return false };
+    let is = |a: &str, b: &str| kind.eq_ignore_ascii_case(a) && sub.eq_ignore_ascii_case(b);
+    let json = is("application", "json") || (kind.eq_ignore_ascii_case("application") && ends_with_lower(sub.as_bytes(), "+json"));
+    json || (!json_only && (is("application", "x-www-form-urlencoded") || is("multipart", "form-data")))
 }
 
 fn list_text(v: &Value) -> String {
@@ -486,9 +736,30 @@ fn waf_refuses(target: &str) -> bool {
     }
 }
 
-/// A web application firewall on the path and the query.
-fn waf(req: &Request) -> Option<Response> {
-    waf_refuses(req.target()).then(|| Response::json(403, "{\"error\":\"request refused by the firewall\"}"))
+/// The headers the firewall does not read: secrets, and those whose
+/// values are lists of types and tags, not what a visitor types.
+const WAF_SKIPPED_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "accept",
+    "accept-encoding",
+    "accept-language",
+    "content-length",
+    "content-type",
+    "if-none-match",
+    "if-modified-since",
+    "sec-ch-ua",
+    "sec-ch-ua-platform",
+    "sec-ch-ua-mobile",
+];
+
+/// A web application firewall on the path and the query, and on the
+/// headers too with `headers` (Log4Shell came in a `User-Agent`).
+fn waf(req: &Request, headers: bool) -> Option<Response> {
+    let refused = waf_refuses(req.target())
+        || (headers && req.header_pairs().any(|(k, v)| !WAF_SKIPPED_HEADERS.iter().any(|s| k.eq_ignore_ascii_case(s)) && waf_refuses(v)));
+    refused.then(|| Response::json(403, "{\"error\":\"request refused by the firewall\"}"))
 }
 
 const BOT_PATHS: &[&str] = &[
@@ -626,6 +897,7 @@ fn windows() -> &'static [Mutex<Window>] {
     W.get_or_init(|| (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect())
 }
 
+#[cfg(test)]
 fn next_limiter() -> usize {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -660,6 +932,58 @@ fn limited(id: usize, per_minute: u32, ip: &str) -> Option<u64> {
         Some(60u64.saturating_sub(now.duration_since(start).as_secs()).max(1))
     } else {
         None
+    }
+}
+
+// ----- the automatic bans of the strict shield, shared by the workers ----
+
+/// Refusals within a minute before an address is banned, and for how long.
+const BAN_STRIKES: u32 = 20;
+const BAN_WINDOW: Duration = Duration::from_secs(60);
+const BAN_FOR: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Clone, Copy)]
+struct Strikes {
+    count: u32,
+    since: Instant,
+    banned_until: Option<Instant>,
+}
+
+type Bans = HashMap<(usize, String), Strikes>;
+
+fn bans() -> &'static Mutex<Bans> {
+    static B: OnceLock<Mutex<Bans>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `Some(seconds left)` while this address is banned.
+fn banned(id: usize, ip: &str) -> Option<u64> {
+    let map = bans().lock().unwrap_or_else(|e| e.into_inner());
+    if map.is_empty() {
+        return None;
+    }
+    let until = map.get(&(id, ip) as &dyn WindowKey)?.banned_until?;
+    let now = Instant::now();
+    (until > now).then(|| until.duration_since(now).as_secs().max(1))
+}
+
+/// One more refusal for this address; too many within a minute ban it.
+fn strike(id: usize, ip: &str) {
+    let mut map = bans().lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    if map.len() > 100_000 {
+        map.retain(|_, s| s.banned_until.is_some_and(|u| u > now) || now.duration_since(s.since) < BAN_WINDOW);
+    }
+    let s = match map.get_mut(&(id, ip) as &dyn WindowKey) {
+        Some(s) => s,
+        None => map.entry((id, ip.to_string())).or_insert(Strikes { count: 0, since: now, banned_until: None }),
+    };
+    if now.duration_since(s.since) >= BAN_WINDOW {
+        (s.count, s.since) = (0, now);
+    }
+    s.count += 1;
+    if s.count >= BAN_STRIKES {
+        (s.count, s.since, s.banned_until) = (0, now, Some(now + BAN_FOR));
     }
 }
 
@@ -797,7 +1121,8 @@ mod tests {
     fn firewall_refuses_what_it_refused() {
         for t in TARGETS {
             assert_eq!(waf_refuses(t), waf_before(t), "{t}");
-            assert_eq!(waf(&request(t, None)).is_some(), waf_before(t), "{t}");
+            assert_eq!(waf(&request(t, None), false).is_some(), waf_before(t), "{t}");
+            assert_eq!(waf(&request(t, None), true).is_some(), waf_before(t), "{t}");
         }
         assert!(waf_refuses("/?q=UNION%20SELECT"));
         assert!(waf_refuses("/?q=benchmar\u{212A}(1)"));
@@ -943,6 +1268,89 @@ mod tests {
         }
         let shard_total: usize = windows().iter().map(|w| w.lock().unwrap().keys().filter(|k| k.0 == id).count()).sum();
         assert_eq!(shard_total, 4);
+    }
+
+    #[test]
+    fn a_prefix_holds_its_path_and_what_is_below() {
+        for (path, prefix, inside) in [
+            ("/admin", "/admin", true),
+            ("/admin/", "/admin", true),
+            ("/admin/users/7", "/admin", true),
+            ("/administrators", "/admin", false),
+            ("/admin.json", "/admin", false),
+            ("/adm", "/admin", false),
+            ("/", "/admin", false),
+            ("/api/v1/x", "/api/v1", true),
+            ("/api/v10", "/api/v1", false),
+        ] {
+            assert_eq!(under(path, prefix), inside, "{path} under {prefix}");
+        }
+    }
+
+    #[test]
+    fn the_kinds_of_bodies_a_shield_lets_in() {
+        for (content_type, strict, api) in [
+            ("application/json", true, true),
+            ("Application/JSON; charset=utf-8", true, true),
+            ("application/problem+json", true, true),
+            ("application/vnd.api+JSON", true, true),
+            ("application/x-www-form-urlencoded", true, false),
+            ("multipart/form-data; boundary=x", true, false),
+            ("application/jsonx", false, false),
+            ("application/xml", false, false),
+            ("text/plain", false, false),
+            ("text/json", false, false),
+            ("json", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!(body_type_allowed(content_type, false), strict, "{content_type}");
+            assert_eq!(body_type_allowed(content_type, true), api, "{content_type}");
+        }
+    }
+
+    #[test]
+    fn twenty_refusals_in_a_minute_ban_an_address() {
+        let id = next_limiter() + (1 << 40);
+        assert!(banned(id, "1.2.3.4").is_none());
+        for _ in 0..BAN_STRIKES - 1 {
+            strike(id, "1.2.3.4");
+        }
+        assert!(banned(id, "1.2.3.4").is_none());
+        strike(id, "5.6.7.8");
+        strike(id + 1, "1.2.3.4");
+        assert!(banned(id, "1.2.3.4").is_none());
+        strike(id, "1.2.3.4");
+        let wait = banned(id, "1.2.3.4").expect("banned");
+        assert!((BAN_FOR.as_secs() - 5..=BAN_FOR.as_secs()).contains(&wait), "{wait}");
+        // The others, and the other shields, are not.
+        assert!(banned(id, "5.6.7.8").is_none() && banned(id + 1, "1.2.3.4").is_none());
+    }
+
+    #[test]
+    fn the_numbers_of_the_limits_are_the_same_on_every_worker() {
+        let numbers = |seed| {
+            let mut ids = Ids { seed, next: 0 };
+            [ids.take(), ids.take(), ids.take()]
+        };
+        assert_eq!(numbers(7), numbers(7));
+        assert_ne!(numbers(7), numbers(8));
+        let n = numbers(7);
+        assert!(n[0] != n[1] && n[1] != n[2] && n[0] != n[2]);
+    }
+
+    #[test]
+    fn security_headers_are_whole_lines() {
+        let lines = |csp, level, production| String::from_utf8(security_headers(csp, level, production)).unwrap();
+        let recommended = lines(DEFAULT_CSP, Level::Recommended, false);
+        assert!(recommended.starts_with("content-security-policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"));
+        assert!(recommended.ends_with("cross-origin-opener-policy: same-origin\r\n") && !recommended.contains("strict-transport-security"));
+        assert!(
+            lines(DEFAULT_CSP, Level::Recommended, true).ends_with("strict-transport-security: max-age=31536000; includeSubDomains\r\n")
+        );
+        assert!(lines(STRICT_CSP, Level::Strict, false).contains("cross-origin-embedder-policy: require-corp\r\n"));
+        assert!(lines(API_CSP, Level::Api, false).contains("cache-control: no-store\r\n"));
+        // A policy that would start another header is left out, not written.
+        assert!(!lines("x\r\nset-cookie: a=b", Level::Recommended, false).contains("set-cookie"));
     }
 
     #[test]

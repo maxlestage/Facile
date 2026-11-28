@@ -3,7 +3,8 @@
 //! - `GET /api/taches`: the rows; `?fait=false` filters on a field,
 //!   `?q=lait` searches the text fields, `?order=-created_at` sorts (a `-`
 //!   for descending), `?limit=10&offset=20`, or `?page=2&per_page=10` for
-//!   `{items page per_page total pages}`;
+//!   `{items page per_page total pages}`; the number of rows before
+//!   `limit` and `offset` is in the `X-Total-Count` header;
 //! - `POST /api/taches`: adds the row of the JSON body (or form): 201;
 //! - `GET`, `PUT`, `PATCH`, `DELETE /api/taches/:id`.
 //!
@@ -73,7 +74,10 @@ fn body_record(it: &mut Interp, req: &Value, span: Span) -> Fallible<Result<Reco
         _ => Ok(Err(respond::response_value(
             400,
             vec![("content-type".into(), "application/json".into())],
-            "{\"error\":\"the body must be a JSON object\"}",
+            &facile_core::json::to_json_text(&util::record(vec![(
+                "error",
+                Value::text(&tr("the body must be a JSON object", "le corps doit être un objet JSON")),
+            )])),
         ))),
     }
 }
@@ -99,10 +103,11 @@ fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             };
             let mut page = None;
             let mut per = None;
+            let (mut limit, mut offset) = (None, None);
             for (k, v) in &query {
                 match k.as_str() {
-                    "limit" => q = (query_fn("limit").func)(it, &[q, Value::Int(v.parse().unwrap_or(100))], span)?,
-                    "offset" => q = (query_fn("offset").func)(it, &[q, Value::Int(v.parse().unwrap_or(0))], span)?,
+                    "limit" => limit = Some(v.parse::<i64>().unwrap_or(100).max(0)),
+                    "offset" => offset = Some(v.parse::<i64>().unwrap_or(0).max(0)),
                     "page" => page = v.parse::<i64>().ok(),
                     "per_page" => per = v.parse::<i64>().ok(),
                     "order" => {
@@ -123,11 +128,36 @@ fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
                 }
             }
             match page {
-                Some(p) => call(it, "paginate", vec![q, Value::Int(p), Value::Int(per.unwrap_or(20))], span),
+                Some(p) => {
+                    let paged = call(it, "paginate", vec![q, Value::Int(p), Value::Int(per.unwrap_or(20))], span)?;
+                    let total = match field(&paged, "total") {
+                        Some(Value::Int(n)) => *n,
+                        _ => return Ok(paged),
+                    };
+                    Ok(respond::json_with_header(&paged, "x-total-count", total))
+                }
                 None => {
-                    let has_limit = query.iter().any(|(k, _)| k == "limit");
-                    let q = if has_limit { q } else { (query_fn("limit").func)(it, &[q, Value::Int(1000)], span)? };
-                    call(it, "all", vec![q], span)
+                    let limit = limit.unwrap_or(1000);
+                    let mut window = (query_fn("limit").func)(it, &[q.clone(), Value::Int(limit)], span)?;
+                    if let Some(o) = offset {
+                        window = (query_fn("offset").func)(it, &[window, Value::Int(o)], span)?;
+                    }
+                    let rows = call(it, "all", vec![window], span)?;
+                    let got = match &rows {
+                        Value::List(l) => l.len() as i64,
+                        _ => return Ok(rows),
+                    };
+                    let skipped = offset.unwrap_or(0);
+                    // A page that is not full ends the rows: their number is known without counting them.
+                    let total = if got < limit && (got > 0 || skipped == 0) {
+                        skipped + got
+                    } else {
+                        match call(it, "count", vec![q], span)? {
+                            Value::Int(n) => n,
+                            _ => skipped + got,
+                        }
+                    };
+                    Ok(respond::json_with_header(&rows, "x-total-count", total))
                 }
             }
         }

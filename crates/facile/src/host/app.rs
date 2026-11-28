@@ -61,46 +61,109 @@ fn push(r: &Record, key: &str, item: Value) -> Value {
 
 const METHODS: [&str; 8] = ["get", "post", "put", "patch", "delete", "head", "options", "any"];
 
+/// The middlewares of `mw` that are switches of the whole application:
+/// they cannot be given to one route.
+const WHOLE_APP: [&str; 5] = ["logger", "compress", "request_id", "timing", "shield"];
+
+/// The middlewares given to one route (`on_get(app "/admin" page [only_admins])`):
+/// the functions written in Rythme, and those of `mw`.
+fn route_middlewares(a: &[Value], i: usize, f: &str, span: Span) -> Fallible<(Vec<Value>, Vec<Value>)> {
+    let items: Vec<Value> = match a.get(i) {
+        None => Vec::new(),
+        Some(Value::List(l)) => l.iter().cloned().collect(),
+        Some(one) => vec![one.clone()],
+    };
+    let (mut functions, mut natives) = (Vec::new(), Vec::new());
+    for m in items {
+        match &m {
+            Value::Record(r) if r.get("native").is_some() => {
+                let kind = r.get("native").and_then(util::name_of).unwrap_or_default();
+                if WHOLE_APP.contains(&kind.as_str()) {
+                    return Err(error(
+                        f,
+                        tr(
+                            &format!("`mw.{kind}()` works for the whole application: give it to `middleware(app mw.{kind}())`, not to one route"),
+                            &format!("`mw.{kind}()` vaut pour toute l'application : donnez-le à `middleware(app mw.{kind}())`, pas à une seule route"),
+                        ),
+                        span,
+                    ));
+                }
+                natives.push(m);
+            }
+            m if m.is_callable() => functions.push(m.clone()),
+            _ => {
+                return Err(error(
+                    f,
+                    tr(
+                        "the last argument is a list of middlewares: functions `fn(req next)` or those of `mw` (`[only_admins mw.bearer(token)]`)",
+                        "le dernier argument est une liste de middlewares : des fonctions `fn(req next)` ou ceux de `mw` (`[admins_seulement mw.bearer(jeton)]`)",
+                    ),
+                    span,
+                ))
+            }
+        }
+    }
+    Ok((functions, natives))
+}
+
 fn route(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
-    let app = app_arg(a, "route", span)?;
-    let method = name_arg(a, 1, "route", span)?.to_ascii_lowercase();
+    route_named("route", a, span)
+}
+
+fn route_named(f: &str, a: &[Value], span: Span) -> Fallible<Value> {
+    let app = app_arg(a, f, span)?;
+    let method = name_arg(a, 1, f, span)?.to_ascii_lowercase();
     if !METHODS.contains(&method.as_str()) {
         return Err(error(
-            "route",
+            f,
             tr(
-                &format!("`{method}` is not an HTTP method: use :get, :post, :put, :patch, :delete, :options or :any"),
-                &format!("`{method}` n'est pas une méthode HTTP : utilisez :get, :post, :put, :patch, :delete, :options ou :any"),
+                &format!("`{method}` is not an HTTP method: use :get, :post, :put, :patch, :delete, :head, :options or :any"),
+                &format!("`{method}` n'est pas une méthode HTTP : utilisez :get, :post, :put, :patch, :delete, :head, :options ou :any"),
             ),
             span,
         ));
     }
-    let path = text_arg(a, 2, "route", span)?;
-    crate::router::Pattern::parse(path).map_err(|e| error("route", e, span))?;
-    let handler = func_arg(a, 3, "route", span)?;
+    let path = text_arg(a, 2, f, span)?;
+    crate::router::Pattern::parse(path).map_err(|e| error(f, e, span))?;
+    let handler = func_arg(a, 3, f, span)?;
+    let (functions, natives) = route_middlewares(a, 4, f, span)?;
     let r = util::record(vec![
         ("method", util::sym(&method)),
         ("path", Value::text(path)),
         ("handler", handler.clone()),
-        ("middlewares", Value::list(Vec::new())),
+        ("middlewares", Value::list(functions)),
+        ("natives", Value::list(natives)),
     ]);
     Ok(push(app, "routes", r))
 }
 
-/// `get(app path handler)` is `route(app :get path handler)`: one function per method.
+/// `on_get(app path handler)` is `route(app :get path handler)`: one function per method.
 macro_rules! method_fns {
     ($( $f:ident => $m:literal ),*) => {
         $(
-            fn $f(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
-                if a.len() != 3 {
-                    return Err(error(concat!("on_", $m), tr("give the application, a path and a function", "donnez l'application, un chemin et une fonction"), span));
+            fn $f(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+                let name = concat!("on_", $m);
+                if a.len() < 3 {
+                    return Err(error(name, tr("give the application, a path and a function", "donnez l'application, un chemin et une fonction"), span));
                 }
-                route(it, &[a[0].clone(), util::sym($m), a[1].clone(), a[2].clone()], span)
+                let mut args = vec![a[0].clone(), util::sym($m), a[1].clone(), a[2].clone()];
+                args.extend(a.get(3).cloned());
+                route_named(name, &args, span)
             }
         )*
     };
 }
 
-method_fns!(on_get => "get", on_post => "post", on_put => "put", on_patch => "patch", on_delete => "delete");
+method_fns!(
+    on_get => "get",
+    on_post => "post",
+    on_put => "put",
+    on_patch => "patch",
+    on_delete => "delete",
+    on_head => "head",
+    on_options => "options",
+    on_any => "any"
+);
 
 fn middleware(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let app = app_arg(a, "middleware", span)?;
@@ -225,6 +288,7 @@ fn resource(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             ("path", Value::text(&p)),
             ("handler", handler),
             ("middlewares", Value::list(Vec::new())),
+            ("natives", Value::list(Vec::new())),
         ]);
         let Value::Record(cur) = &out else { unreachable!() };
         out = push(cur, "routes", r);
@@ -255,6 +319,32 @@ fn on_start(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     hook("on_start", "on_start", a, span)
 }
 
+/// Where `client_ip` may read the client's address.
+pub const CLIENT_IP: [&str; 5] = ["direct", "forwarded", "heroku", "cloudflare", "fly"];
+
+/// A header name: letters, digits and `-`.
+fn header_name(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// What the settings Facile reads must look like; the others are the application's own.
+fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
+    let wrong = |en: &str, fr: &str| Err(error("settings", tr(en, fr), span));
+    match (key, v) {
+        ("port", Value::Int(n)) if (1..=65535).contains(n) => Ok(()),
+        ("port", _) => wrong("`port` is a number between 1 and 65535: `{port: 8080}`", "`port` est un nombre entre 1 et 65535 : `{port: 8080}`"),
+        ("quiet", Value::Bool(_)) => Ok(()),
+        ("quiet", _) => wrong("`quiet` is `true` or `false`: `{quiet: true}`", "`quiet` vaut `true` ou `false` : `{quiet: true}`"),
+        ("client_ip", Value::Symbol(s)) if CLIENT_IP.contains(&&*s.name()) => Ok(()),
+        ("client_ip", Value::Text(t)) if header_name(t) => Ok(()),
+        ("client_ip", _) => wrong(
+            "`client_ip` says where the client's address is read: :direct (the connection), :forwarded or :heroku (the last address of X-Forwarded-For), :cloudflare, :fly, or the name of a header holding one address (\"x-real-ip\")",
+            "`client_ip` dit où lire l'adresse du client : :direct (la connexion), :forwarded ou :heroku (la dernière adresse de X-Forwarded-For), :cloudflare, :fly, ou le nom d'un en-tête qui porte une adresse (\"x-real-ip\")",
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// `settings(app {cache: false body_limit: 1_000_000})`.
 fn settings(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let app = app_arg(a, "settings", span)?;
@@ -264,6 +354,7 @@ fn settings(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         _ => Record::new(),
     };
     for (k, v) in new.iter() {
+        check_setting(k, v, span)?;
         cur.set(k.clone(), v.clone());
     }
     Ok(util::with_field(app, "settings", Value::Record(Rc::new(cur))))
@@ -284,22 +375,29 @@ pub static APP: &[Builtin] = &[
     host!("app", "app(name)", 1, 1, new_app,
         "A new web application, without routes yet. The file ends with the application to serve.",
         "Une nouvelle application web, encore sans routes. Le fichier se termine par l'application à servir."),
-    host!("route", "route(app method path handler)", 4, 4, route,
-        "The application with one more route: `route(app :get \"/taches/:id\" detail)`. The handler gets the request.",
-        "L'application avec une route de plus : `route(app :get \"/taches/:id\" detail)`. Le handler reçoit la requête."),
-    host!("on_get", "on_get(app path handler)", 3, 3, on_get,
-        "`route(app :get path handler)`.", "`route(app :get chemin handler)`."),
-    host!("on_post", "on_post(app path handler)", 3, 3, on_post,
+    host!("route", "route(app method path handler middlewares)", 4, 5, route,
+        "The application with one more route: `route(app :get \"/taches/:id\" detail)`. The handler gets the request. Optional: middlewares for this route only (`[only_admins mw.bearer(token)]`).",
+        "L'application avec une route de plus : `route(app :get \"/taches/:id\" detail)`. Le handler reçoit la requête. En option : des middlewares pour cette route seulement (`[admins_seulement mw.bearer(jeton)]`)."),
+    host!("on_get", "on_get(app path handler middlewares)", 3, 4, on_get,
+        "`route(app :get path handler)`. Optional: middlewares for this route only.", "`route(app :get chemin handler)`. En option : des middlewares pour cette route seulement."),
+    host!("on_post", "on_post(app path handler middlewares)", 3, 4, on_post,
         "`route(app :post path handler)`.", "`route(app :post chemin handler)`."),
-    host!("on_put", "on_put(app path handler)", 3, 3, on_put,
+    host!("on_put", "on_put(app path handler middlewares)", 3, 4, on_put,
         "`route(app :put path handler)`.", "`route(app :put chemin handler)`."),
-    host!("on_patch", "on_patch(app path handler)", 3, 3, on_patch,
+    host!("on_patch", "on_patch(app path handler middlewares)", 3, 4, on_patch,
         "`route(app :patch path handler)`.", "`route(app :patch chemin handler)`."),
-    host!("on_delete", "on_delete(app path handler)", 3, 3, on_delete,
+    host!("on_delete", "on_delete(app path handler middlewares)", 3, 4, on_delete,
         "`route(app :delete path handler)`.", "`route(app :delete chemin handler)`."),
+    host!("on_head", "on_head(app path handler middlewares)", 3, 4, on_head,
+        "`route(app :head path handler)`: its own answer to `HEAD` (without one, `HEAD` uses the `GET` route).",
+        "`route(app :head chemin handler)` : sa propre réponse à `HEAD` (sans elle, `HEAD` prend la route `GET`)."),
+    host!("on_options", "on_options(app path handler middlewares)", 3, 4, on_options,
+        "`route(app :options path handler)`.", "`route(app :options chemin handler)`."),
+    host!("on_any", "on_any(app path handler middlewares)", 3, 4, on_any,
+        "`route(app :any path handler)`: every method.", "`route(app :any chemin handler)` : toutes les méthodes."),
     host!("middleware", "middleware(app middleware)", 2, 2, middleware,
-        "The application with a middleware around every route: a function `fn(req next)`, or one of `mw`.",
-        "L'application avec un middleware autour de chaque route : une fonction `fn(req next)`, ou l'un de `mw`."),
+        "The application with a middleware around every route: a function `fn(req next)`, or one of `mw`. For one route, give it to the route; for a group, to an application put under a prefix by `mount`.",
+        "L'application avec un middleware autour de chaque route : une fonction `fn(req next)`, ou l'un de `mw`. Pour une seule route, donnez-le à la route ; pour un groupe, à une application placée sous un préfixe par `mount`."),
     host!("mount", "mount(app prefix other_app)", 3, 3, mount,
         "The routes of another application under a prefix, with its middlewares: `mount(app \"/admin\" admin)`.",
         "Les routes d'une autre application sous un préfixe, avec ses middlewares : `mount(app \"/admin\" admin)`."),
@@ -321,8 +419,8 @@ pub static APP: &[Builtin] = &[
         "A function called once when the server starts (to fill a database, say).",
         "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple)."),
     host!("settings", "settings(app settings)", 2, 2, settings,
-        "Settings: `{cache: false}`, `{body_limit: 1000000}`, `{workers: 4}`, `{lang: \"fr\"}`.",
-        "Des réglages : `{cache: false}`, `{body_limit: 1000000}`, `{workers: 4}`, `{lang: \"fr\"}`."),
+        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`.",
+        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`."),
     host!("database", "database(app url)", 2, 2, database,
         "The database: `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` wins when it is set.",
         "La base de données : `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` l'emporte s'il est défini."),

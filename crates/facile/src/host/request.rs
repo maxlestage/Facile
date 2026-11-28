@@ -18,11 +18,13 @@ use rythme::source::Span;
 use rythme::symbol::Sym;
 use rythme::value::{Record, Shape, Value};
 
-use crate::http::{decode, Request};
+use crate::http::{decode, IpSource, Request};
 
 thread_local! {
     /// The request being answered, while its handler runs.
     static CURRENT: Cell<*const Request> = const { Cell::new(std::ptr::null()) };
+    /// Where the application of this request reads the client's address.
+    static IP_SOURCE: Cell<IpSource> = const { Cell::new(IpSource::Direct) };
     static SHAPE: Rc<Shape> = Rc::new(Shape::new(
         ["method", "path", "params", "query", "header", "cookie", "body", "json", "form", "ip"].iter().map(|k| Rc::from(*k)).collect(),
     ));
@@ -33,11 +35,13 @@ thread_local! {
         .collect();
 }
 
-/// Runs `f` with `req` as the current request.
-pub fn with_request<R>(req: &Request, f: impl FnOnce() -> R) -> R {
+/// Runs `f` with `req` as the current request, its client's address read from `ip`.
+pub fn with_request<R>(req: &Request, ip: IpSource, f: impl FnOnce() -> R) -> R {
     let prev = CURRENT.with(|c| c.replace(req as *const Request));
+    let prev_ip = IP_SOURCE.with(|c| c.replace(ip));
     let out = f();
     CURRENT.with(|c| c.set(prev));
+    IP_SOURCE.with(|c| c.set(prev_ip));
     out
 }
 
@@ -131,7 +135,8 @@ fn form(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
 }
 
 fn ip(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
-    current("ip", span, |r| Value::text(&r.client_ip_text()))
+    let source = IP_SOURCE.with(|c| c.get());
+    current("ip", span, |r| r.with_client_ip(source, Value::text))
 }
 
 /// The functions in the request record, in the order of its shape.
@@ -179,8 +184,8 @@ pub static ACCESSORS: [Builtin; 6] = [
         0,
         0,
         ip,
-        "The client's address (the first of X-Forwarded-For behind a proxy).",
-        "L'adresse du client (la première de X-Forwarded-For derrière un proxy)."
+        "The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :heroku})` names it.",
+        "L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :heroku})` le nomme."
     ),
 ];
 

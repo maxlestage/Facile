@@ -1,0 +1,7 @@
+# `mw.idempotency` on one route, its answers kept one second.
+
+fn payer(req) = json({id: uuid()} 201)
+
+app("Paiements courts")
+  |> on_post("/court" payer [mw.idempotency({ttl: 1})])
+  |> on_post("/libre" payer)

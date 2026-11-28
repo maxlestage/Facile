@@ -14,6 +14,8 @@
 
 Options : `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (la langue des messages ; `settings(app {lang: "fr"})` la fixe pour l'application).
 
+`dev`, `serve`, `check` et `routes` lisent d'abord le fichier `.env` du dossier de l'application, s'il y en a un : des lignes `CLE=valeur`, des commentaires `#`, un `export` facultatif, des guillemets. Une variable que l'environnement a déjà garde sa valeur.
+
 ## Le rechargement
 
-`facile dev` relance le serveur dès qu'un fichier `.ry` change. Si l'application a une erreur, le message s'affiche et `facile dev` attend la correction suivante. Les fichiers statiques sont relus à chaque requête : une feuille de style modifiée se voit en rechargeant la page.
+`facile dev` relance le serveur dès qu'un fichier `.ry`, ou le fichier `.env`, change. Si l'application a une erreur, le message s'affiche et `facile dev` attend la correction suivante. Les fichiers statiques sont relus à chaque requête : une feuille de style modifiée se voit en rechargeant la page.

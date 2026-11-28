@@ -12,11 +12,21 @@ app("Boutique")
   |> on_put("/panier/:id" remplacer)
   |> on_patch("/panier/:id" modifier)
   |> on_delete("/panier/:id" retirer)
-  |> route(:options "/panier" options)
-  |> route(:any "/sonde" sonde)
+  |> on_head("/panier" poids)
+  |> on_options("/panier" methodes)
+  |> on_any("/sonde" sonde)
 ```
 
-`on_get(app chemin handler)` est `route(app :get chemin handler)`. `:any` accepte toutes les méthodes. Une requête `HEAD` utilise la route `GET`, sans corps dans la réponse.
+| Fonction | Répond à |
+|---|---|
+| `on_get(app chemin handler)` | `GET`, et `HEAD` aussi (la même réponse, sans son corps) |
+| `on_post`, `on_put`, `on_patch`, `on_delete` | `POST`, `PUT`, `PATCH`, `DELETE` |
+| `on_head` | `HEAD`, avec son propre handler |
+| `on_options` | `OPTIONS` |
+| `on_any` | toutes les méthodes |
+| `route(app methode chemin handler)` | la méthode donnée : `:get`, `:post`, `:put`, `:patch`, `:delete`, `:head`, `:options`, `:any` |
+
+`on_get(app chemin handler)` est `route(app :get chemin handler)`. Sans route à elle, une requête `OPTIONS` sur un chemin connu reçoit `204` avec l'en-tête `Allow` : les méthodes que le chemin accepte.
 
 ## Paramètres de chemin
 
@@ -51,7 +61,36 @@ app("Boutique")
   |> mount("/admin" admin)
 ```
 
-Les routes de `admin` deviennent `/admin` et `/admin/commandes`, et seuls elles passent par son authentification.
+Les routes de `admin` deviennent `/admin` et `/admin/commandes`, et seules elles passent par son authentification : ses middlewares gardent `/admin` et tout ce qui est dessous (`/admin/...`), pas `/administrateurs`. C'est ainsi qu'on met toute une partie d'un site derrière un mot de passe ou un jeton.
+
+## Des middlewares pour une seule route
+
+Chaque fonction `on_*`, et `route`, prend un dernier argument : les middlewares de cette route seulement. Ce sont des fonctions `fn(req next)` écrites en Rythme, ou des middlewares de `mw`, dans une liste (ou un seul) :
+
+```rythme
+fn admins_seulement(req next) = match req.cookie("role")
+  Some("admin") -> next(req)
+  _ -> problem(403 "réservé aux admins")
+end
+
+app("Boutique")
+  |> on_get("/" accueil)
+  |> on_get("/stats" stats [admins_seulement])
+  |> on_post("/api/commandes" creer [mw.bearer(jeton) mw.rate_limit(30)])
+  |> on_post("/paiements" payer [mw.idempotency()])
+```
+
+`/stats` passe par `admins_seulement`, les autres routes non. Les middlewares de l'application passent d'abord, puis ceux de la route, dans leur ordre. Ceux de `mw` passent avant tout, comme toujours, pour la route que vise la requête : `POST /api/commandes` demande le jeton, `GET /api/commandes` (une autre route) non.
+
+Un middleware se place à trois endroits :
+
+| Où | S'écrit | Passe pour |
+|---|---|---|
+| Toute l'application | `middleware(app m)` | toutes les routes |
+| Un groupe | `middleware(groupe m)`, puis `mount(app "/prefixe" groupe)` | les routes sous le préfixe |
+| Une route | `on_get(app chemin handler [m])` | cette route |
+
+`mw.logger()`, `mw.compress()`, `mw.request_id()`, `mw.timing()` et `mw.shield()` sont des interrupteurs de toute l'application : Facile les refuse sur une seule route et dit où les mettre.
 
 ## Fichiers statiques
 
@@ -73,7 +112,7 @@ app("Site")
   |> on_error(en_cas_d_erreur)
 ```
 
-Sans `not_found`, Facile répond une page 404 sobre (ou du JSON si le client n'accepte pas le HTML). Une méthode non prévue sur un chemin connu donne `405` avec l'en-tête `Allow`. En développement, une erreur d'exécution affiche le message complet de Rythme ; en production, une page courte.
+Sans `not_found`, Facile répond une page 404 sobre (ou du JSON si le client n'accepte pas le HTML). Une méthode non prévue sur un chemin connu donne `405` avec l'en-tête `Allow` (et `OPTIONS` donne `204` avec le même en-tête). En développement, une erreur d'exécution affiche le message complet de Rythme ; en production, une page courte.
 
 ## Au démarrage
 
@@ -84,3 +123,38 @@ app("Tâches") |> models([taches]) |> on_start(remplir)
 ```
 
 `on_start` est appelé **une fois**, avant que les workers ne commencent à servir.
+
+## Réglages
+
+```rythme
+app("Boutique") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloudflare})
+```
+
+| Réglage | Effet | Par défaut |
+|---|---|---|
+| `port` | le port d'écoute, quand ni `--port` ni `PORT` ne le disent | `3000` |
+| `workers` | le nombre de workers, quand ni `--workers` ni `WEB_CONCURRENCY` ne le disent | un par cœur |
+| `quiet` | `true` : pas de ligne de démarrage, et pas de journal des requêtes même avec `mw.logger()` | `false` |
+| `client_ip` | où lire l'adresse du client (voir [Sécurité](/docs/security)) | la connexion ; sur Heroku, son routeur |
+| `cache` | `false` : pas de cache des réponses pures | `true` |
+| `body_limit` | le plus gros corps que le serveur lit, en octets | 8 Mio |
+| `lang` | la langue des pages et des messages de Facile | celle du système |
+
+Le port est choisi dans cet ordre : l'option `--port`, la variable `PORT`, `settings(app {port: ...})`, puis 3000. Ce que l'hébergeur fixe l'emporte toujours sur ce que l'application a écrit.
+
+Vos propres réglages se lisent avec `env(nom)` de Rythme, qui donne `Some(texte)` ou `None` :
+
+```rythme
+nom_du_site = unwrap_or(env("NOM_DU_SITE") "Mon site")
+```
+
+Pendant le développement, écrivez-les dans un **fichier `.env`** à côté de `app.ry` : `facile dev`, `serve`, `check` et `routes` le lisent au démarrage.
+
+```sh
+# .env
+PORT=8080
+NOM_DU_SITE="Ma boutique"
+export API_JETON='0123456789abcdef0123'
+```
+
+Un `CLE=valeur` par ligne ; `#` commence un commentaire ; `export` est permis ; les valeurs peuvent être entre guillemets. Une variable que l'environnement a déjà **garde sa valeur** : en production ce sont les réglages de l'hébergeur qui comptent, pas le fichier. `facile new` met `.env` dans `.gitignore` : gardez les secrets hors de Git.

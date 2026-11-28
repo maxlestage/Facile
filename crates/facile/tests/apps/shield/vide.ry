@@ -1,0 +1,5 @@
+# `mw.shield({})`: empty options change nothing.
+
+fn ok(req) = "ok"
+
+app("Vide") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({}))

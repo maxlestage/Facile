@@ -595,7 +595,7 @@ fn prepare(m: &Model, input: &Record, partial: bool, current_id: Option<i64>) ->
         match check_value(f, &value) {
             Ok(c) => {
                 if f.unique && unique_taken(m, f, &c, current_id) {
-                    errors.push((f.name.clone(), tr("is already taken", "est déjà pris")));
+                    errors.push((f.name.clone(), taken()));
                 }
                 cols.push(f.name.clone());
                 cells.push(c);
@@ -686,14 +686,22 @@ fn unique_taken(m: &Model, f: &Field, c: &Cell, current: Option<i64>) -> bool {
     matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
 }
 
+/// What is said of a unique field whose value another row has.
+fn taken() -> String {
+    tr("is already taken", "est déjà pris")
+}
+
 /// `Err({status: 422 error: "..." fields: {titre: "est obligatoire"}})`.
+/// When all that is wrong is a unique value already taken, the status is
+/// 409: the record is valid, it conflicts with a row.
 fn invalid(it: &Interp, errors: Vec<(String, String)>) -> Value {
+    let status = if errors.iter().all(|(_, e)| *e == taken()) { 409 } else { 422 };
     let mut fields = Record::new();
     for (k, v) in &errors {
         fields.set(Rc::from(k.as_str()), Value::text(v));
     }
     let summary = errors.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ");
-    it.err(util::record(vec![("status", Value::Int(422)), ("error", Value::text(&summary)), ("fields", Value::Record(Rc::new(fields)))]))
+    it.err(util::record(vec![("status", Value::Int(status)), ("error", Value::text(&summary)), ("fields", Value::Record(Rc::new(fields)))]))
 }
 
 fn db_error(it: &Interp, msg: String) -> Value {
@@ -1178,8 +1186,8 @@ pub static DB: &[Builtin] = &[
         2,
         2,
         db_insert,
-        "Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})`.",
-        "Ajoute une ligne, vérifiée par les règles des champs : `Ok(enregistrement avec son id)` ou `Err({status: 422 error fields})`."
+        "Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})` (status 409 when a unique value is already taken).",
+        "Ajoute une ligne, vérifiée par les règles des champs : `Ok(enregistrement avec son id)` ou `Err({status: 422 error fields})` (statut 409 quand une valeur unique est déjà prise)."
     ),
     host!(
         "insert_all",
@@ -1196,8 +1204,8 @@ pub static DB: &[Builtin] = &[
         3,
         3,
         db_update,
-        "Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})`.",
-        "Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422 ...})`."
+        "Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})` (409 for a unique value already taken).",
+        "Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422 ...})` (409 pour une valeur unique déjà prise)."
     ),
     host!(
         "save",

@@ -1,0 +1,14 @@
+# The strict shield: for sensitive sites.
+
+fn ok(req) = "ok"
+fn entre(req) = "ok" |> with_cookie("session" "abc")
+fn souple(req) = "ok" |> with_cookie("theme" "sombre" {same_site: "lax"})
+fn interdit(req) = problem(403 "non")
+
+app("Strict")
+  |> on_get("/" ok)
+  |> on_post("/ecrire" ok)
+  |> on_get("/entre" entre)
+  |> on_get("/souple" souple)
+  |> on_get("/interdit" interdit)
+  |> middleware(mw.shield({preset: :strict log: true}))

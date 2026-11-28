@@ -17,7 +17,7 @@ And functions to read the rest:
 fn info(req) = {
   agent: req.header("user-agent")        # Some(text) or None
   theme: req.cookie("theme")             # Some(text) or None
-  ip: req.ip()                           # the first of X-Forwarded-For behind a proxy
+  ip: req.ip()                           # the client's address
 }
 
 fn create(req) = match req.json()         # Ok(value) or Err(message)
@@ -32,6 +32,8 @@ end
 ```
 
 `req.body()` gives the body as text. JSON is read straight into Rythme values: objects become records, `null` becomes `None`.
+
+`req.ip()` is the address of the connection. Behind a proxy that is the proxy's address: name the proxy with `settings(app {client_ip: :heroku})` (or `:forwarded`, `:cloudflare`, `:fly`) and `req.ip()` is the visitor's, read from the header that proxy sets. On Heroku this is done for you. See [Security](/en/docs/security).
 
 ## What a handler returns
 
@@ -65,6 +67,7 @@ json({ok: true} 201)                        # JSON, with a status
 "Not here" |> status(404)                    # any response, another status
 redirect("/login")                           # 303 See Other (301, 302, 307, 308 too)
 send_file("reports/march.pdf")               # a file, with its media type
+send_file("files/invoice-42.pdf" {download: "invoice.pdf"})   # saved by the browser under that name
 no_content()                                 # 204
 problem(422 "the title is missing")         # {"error": "the title is missing"} and 422
 
@@ -73,7 +76,27 @@ json(products)
   |> with_cookie("seen" "yes" {max_age: 86400 same_site: "lax"})
 ```
 
-`with_cookie` sets `HttpOnly` and `SameSite=Lax` by default, and `Secure` in production. A header cannot hold a line break: Facile refuses it.
+`with_cookie` sets `HttpOnly` and `SameSite=Lax` by default, and `Secure` in production; `with_cookie(res "session" "" {max_age: 0})` deletes a cookie. A header cannot hold a line break: Facile refuses it.
+
+| Response | Written |
+|---|---|
+| text, with a status | `"queued" \|> status(202)` |
+| JSON | a record or a list, or `json(value 201)` |
+| HTML | a view, `page(...)`, or `html(text)` |
+| only a status | `no_content()`, `"" \|> status(202)` |
+| an error | `problem(422 "the title is missing")`, `Err(:forbidden)` |
+| a redirection | `redirect(url)`, `redirect(url 301)` |
+| a file | `send_file(path)` |
+| a download | `send_file(path {download: "name.pdf"})` |
+| a header, a cookie | `with_header(res name value)`, `with_cookie(res name value options)` |
+
+| Redirection | Status | Use it |
+|---|---|---|
+| `redirect(url)` | `303 See Other` | after a form |
+| `redirect(url 302)` | `302 Found` | a temporary redirection |
+| `redirect(url 307)` | `307 Temporary Redirect` | temporary, the method and the body are kept |
+| `redirect(url 301)` | `301 Moved Permanently` | a page that moved for good |
+| `redirect(url 308)` | `308 Permanent Redirect` | for good, the method and the body are kept |
 
 ## The cache of purity
 

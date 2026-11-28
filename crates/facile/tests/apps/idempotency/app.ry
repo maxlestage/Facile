@@ -1,0 +1,14 @@
+# `mw.idempotency()`: a request sent again gets the first answer again.
+
+## Each run makes a new identifier: an answer seen twice was kept.
+fn payer(req) = json({id: uuid()} 201) |> with_header("x-caisse" "1")
+fn echoue(req) = problem(503 "plus tard")
+fn refuse(req) = problem(422 "{uuid()}")
+
+app("Paiements")
+  |> on_post("/payer" payer)
+  |> on_patch("/payer" payer)
+  |> on_put("/payer" payer)
+  |> on_post("/echoue" echoue)
+  |> on_post("/refuse" refuse)
+  |> middleware(mw.idempotency())

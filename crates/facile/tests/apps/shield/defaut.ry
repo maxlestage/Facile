@@ -1,0 +1,5 @@
+# `mw.shield()` without options.
+
+fn ok(req) = "ok"
+
+app("Défaut") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield())
