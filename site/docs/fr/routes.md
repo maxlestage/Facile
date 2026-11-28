@@ -78,7 +78,7 @@ Sans `not_found`, Facile répond une page 404 sobre (ou du JSON si le client n'a
 ## Au démarrage
 
 ```rythme
-fn remplir() = if db.count(taches) > 0 then Ok([]) else db.insert_all(taches, [{titre: "Bienvenue"}])
+fn remplir() = if db.count(taches) > 0 then Ok([]) else db.insert_all(taches [{titre: "Bienvenue"} {titre: "Lire la documentation"}])
 
 app("Tâches") |> models([taches]) |> on_start(remplir)
 ```

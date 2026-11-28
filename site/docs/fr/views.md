@@ -9,7 +9,7 @@ fn carte(produit) = article({class: "carte"} [
   img({src: produit.image alt: produit.nom loading: "lazy"})
   h2(produit.nom)
   p({class: ["prix" if produit.promo then "promo" else ()]} ["{produit.prix} €"])
-  a({href: "/produits/{produit.id}"}, ["Voir"])
+  a({href: "/produits/{produit.id}"} "Voir")
 ])
 ```
 
@@ -35,7 +35,7 @@ fn accueil(req) = page({
   json_ld: {"@context": "https://schema.org" "@type": "Store" name: "Boutique"}
   alternates: {fr: "/" en: "/en/"}
 } [
-  header([nav([a({href: "/"}, ["Accueil"])])])
+  header(nav(a({href: "/"} "Accueil")))
   main([h1("Bienvenue")])
 ])
 ```
@@ -47,7 +47,7 @@ fn accueil(req) = page({
 ```rythme
 guide = unwrap_or(read("docs/guide.md") "")
 
-fn page_guide(req) = page({title: "Guide"}, [markdown(guide)])
+fn page_guide(req) = page({title: "Guide"} markdown(guide))
 ```
 
 `markdown(texte)` rend titres (avec ancres), emphase, code (le code Rythme est coloré), liens, images, listes, citations et tableaux. Le HTML écrit dans le texte est affiché comme du texte. `toc(texte)` donne la liste des titres pour une table des matières, `highlight(code)` colore du code Rythme.

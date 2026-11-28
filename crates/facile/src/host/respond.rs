@@ -79,7 +79,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json";
 const TEXT: &str = "text/plain; charset=utf-8";
 
-/// The status of an error value: `Err(:not_found)` is 404, `Err({status: 422, ...})`
+/// The status of an error value: `Err(:not_found)` is 404, `Err({status: 422 ...})`
 /// is 422, `Err("message")` is 400.
 pub fn error_status(e: &Value) -> u16 {
     match e {

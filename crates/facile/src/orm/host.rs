@@ -1196,8 +1196,8 @@ pub static DB: &[Builtin] = &[
         3,
         3,
         db_update,
-        "Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422, ...})`.",
-        "Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422, ...})`."
+        "Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})`.",
+        "Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422 ...})`."
     ),
     host!(
         "save",

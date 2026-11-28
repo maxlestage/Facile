@@ -18,7 +18,7 @@ fn accueil(req) = page({
 } [
   main([
     h1("Mes tâches")
-    p({class: "intro"}, ["La liste vit dans le navigateur (Rythme compilé en WebAssembly) et parle à l'API REST du serveur."])
+    p({class: "intro"} "La liste vit dans le navigateur (Rythme compilé en WebAssembly) et parle à l'API REST du serveur.")
     island(liste.component {})
     h2("Un compteur")
     island(compteur.component {depart: 3})

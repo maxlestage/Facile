@@ -24,7 +24,7 @@ fn entete(lang actuel) = do
   t = textes.textes(lang)
   header({class: "site-header"} [
     div({class: "wrap"} [
-      a({class: "brand" href: textes.lien(lang "/") "aria-label": "Facile"} [span({class: "brand-mark"}, ["F"]) "Facile" small(["0.1"])])
+      a({class: "brand" href: textes.lien(lang "/") "aria-label": "Facile"} [span({class: "brand-mark"} "F") "Facile" small(["0.1"])])
       button({class: "menu-toggle" type: "button" "aria-expanded": "false" "aria-controls": "navigation" "aria-label": t.menu} [span([])])
       nav({class: "site-nav" id: "navigation" "aria-label": "Navigation"} [
         a({href: textes.lien(lang "/") + "#fonctionnalites"} [t.nav_fonctionnalites])
@@ -44,7 +44,7 @@ end
 
 fn _colonne(titre liens) = div({class: "footer-col"} [
   h4([titre])
-  ul(liens.map { |[texte href]| li([a({href}, [texte])]) })
+  ul(liens.map { |[texte href]| li([a({href} texte)]) })
 ])
 
 fn pied(lang actuel) = do
@@ -55,15 +55,15 @@ fn pied(lang actuel) = do
     div({class: "wrap"} [
       div({class: "footer-top"} [
         div({class: "footer-brand"} [
-          a({class: "brand" href: l("/")} [span({class: "brand-mark"}, ["F"]) "Facile"])
+          a({class: "brand" href: l("/")} [span({class: "brand-mark"} "F") "Facile"])
           p([t.footer_texte])
           form({class: "newsletter" method: "post" action: "/newsletter"} [
             h("input" {type: "hidden" name: "lang" value: lang})
             label({class: "sr-only" for: "courriel"} [t.newsletter_label])
             h("input" {id: "courriel" type: "email" name: "email" required: true placeholder: t.newsletter_label autocomplete: "email"})
-            button({type: "submit"}, [t.newsletter_bouton])
+            button({type: "submit"} t.newsletter_bouton)
           ])
-          p({class: "newsletter-note"}, [t.newsletter_note])
+          p({class: "newsletter-note"} t.newsletter_note)
           div({class: "socials"} [
             a({href: depot "aria-label": "GitHub" rel: "noopener"} [icones.github])
             a({href: l("/docs/start") "aria-label": t.footer_docs} [icones.livre])
@@ -99,10 +99,10 @@ fn pied(lang actuel) = do
       p({class: "footer-giant" "aria-hidden": "true"} ["Facile"])
       div({class: "footer-bottom"} [
         span(["© 2026 Facile · " t.droits " · " t.fait_avec])
-        span({class: "status"}, [t.statut])
+        span({class: "status"} t.statut)
         nav({"aria-label": t.mentions} [
-          a({href: l("/legal")}, [t.mentions])
-          a({href: l("/privacy")}, [t.confidentialite])
+          a({href: l("/legal")} t.mentions)
+          a({href: l("/privacy")} t.confidentialite)
           a({class: "top-link" href: "#haut"} [t.haut " ↑"])
         ])
       ])

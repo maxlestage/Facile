@@ -78,7 +78,7 @@ Without `not_found`, Facile answers a plain 404 page (or JSON when the client do
 ## At startup
 
 ```rythme
-fn fill() = if db.count(tasks) > 0 then Ok([]) else db.insert_all(tasks, [{title: "Welcome"}])
+fn fill() = if db.count(tasks) > 0 then Ok([]) else db.insert_all(tasks [{title: "Welcome"} {title: "Read the documentation"}])
 
 app("Tasks") |> models([tasks]) |> on_start(fill)
 ```

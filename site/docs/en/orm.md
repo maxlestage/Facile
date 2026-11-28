@@ -122,7 +122,7 @@ Everything the function writes is kept, unless it returns `Err(...)` or stops on
 ## SQL written by hand
 
 ```rythme
-db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? GROUP BY status", [3])
+db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? AND done = ? GROUP BY status" [3 false])
 # Ok([{status: "open", n: 4}, ...]) or Err(message)
 ```
 

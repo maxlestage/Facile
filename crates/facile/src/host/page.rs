@@ -225,8 +225,8 @@ fn meta_fn(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 
 pub static PAGE: &[Builtin] = &[
     host!("page", "page(settings content...)", 1, util::MANY, page,
-        "A whole HTML page. Settings: `{title, description, lang, url, image, css: [...], js: [...], head: [...], json_ld, theme_color, alternates, status}`.",
-        "Une page HTML entière. Réglages : `{title, description, lang, url, image, css: [...], js: [...], head: [...], json_ld, theme_color, alternates, status}`."),
+        "A whole HTML page. Settings: `{title description lang url image css: [...] js: [...] head: [...] json_ld theme_color alternates status}`.",
+        "Une page HTML entière. Réglages : `{title description lang url image css: [...] js: [...] head: [...] json_ld theme_color alternates status}`."),
     host!("island", "island(component props)", 1, 2, island,
         "A component computed on the server and brought to life in the browser by WebAssembly: `island(compteur.component {depart: 0})`.",
         "Un composant calculé sur le serveur puis animé dans le navigateur par WebAssembly : `island(compteur.component {depart: 0})`."),

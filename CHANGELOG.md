@@ -23,6 +23,10 @@ or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
   in `facile reference`, the documentation and the errors, like Rythme's;
   the calls given as examples in the sentences of the documentation and of
   the site are written without commas too.
+- A view with one child takes it without a list, so without a comma:
+  `button({on_click: :plus} "+")`, `a({href: "/"} "Home")` (Facile already
+  accepted it). The site, the example, the template of `facile new` and the
+  documentation are written this way; the pages are the same.
 - Facile depends on the Rythme of `master` that brings them.
 
 ## 0.1.4 — unreleased

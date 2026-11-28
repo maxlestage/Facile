@@ -869,7 +869,7 @@ dependencies = [
 [[package]]
 name = "rythme"
 version = "1.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#c9d16de956e711dbeea8e45ca95ec3628c7f2f5a"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#e9600473c648183db5e3f10f9c3d29c51dd814f5"
 dependencies = [
  "rustyline",
  "rythme-macros",
@@ -878,7 +878,7 @@ dependencies = [
 [[package]]
 name = "rythme-macros"
 version = "1.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#c9d16de956e711dbeea8e45ca95ec3628c7f2f5a"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#e9600473c648183db5e3f10f9c3d29c51dd814f5"
 
 [[package]]
 name = "scopeguard"

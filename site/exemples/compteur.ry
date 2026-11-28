@@ -8,9 +8,9 @@ fn update(etat message) = match message
 end
 
 fn view(etat) = div({class: "compteur"} [
-  button({on_click: :moins}, ["−"])
+  button({on_click: :moins} "−")
   strong([etat.n])
-  button({on_click: :plus}, ["+"])
+  button({on_click: :plus} "+")
 ])
 
 component = {name: "compteur" init update view}

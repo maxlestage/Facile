@@ -17,9 +17,9 @@ fn update(etat message) = match message
 end
 
 fn sortie(etat) = match etat.sortie
-  None -> pre({class: "sortie"}, ["▶ Lancer pour voir le résultat"])
+  None -> pre({class: "sortie"} "▶ Lancer pour voir le résultat")
   Some(r) -> if r.ok
-    then pre({class: "sortie"}, [if r.output == "" then "(rien d'affiché)" else r.output])
+    then pre({class: "sortie"} if r.output == "" then "(rien d'affiché)" else r.output)
     else pre({class: "sortie erreur"} [r.output r.errors])
 end
 

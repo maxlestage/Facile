@@ -21,7 +21,7 @@ fn accueil(req) = page({
     p(["Cette page est rendue par le serveur. Le compteur ci-dessous vit dans le navigateur, en WebAssembly."])
     island(compteur.component {depart: 0})
     h2("Les tâches")
-    p([a({href: "/api/taches"}, ["/api/taches"]) " : une API REST, écrite en une ligne."])
+    p([a({href: "/api/taches"} "/api/taches") " : une API REST, écrite en une ligne."])
   ])
 ])
 

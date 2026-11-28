@@ -8,7 +8,7 @@ fn update(etat message) = match message
   Chargees(Ok(taches)) -> {..etat taches: taches}
   Saisie(texte) -> {..etat saisie: texte}
   Ajouter -> ajouter(etat)
-  Ajoutee(Ok(tache)) -> {..etat taches: [tache, ..etat.taches] erreur: None}
+  Ajoutee(Ok(tache)) -> {..etat taches: [tache] + etat.taches erreur: None}
   Basculer(tache) -> with_effects(etat [send_json(:patch "/api/taches/{tache.id}" {fait: not tache.fait} Basculee)])
   Basculee(Ok(tache)) -> {..etat taches: etat.taches.map { |t| if t.id == tache.id then tache else t }}
   Chargees(Err(e)) -> {..etat erreur: Some(e)}
@@ -34,11 +34,11 @@ fn restantes(etat) = etat.taches.reject { |t| t.fait }.size
 fn view(etat) = section({class: "liste"} [
   form({on_submit: Ajouter class: "ajout"} [
     h("input" {name: "titre" value: etat.saisie placeholder: "Une tâche…" on_input: Saisie "aria-label": "Nouvelle tâche"})
-    button({type: "submit"}, ["Ajouter"])
+    button({type: "submit"} "Ajouter")
   ])
   erreur(etat)
   ul(etat.taches.map(ligne))
-  p({class: "compte"}, ["{restantes(etat)} à faire sur {etat.taches.size}"])
+  p({class: "compte"} "{restantes(etat)} à faire sur {etat.taches.size}")
 ])
 
 component = {name: "liste" init update view}

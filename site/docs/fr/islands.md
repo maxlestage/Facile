@@ -17,9 +17,9 @@ fn update(etat message) = match message
 end
 
 fn view(etat) = div({class: "compteur"} [
-  button({on_click: :moins}, ["−"])
+  button({on_click: :moins} "−")
   strong([etat.n])
-  button({on_click: :plus}, ["+"])
+  button({on_click: :plus} "+")
 ])
 
 component = {name: "compteur" init update view}
@@ -60,7 +60,7 @@ Après chaque message, Facile compare la nouvelle vue à l'ancienne et ne change
 
 ## Les effets
 
-`init` et `update` peuvent demander des effets au navigateur avec `with_effects(etat, [effets])`. Le résultat d'un effet revient à `update` comme un message.
+`init` et `update` peuvent demander des effets au navigateur avec `with_effects(etat effets)`, où `effets` est une liste. Le résultat d'un effet revient à `update` comme un message.
 
 ```rythme
 type Message = Chargees(resultat) | Ajouter | Ajoutee(resultat) | Tic
@@ -71,7 +71,7 @@ fn update(etat message) = match message
   Chargees(Ok(taches)) -> {..etat taches: taches}
   Chargees(Err(e)) -> {..etat erreur: Some(e)}
   Ajouter -> with_effects(etat [send_json(:post "/api/taches" {titre: "Nouvelle"} Ajoutee)])
-  Ajoutee(Ok(t)) -> {..etat taches: [t, ..etat.taches]}
+  Ajoutee(Ok(t)) -> {..etat taches: [t] + etat.taches}
   Ajoutee(Err(e)) -> {..etat erreur: Some(e)}
   Tic -> with_effects(etat [after(1000 Tic)])
 end

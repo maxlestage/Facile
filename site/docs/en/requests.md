@@ -44,7 +44,7 @@ end
 | `Ok(x)`, `Some(x)` | the response of `x` |
 | `None` | `404` |
 | `Err(:not_found)`, `Err(:forbidden)`... | the matching status, as JSON |
-| `Err({status: 422, ...})` | that status, and the record as JSON |
+| `Err({status: 422 ...})` | that status, and the record as JSON |
 | `Err("message")` | `400` and `{"error": "message"}` |
 | `()` | `204`, without a body |
 

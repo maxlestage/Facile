@@ -9,7 +9,7 @@ fn card(product) = article({class: "card"} [
   img({src: product.image alt: product.name loading: "lazy"})
   h2(product.name)
   p({class: ["price" if product.sale then "sale" else ()]} ["{product.price} €"])
-  a({href: "/products/{product.id}"}, ["See"])
+  a({href: "/products/{product.id}"} "See")
 ])
 ```
 
@@ -35,7 +35,7 @@ fn home(req) = page({
   json_ld: {"@context": "https://schema.org" "@type": "Store" name: "Shop"}
   alternates: {en: "/" fr: "/fr/"}
 } [
-  header([nav([a({href: "/"}, ["Home"])])])
+  header(nav(a({href: "/"} "Home")))
   main([h1("Welcome")])
 ])
 ```
@@ -47,7 +47,7 @@ fn home(req) = page({
 ```rythme
 guide = unwrap_or(read("docs/guide.md") "")
 
-fn guide_page(req) = page({title: "Guide"}, [markdown(guide)])
+fn guide_page(req) = page({title: "Guide"} markdown(guide))
 ```
 
 `markdown(text)` renders headings (with anchors), emphasis, code (Rythme code is colored), links, images, lists, quotes and tables. HTML written in the text is shown as text. `toc(text)` gives the headings for a table of contents, `highlight(code)` colors Rythme code.

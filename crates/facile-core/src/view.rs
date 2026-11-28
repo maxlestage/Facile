@@ -184,8 +184,8 @@ pub static VIEW: &[Builtin] = &[
         1,
         3,
         h,
-        "Any HTML element: `h(\"input\" {name: \"q\"})`, `h(\"my-widget\", [\"text\"])`.",
-        "N'importe quel élément HTML : `h(\"input\" {name: \"q\"})`, `h(\"mon-widget\", [\"texte\"])`."
+        "Any HTML element: `h(\"input\" {name: \"q\"})`, `h(\"my-widget\" \"text\")`.",
+        "N'importe quel élément HTML : `h(\"input\" {name: \"q\"})`, `h(\"mon-widget\" \"texte\")`."
     ),
     host!(
         "raw",

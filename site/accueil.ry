@@ -37,21 +37,21 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
   canvas({"data-scene": "hero" "aria-hidden": "true"})
   div({class: "wrap"} [
     div({class: "hero-inner"} [
-      span({class: "badge" "data-reveal": 0} [h("b", [t.badge]) t.badge_texte])
-      h1({id: "titre-heros" "data-reveal": 1} [span({class: "line"}, [t.hero_1]) span({class: "line gradient-text"}, [t.hero_2])])
+      span({class: "badge" "data-reveal": 0} [h("b" t.badge) t.badge_texte])
+      h1({id: "titre-heros" "data-reveal": 1} [span({class: "line"} t.hero_1) span({class: "line gradient-text"} t.hero_2)])
       p({class: "lead" "data-reveal": 2} [raw(t.hero_lead)])
       div({class: "cta" "data-reveal": 3} [
         a({class: "btn btn-primary" href: textes.lien(lang "/docs/start") "data-magnetic": true} [t.lire_guide icones.fleche])
         a({class: "btn" href: mise_en_page.depot rel: "noopener"} [icones.github t.voir_code])
       ])
       div({class: "terminal" "data-reveal": 4 "data-copy": "cargo install --git https://github.com/maxlestage/Facile facile\nfacile new mon-app && facile dev mon-app"} [
-        div([span({class: "prompt"}, ["$ "]) span({class: "cmd"}, ["cargo install --git …/Facile facile"])])
-        div([span({class: "prompt"}, ["$ "]) span({class: "cmd"}, ["facile new mon-app && facile dev mon-app"])])
-        div({class: "comment"}, ["→ http://localhost:3000"])
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "cargo install --git …/Facile facile")])
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app && facile dev mon-app")])
+        div({class: "comment"} "→ http://localhost:3000")
       ])
       div({class: "stats" "data-reveal": 5} [
         div({class: "stat"} [strong([span({"data-count": performances.pipeline_millions "data-decimals": 1} [text(performances.pipeline_millions)]) " M"]) span([t.stat_pipeline])])
-        div({class: "stat"} [strong([span({"data-count": performances.cache_ns}, [text(performances.cache_ns)]) " ns"]) span([t.stat_cache])])
+        div({class: "stat"} [strong([span({"data-count": performances.cache_ns} text(performances.cache_ns)) " ns"]) span([t.stat_cache])])
         div({class: "stat"} [strong(["0"]) span([t.stat_js])])
       ])
     ])
@@ -61,13 +61,13 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
 
 fn _onglet(i nom) = button({role: "tab" type: "button" id: "onglet-{i}" "aria-controls": "panneau-{i}"} [nom])
 
-fn _panneau(i source) = div({role: "tabpanel" id: "panneau-{i}" "aria-labelledby": "onglet-{i}"} [pre({class: "code"}, [code([highlight(source)])])])
+fn _panneau(i source) = div({role: "tabpanel" id: "panneau-{i}" "aria-labelledby": "onglet-{i}"} [pre({class: "code"} code([highlight(source)]))])
 
 fn vitrine(t) = section({class: "section" id: "code"} [
   div({class: "wrap showcase"} [
     div([
       _intro(t.code_eyebrow t.code_titre t.code_lead "")
-      ul({class: "face-list"} t.code_points.enumerate.map { |[i [titre texte]]| li({"data-reveal": i + 3} [div({class: "card" style: {padding: "1rem 1.2rem"}} [h3({style: {"font-size": "1rem"}}, [titre]) markdown(texte)])]) })
+      ul({class: "face-list"} t.code_points.enumerate.map { |[i [titre texte]]| li({"data-reveal": i + 3} [div({class: "card" style: {padding: "1rem 1.2rem"}} [h3({style: {"font-size": "1rem"}} titre) markdown(texte)])]) })
     ])
     div({class: "window" "data-tilt": 8 "data-tabs": true "data-reveal": 2} [
       div({class: "window-bar"} [h("i") h("i") h("i") div({class: "tabs" role: "tablist"} [
@@ -85,7 +85,7 @@ fn fonctionnalites(t) = section({class: "section" id: "fonctionnalites"} [
   div({class: "wrap"} [
     _intro(t.feat_eyebrow t.feat_titre t.feat_lead "center")
     div({class: "grid grid-4"} t.features.enumerate.map { |[i [ic titre texte]]|
-      article({class: "card" "data-tilt": 12 "data-reveal": i % 4} [div({class: "icon"}, [icone(ic)]) h3([titre]) markdown(texte)])
+      article({class: "card" "data-tilt": 12 "data-reveal": i % 4} [div({class: "icon"} icone(ic)) h3([titre]) markdown(texte)])
     })
   ])
 ])
@@ -101,16 +101,16 @@ fn pile(t) = section({class: "section"} [
     div([
       _intro(t.pile_eyebrow t.pile_titre t.pile_lead "")
       ul({class: "face-list"} t.faces.enumerate.map { |[i [ic nom texte]]|
-        li({"data-reveal": i} [button({type: "button" "data-face": angles[i]} [span({class: "n"}, ["0{i + 1}"]) div([h("b", [nom]) small([texte])])])])
+        li({"data-reveal": i} [button({type: "button" "data-face": angles[i]} [span({class: "n"} "0{i + 1}") div([h("b" nom) small([texte])])])])
       })
     ])
   ])
 ])
 
 fn _barre(rang nom valeur max nous) = div({class: if nous then "bar-row us" else "bar-row"} [
-  span({class: "who"}, [nom])
+  span({class: "who"} nom)
   div({class: "track"} [div({class: "prism" style: {"--w": "{valeur * 100 / max}%" "--delay": "{rang * 120}ms"}} [h("i") h("i") h("i")])])
-  span({class: "val"}, [performances.milliers(valeur)])
+  span({class: "val"} performances.milliers(valeur))
 ])
 
 fn _groupe(scenario) = do
@@ -134,13 +134,13 @@ fn demos(t) = section({class: "section" id: "essayer"} [
     _intro(t.demo_eyebrow t.demo_titre t.demo_lead "center")
     div({class: "demos"} [
       div({class: "demo" "data-reveal": 0} [
-        span({class: "live"}, ["WebAssembly"])
+        span({class: "live"} "WebAssembly")
         h3([t.demo_compteur])
         markdown(t.demo_compteur_texte)
         island(compteur.component {depart: 0})
       ])
       div({class: "demo" "data-reveal": 1} [
-        span({class: "live"}, ["Rythme 1.0"])
+        span({class: "live"} "Rythme 1.0")
         h3([t.demo_essai])
         p([t.demo_essai_texte])
         island(essai.component {code: essai.exemples[0][1]})
@@ -152,7 +152,7 @@ fn demos(t) = section({class: "section" id: "essayer"} [
 fn flux(t) = section({class: "section"} [
   div({class: "wrap"} [
     _intro(t.flux_eyebrow t.flux_titre t.flux_lead "center")
-    ol({class: "flow"} t.flux.enumerate.map { |[i [nom texte]]| li({class: "step" "data-reveal": i} [h("b", [nom]) span([texte])]) })
+    ol({class: "flow"} t.flux.enumerate.map { |[i [nom texte]]| li({class: "step" "data-reveal": i} [h("b" nom) span([texte])]) })
   ])
 ])
 
@@ -170,7 +170,7 @@ fn ecosysteme(t) = section({class: "section"} [
     _intro(t.eco_eyebrow t.eco_titre t.eco_lead "center")
     div({class: "orbit-scene" "data-reveal": 1} [
       div({class: "orbit"} [
-        div({class: "core"}, ["Facile"])
+        div({class: "core"} "Facile")
         ..planetes.enumerate.map { |[i [nom role href]]| div({class: "slot" style: {"--i": i}} [a({class: "planet" href rel: "noopener"} [strong([nom]) span([role])])]) }
       ])
     ])
@@ -183,9 +183,9 @@ fn appel(t lang) = section({class: "section"} [
       h2([t.final_titre])
       p([t.final_texte])
       div({class: "terminal" "data-copy": "cargo install --git https://github.com/maxlestage/Facile facile\nfacile new mon-app\nfacile dev mon-app"} [
-        div([span({class: "prompt"}, ["$ "]) span({class: "cmd"}, ["facile new mon-app"])])
-        div([span({class: "prompt"}, ["$ "]) span({class: "cmd"}, ["facile dev mon-app"])])
-        div({class: "comment"}, ["✓ Facile · mon-app · http://localhost:3000"])
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app")])
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile dev mon-app")])
+        div({class: "comment"} "✓ Facile · mon-app · http://localhost:3000")
       ])
       div({class: "cta" style: {"justify-content": "center"}} [
         a({class: "btn btn-primary" href: textes.lien(lang "/docs/start") "data-magnetic": true} [t.commencer icones.fleche])

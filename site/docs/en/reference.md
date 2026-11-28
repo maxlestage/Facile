@@ -81,12 +81,12 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 
 | Function | Effect |
 |---|---|
-| `page(settings content...)` | A whole HTML page. Settings: `{title, description, lang, url, image, css: [...], js: [...], head: [...], json_ld, theme_color, alternates, status}`. |
+| `page(settings content...)` | A whole HTML page. Settings: `{title description lang url image css: [...] js: [...] head: [...] json_ld theme_color alternates status}`. |
 | `island(component props)` | A component computed on the server and brought to life in the browser by WebAssembly: `island(compteur.component {depart: 0})`. |
 | `stylesheet(href)` | A `<link rel="stylesheet">`. |
 | `script(src)` | A `<script type="module">` loaded from a file. |
 | `meta(attributes)` | A `<meta>` element: `meta({name: "author" content: "Ada"})`. |
-| `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget", ["text"])`. |
+| `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget" "text")`. |
 | `raw(html)` | HTML written as it is, without escaping (only for HTML you trust). |
 | `fragment(children ...)` | Several children without an element around them. |
 | `render(view)` | The HTML of a view, as text. |
@@ -141,7 +141,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.count_by(query field)` | How many rows for each value of a field, as a Dict. |
 | `db.insert(model record)` | Adds a row, checked by the rules of the fields: `Ok(record with its id)` or `Err({status: 422 error fields})`. |
 | `db.insert_all(model records)` | Adds several rows, all or none: `Ok(records)` or the first `Err`. |
-| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422, ...})`. |
+| `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})`. |
 | `db.save(model record)` | Inserts a record without id, updates a record with one. |
 | `db.update_where(query changes)` | Changes every row of a query: `Ok(number of rows)`. |
 | `db.delete(model id)` | Deletes a row: whether it existed. |

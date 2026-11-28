@@ -6,7 +6,7 @@ use performances
 
 fn _simple(lang chemin titre eyebrow intro contenu) = mise_en_page.document(lang chemin mise_en_page.reglages({title: "{titre} · Facile"}) [
   div({class: "wrap"} [
-    div({class: "page-hero"} [span({class: "eyebrow" "data-reveal": 0} [eyebrow]) h1({"data-reveal": 1}, [titre]) p({"data-reveal": 2}, [intro])])
+    div({class: "page-hero"} [span({class: "eyebrow" "data-reveal": 0} [eyebrow]) h1({"data-reveal": 1} titre) p({"data-reveal": 2} intro)])
     div({class: "prose legal"} contenu)
   ])
 ])
@@ -21,9 +21,9 @@ vie_privee_fr = _texte("docs/fr/privacy.md")
 vie_privee_en = _texte("docs/en/privacy.md")
 
 fn _barre(rang nom valeur max) = div({class: if nom == "Facile" then "bar-row us" else "bar-row"} [
-  span({class: "who"}, [nom])
+  span({class: "who"} nom)
   div({class: "track"} [div({class: "prism" style: {"--w": "{valeur * 100 / max}%" "--delay": "{rang * 120}ms"}} [h("i") h("i") h("i")])])
-  span({class: "val"}, [performances.milliers(valeur)])
+  span({class: "val"} performances.milliers(valeur))
 ])
 
 fn _groupe(s) = do
@@ -46,8 +46,8 @@ fn introuvable(lang) = do
   t = textes.textes(lang)
   mise_en_page.document(lang "/" mise_en_page.reglages({title: "404 · Facile" status: 404}) [
     div({class: "wrap" style: {"text-align": "center" padding: "6rem 0 2rem"}} [
-      p({class: "big-404"}, ["404"])
-      h1({"data-reveal": 0}, [t.introuvable_titre])
+      p({class: "big-404"} "404")
+      h1({"data-reveal": 0} t.introuvable_titre)
       p({style: {color: "var(--muted)"} "data-reveal": 1} [t.introuvable_texte])
       p({"data-reveal": 2} [a({class: "btn btn-primary" href: textes.lien(lang "/")} [t.accueil])])
     ])

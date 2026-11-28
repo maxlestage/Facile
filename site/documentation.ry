@@ -25,9 +25,12 @@ fn _lire(lang slug) = unwrap_or(read("docs/{lang}/{slug}.md") "# {slug}\n\n(text
 textes_fr = dict(sujets.map { |[slug _ _]| [slug _lire("fr" slug)] })
 textes_en = dict(sujets.map { |[slug _ _]| [slug _lire("en" slug)] })
 
-fn _texte(lang slug) = get(if lang == "en" then textes_en else textes_fr, slug)
+fn _texte(lang slug)
+  pages = if lang == "en" then textes_en else textes_fr
+  get(pages slug)
+end
 
-fn _titre(lang, [_ fr en]) = if lang == "en" then en else fr
+fn _titre(lang [_ fr en]) = if lang == "en" then en else fr
 
 ## On phones the menu folds into a <details> (site.js closes it there); on
 ## larger screens it stays open beside the text.

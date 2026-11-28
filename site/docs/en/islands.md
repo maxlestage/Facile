@@ -17,9 +17,9 @@ fn update(state message) = match message
 end
 
 fn view(state) = div({class: "counter"} [
-  button({on_click: :minus}, ["−"])
+  button({on_click: :minus} "−")
   strong([state.n])
-  button({on_click: :plus}, ["+"])
+  button({on_click: :plus} "+")
 ])
 
 component = {name: "compteur" init update view}
@@ -60,7 +60,7 @@ After each message, Facile compares the new view with the old one and changes on
 
 ## Effects
 
-`init` and `update` can ask the browser for effects with `with_effects(state, [effects])`. The result of an effect comes back to `update` as a message.
+`init` and `update` can ask the browser for effects with `with_effects(state effects)`, where `effects` is a list. The result of an effect comes back to `update` as a message.
 
 ```rythme
 type Message = Loaded(result) | Add | Added(result) | Tick
@@ -71,7 +71,7 @@ fn update(state message) = match message
   Loaded(Ok(tasks)) -> {..state tasks: tasks}
   Loaded(Err(e)) -> {..state error: Some(e)}
   Add -> with_effects(state [send_json(:post "/api/tasks" {title: "New"} Added)])
-  Added(Ok(t)) -> {..state tasks: [t, ..state.tasks]}
+  Added(Ok(t)) -> {..state tasks: [t] + state.tasks}
   Added(Err(e)) -> {..state error: Some(e)}
   Tick -> with_effects(state [after(1000 Tick)])
 end

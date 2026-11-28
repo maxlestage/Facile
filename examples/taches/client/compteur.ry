@@ -10,7 +10,7 @@ end
 
 fn view(etat) = div({class: "compteur"} [
   button({on_click: :moins "aria-label": "moins"} ["−"])
-  strong({class: "valeur"}, [etat.n])
+  strong({class: "valeur"} etat.n)
   button({on_click: :plus "aria-label": "plus"} ["+"])
   button({on_click: :zero class: "discret"} ["Zéro"])
 ])
