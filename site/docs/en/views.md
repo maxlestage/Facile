@@ -13,11 +13,11 @@ fn card(product) = article({class: "card"} [
 ])
 ```
 
-- `tag()`, `tag(children)`, `tag(attributes)`, `tag(attributes, children)`; a lone text is a child (`h2("Title")`);
+- `tag()`, `tag(children)`, `tag(attributes)`, `tag(attributes children)`; a lone text is a child (`h2("Title")`);
 - children are texts, views, numbers, and lists (flattened); `()` and `None` give nothing;
 - a `true` attribute is written alone (`disabled`), `false` or `()` is not written, a list of classes is joined, a record `style: {color: "red"}` becomes CSS;
 - texts are **always escaped**: `raw("<b>...</b>")` writes HTML as it is (only yours);
-- `h("input", {...})` gives any element; the common ones have their function (`div`, `span`, `p`, `a`, `h1`...`h6`, `ul`, `ol`, `li`, `nav`, `header`, `footer`, `main`, `section`, `article`, `aside`, `button`, `img`, `form`, `label`, `table`...).
+- `h("input" {...})` gives any element; the common ones have their function (`div`, `span`, `p`, `a`, `h1`...`h6`, `ul`, `ol`, `li`, `nav`, `header`, `footer`, `main`, `section`, `article`, `aside`, `button`, `img`, `form`, `label`, `table`...).
 
 A view is just a value: a function may return one, a list may hold some, `map` makes them.
 

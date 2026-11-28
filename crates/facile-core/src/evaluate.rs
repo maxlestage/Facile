@@ -59,6 +59,6 @@ pub static EVALUATE: &[Builtin] = &[host!(
     1,
     1,
     evaluate,
-    "Runs a Rythme program apart: `{ok, output, errors}`. It stops after a few million calls.",
-    "Exécute un programme Rythme à part : `{ok, output, errors}`. Il s'arrête après quelques millions d'appels."
+    "Runs a Rythme program apart: `{ok output errors}`. It stops after a few million calls.",
+    "Exécute un programme Rythme à part : `{ok output errors}`. Il s'arrête après quelques millions d'appels."
 )];

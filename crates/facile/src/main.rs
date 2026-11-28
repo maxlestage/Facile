@@ -213,9 +213,9 @@ fn reference() -> String {
         "\n## {}\n\n{}\n\n{}\n",
         if fr { "Éléments HTML" } else { "HTML elements" },
         if fr {
-            "Chacun s'appelle `tag()`, `tag(enfants)`, `tag(attributs)` ou `tag(attributs, enfants)` ; `h(\"nom\", ...)` donne les autres."
+            "Chacun s'appelle `tag()`, `tag(enfants)`, `tag(attributs)` ou `tag(attributs enfants)` ; `h(\"nom\" ...)` donne les autres."
         } else {
-            "Each is called `tag()`, `tag(children)`, `tag(attributes)` or `tag(attributes, children)`; `h(\"name\", ...)` gives the others."
+            "Each is called `tag()`, `tag(children)`, `tag(attributes)` or `tag(attributes children)`; `h(\"name\" ...)` gives the others."
         },
         tags.join(", ")
     ));

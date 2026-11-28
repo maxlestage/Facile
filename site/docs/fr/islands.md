@@ -4,7 +4,7 @@ Un **îlot** est un composant interactif écrit en Rythme. Le serveur calcule sa
 
 ## Un composant
 
-Un composant est un fichier de `client/` qui se termine par `component = {name, init, update, view}` :
+Un composant est un fichier de `client/` qui se termine par `component = {name init update view}` :
 
 ```rythme
 # client/compteur.ry
@@ -38,7 +38,7 @@ fn accueil(req) = page({title: "Compteur"} [
 ])
 ```
 
-`island(composant, props)` appelle `init(props)` et `view` sur le serveur, et pose un élément `<facile-island>` avec les props en JSON. Dans le navigateur, `facile.js` charge `facile.wasm` (une fois pour toute la page, mis en cache), le fichier du composant, et prend la main quand l'îlot va devenir visible.
+`island(composant props)` appelle `init(props)` et `view` sur le serveur, et pose un élément `<facile-island>` avec les props en JSON. Dans le navigateur, `facile.js` charge `facile.wasm` (une fois pour toute la page, mis en cache), le fichier du composant, et prend la main quand l'îlot va devenir visible.
 
 ## Les événements
 
@@ -79,11 +79,11 @@ end
 
 | Effet | Ce qu'il fait |
 |---|---|
-| `fetch_json(url, F)` | `GET` ; puis `F(Ok(valeur))` ou `F(Err(message))` |
-| `send_json(:post, url, corps, F)` | `POST`, `PUT`, `PATCH`, `DELETE` avec un corps JSON |
-| `after(ms, message)` | le message après ce délai |
-| `save(cle, valeur)` | garde une valeur dans le navigateur (`localStorage`) |
-| `load(cle, F)` | `F(Some(valeur))` ou `F(None)` |
+| `fetch_json(url F)` | `GET` ; puis `F(Ok(valeur))` ou `F(Err(message))` |
+| `send_json(:post url corps F)` | `POST`, `PUT`, `PATCH`, `DELETE` avec un corps JSON |
+| `after(ms message)` | le message après ce délai |
+| `save(cle valeur)` | garde une valeur dans le navigateur (`localStorage`) |
+| `load(cle F)` | `F(Some(valeur))` ou `F(None)` |
 | `navigate(url)` | va sur une autre page |
 | `focus("#champ")` | met le focus sur un élément |
 

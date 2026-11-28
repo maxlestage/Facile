@@ -40,8 +40,8 @@ fn bad_kind(f: &str, span: Span) -> Box<rythme::diagnostic::Diagnostic> {
     error(
         f,
         tr(
-            "a field is a kind (:text, :int, :float, :bool, :date, :datetime, :json), `field(kind, options)`, `belongs_to(\"table\")` or `has_many(\"table\" \"field\")`",
-            "un champ est une sorte (:text, :int, :float, :bool, :date, :datetime, :json), `field(sorte, options)`, `belongs_to(\"table\")` ou `has_many(\"table\" \"champ\")`",
+            "a field is a kind (:text, :int, :float, :bool, :date, :datetime, :json), `field(kind options)`, `belongs_to(\"table\")` or `has_many(\"table\" \"field\")`",
+            "un champ est une sorte (:text, :int, :float, :bool, :date, :datetime, :json), `field(sorte options)`, `belongs_to(\"table\")` ou `has_many(\"table\" \"champ\")`",
         ),
         span,
     )
@@ -244,8 +244,8 @@ fn where_any(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
                 return Err(error(
                     "where_any",
                     tr(
-                        "each condition is a list `[field, value]` or `[field, operator, value]`",
-                        "chaque condition est une liste `[champ, valeur]` ou `[champ, opérateur, valeur]`",
+                        "each condition is a list `[field value]` or `[field operator value]`",
+                        "chaque condition est une liste `[champ valeur]` ou `[champ opérateur valeur]`",
                     ),
                     span,
                 ))
@@ -917,7 +917,7 @@ fn db_update(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(update_one(it, &m, id, input, true))
 }
 
-/// `db.save(taches, tache)`: inserts a record without id, updates one with an id.
+/// `db.save(taches tache)`: inserts a record without id, updates one with an id.
 fn db_save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.save", span)?;
@@ -973,7 +973,7 @@ fn db_delete_where(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(Value::Int(n))
 }
 
-/// `db.paginate(q, page, per_page)`: `{items, page, per_page, total, pages}`.
+/// `db.paginate(q page per_page)`: `{items page per_page total pages}`.
 fn db_paginate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let q = query_arg(a, "db.paginate", span)?;
     let page = int_arg(a, 1, "db.paginate", span)?.max(1);
@@ -1055,7 +1055,7 @@ fn numbered(sql: &str) -> String {
     out
 }
 
-/// `db.validate(taches, record)`: `Ok(record)` or the same `Err` as `db.insert`, without writing.
+/// `db.validate(taches record)`: `Ok(record)` or the same `Err` as `db.insert`, without writing.
 fn db_validate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let m = model_arg(a, "db.validate", span)?;
     let input = record_arg(a, 1, "db.validate", span)?;
@@ -1066,35 +1066,35 @@ fn db_validate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 }
 
 pub static ORM: &[Builtin] = &[
-    host!("model", "model(table, fields, options)", 2, 3, model,
+    host!("model", "model(table fields options)", 2, 3, model,
         "A model: a table and its fields. `model(\"taches\" {titre: :text fait: field(:bool {default: false})})`. Options: `{timestamps: false}`. A model is also the query of all its rows.",
         "Un modèle : une table et ses champs. `model(\"taches\" {titre: :text fait: field(:bool {default: false})})`. Options : `{timestamps: false}`. Un modèle est aussi la requête de toutes ses lignes."),
-    host!("field", "field(kind, options)", 1, 2, field_fn,
-        "A field with rules: `field(:text, {required: true, min: 3, max: 120, unique: true, email: true, one_of: [...], default: \"x\", index: true})`.",
-        "Un champ avec des règles : `field(:text, {required: true, min: 3, max: 120, unique: true, email: true, one_of: [...], default: \"x\", index: true})`."),
-    host!("belongs_to", "belongs_to(table, options)", 1, 2, belongs_to,
+    host!("field", "field(kind options)", 1, 2, field_fn,
+        "A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: \"x\" index: true})`.",
+        "Un champ avec des règles : `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: \"x\" index: true})`."),
+    host!("belongs_to", "belongs_to(table options)", 1, 2, belongs_to,
         "A relation to a row of another table: `projet: belongs_to(\"projets\")` stores `projet_id`; `include(q :projet)` adds the row.",
         "Une relation vers une ligne d'une autre table : `projet: belongs_to(\"projets\")` enregistre `projet_id` ; `include(q :projet)` ajoute la ligne."),
-    host!("has_many", "has_many(table, field)", 2, 2, has_many,
-        "The rows of another table that refer to this one: `taches: has_many(\"taches\", :projet)`; `include(q :taches)` adds them.",
-        "Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many(\"taches\", :projet)` ; `include(q :taches)` les ajoute."),
-    host!("where", "where(query, field, operator, value)", 3, 4, where_fn,
+    host!("has_many", "has_many(table field)", 2, 2, has_many,
+        "The rows of another table that refer to this one: `taches: has_many(\"taches\" :projet)`; `include(q :taches)` adds them.",
+        "Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many(\"taches\" :projet)` ; `include(q :taches)` les ajoute."),
+    host!("where", "where(query field operator value)", 3, 4, where_fn,
         "Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:in`...",
         "Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:in`..."),
-    host!("where_any", "where_any(query, conditions)", 2, 2, where_any,
+    host!("where_any", "where_any(query conditions)", 2, 2, where_any,
         "Keeps the rows that meet one of the conditions: `where_any(q [[:ville \"Paris\"] [:ville \"Lyon\"]])`.",
         "Garde les lignes qui remplissent l'une des conditions : `where_any(q [[:ville \"Paris\"] [:ville \"Lyon\"]])`."),
-    host!("search", "search(query, fields, text)", 3, 3, search,
+    host!("search", "search(query fields text)", 3, 3, search,
         "The rows where one of the fields contains the text (case ignored).", "Les lignes où l'un des champs contient le texte (sans tenir compte de la casse)."),
-    host!("order_by", "order_by(query, field, direction)", 2, 3, order_by,
+    host!("order_by", "order_by(query field direction)", 2, 3, order_by,
         "Sorts the rows by a field, :asc (the default) or :desc; several calls sort by several fields.",
         "Trie les lignes selon un champ, :asc (par défaut) ou :desc ; plusieurs appels trient selon plusieurs champs."),
-    host!("limit", "limit(query, n)", 2, 2, limit, "At most n rows.", "Au plus n lignes."),
-    host!("offset", "offset(query, n)", 2, 2, offset, "Skips the first n rows.", "Saute les n premières lignes."),
-    host!("include", "include(query, relation)", 2, 2, include,
+    host!("limit", "limit(query n)", 2, 2, limit, "At most n rows.", "Au plus n lignes."),
+    host!("offset", "offset(query n)", 2, 2, offset, "Skips the first n rows.", "Saute les n premières lignes."),
+    host!("include", "include(query relation)", 2, 2, include,
         "Adds a relation to each row (`belongs_to` or `has_many`), in one more query, not one per row.",
         "Ajoute une relation à chaque ligne (`belongs_to` ou `has_many`), en une requête de plus, pas une par ligne."),
-    host!("pick", "pick(query, fields)", 2, 2, pick, "Only these fields in the records.", "Seulement ces champs dans les enregistrements."),
+    host!("pick", "pick(query fields)", 2, 2, pick, "Only these fields in the records.", "Seulement ces champs dans les enregistrements."),
 ];
 
 pub static DB: &[Builtin] = &[
@@ -1118,7 +1118,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "find",
-        "db.find(model, id)",
+        "db.find(model id)",
         2,
         2,
         db_find,
@@ -1129,7 +1129,7 @@ pub static DB: &[Builtin] = &[
     host!("exists", "db.exists(query)", 1, 1, db_exists, "Whether the query has rows.", "Si la requête a des lignes."),
     host!(
         "sum",
-        "db.sum(query, field)",
+        "db.sum(query field)",
         2,
         2,
         db_sum,
@@ -1138,7 +1138,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "avg",
-        "db.avg(query, field)",
+        "db.avg(query field)",
         2,
         2,
         db_avg,
@@ -1147,7 +1147,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "min",
-        "db.min(query, field)",
+        "db.min(query field)",
         2,
         2,
         db_min,
@@ -1156,7 +1156,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "max",
-        "db.max(query, field)",
+        "db.max(query field)",
         2,
         2,
         db_max,
@@ -1165,7 +1165,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "count_by",
-        "db.count_by(query, field)",
+        "db.count_by(query field)",
         2,
         2,
         db_count_by,
@@ -1174,7 +1174,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "insert",
-        "db.insert(model, record)",
+        "db.insert(model record)",
         2,
         2,
         db_insert,
@@ -1183,7 +1183,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "insert_all",
-        "db.insert_all(model, records)",
+        "db.insert_all(model records)",
         2,
         2,
         db_insert_all,
@@ -1192,7 +1192,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "update",
-        "db.update(model, id, changes)",
+        "db.update(model id changes)",
         3,
         3,
         db_update,
@@ -1201,7 +1201,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "save",
-        "db.save(model, record)",
+        "db.save(model record)",
         2,
         2,
         db_save,
@@ -1210,22 +1210,14 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "update_where",
-        "db.update_where(query, changes)",
+        "db.update_where(query changes)",
         2,
         2,
         db_update_where,
         "Changes every row of a query: `Ok(number of rows)`.",
         "Change toutes les lignes d'une requête : `Ok(nombre de lignes)`."
     ),
-    host!(
-        "delete",
-        "db.delete(model, id)",
-        2,
-        2,
-        db_delete,
-        "Deletes a row: whether it existed.",
-        "Supprime une ligne : si elle existait."
-    ),
+    host!("delete", "db.delete(model id)", 2, 2, db_delete, "Deletes a row: whether it existed.", "Supprime une ligne : si elle existait."),
     host!(
         "delete_where",
         "db.delete_where(query)",
@@ -1237,12 +1229,12 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "paginate",
-        "db.paginate(query, page, per_page)",
+        "db.paginate(query page per_page)",
         2,
         3,
         db_paginate,
-        "A page of rows: `{items, page, per_page, total, pages}` (20 per page unless given).",
-        "Une page de lignes : `{items, page, per_page, total, pages}` (20 par page sauf indication)."
+        "A page of rows: `{items page per_page total pages}` (20 per page unless given).",
+        "Une page de lignes : `{items page per_page total pages}` (20 par page sauf indication)."
     ),
     host!(
         "transaction",
@@ -1255,7 +1247,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "sql",
-        "db.sql(sql, parameters)",
+        "db.sql(sql parameters)",
         1,
         2,
         db_sql,
@@ -1264,7 +1256,7 @@ pub static DB: &[Builtin] = &[
     ),
     host!(
         "validate",
-        "db.validate(model, record)",
+        "db.validate(model record)",
         2,
         2,
         db_validate,

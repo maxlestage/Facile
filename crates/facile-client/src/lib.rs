@@ -94,7 +94,7 @@ fn prepare() {
     rythme::io::capture();
 }
 
-/// Loads a component's source: `component = {name, init, update, view}` at
+/// Loads a component's source: `component = {name init update view}` at
 /// its end. Answers `{"ok": true}` or `{"error": "messages"}`.
 ///
 /// # Safety

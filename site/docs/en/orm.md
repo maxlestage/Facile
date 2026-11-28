@@ -32,7 +32,7 @@ tasks = model("tasks" {
 app("Projects") |> models([projects tasks])
 ```
 
-Each table has an `id` (an integer made by the database) and, unless `model(..., {timestamps: false})`, `created_at` and `updated_at`.
+Each table has an `id` (an integer made by the database) and, unless `model(... {timestamps: false})`, `created_at` and `updated_at`.
 
 | Kind | Rythme value |
 |---|---|

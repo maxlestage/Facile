@@ -393,28 +393,76 @@ fn unused(a: &[Value], span: Span) -> Fallible<()> {
     record_arg(a, 0, "", span).map(|_| ())
 }
 
-pub static RESPOND: &[Builtin] = &[
-    host!("html", "html(content, status)", 1, 2, html,
-        "An HTML response, from a text or a view.", "Une réponse HTML, à partir d'un texte ou d'une vue."),
-    host!("json", "json(value, status)", 1, 2, json,
-        "A JSON response: records are objects, lists arrays.", "Une réponse JSON : les enregistrements sont des objets, les listes des tableaux."),
-    host!("status", "status(response, code)", 2, 2, status,
-        "The response with another status: `\"Introuvable\" |> status(404)`.", "La réponse avec un autre statut : `\"Introuvable\" |> status(404)`."),
-    host!("redirect", "redirect(url, code)", 1, 2, redirect,
-        "A redirection (303 See Other unless given: 301, 302, 307, 308).", "Une redirection (303 See Other sauf si donné : 301, 302, 307, 308)."),
-    host!("with_header", "with_header(response, name, value)", 3, 3, with_header,
-        "The response with a header.", "La réponse avec un en-tête."),
-    host!("with_cookie", "with_cookie(response, name, value, options)", 3, 4, with_cookie,
-        "The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age, path, same_site, http_only, secure}`.",
-        "La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age, path, same_site, http_only, secure}`."),
-    host!("send_file", "send_file(path)", 1, 1, send_file,
-        "The content of a file, with its media type.", "Le contenu d'un fichier, avec son type."),
-    host!("no_content", "no_content()", 0, 0, no_content,
-        "An empty response (204).", "Une réponse vide (204)."),
-    host!("problem", "problem(status, detail)", 1, 2, problem,
-        "A JSON error: `problem(422 \"le titre manque\")` gives `{\"error\": \"le titre manque\"}`.",
-        "Une erreur JSON : `problem(422 \"le titre manque\")` donne `{\"error\": \"le titre manque\"}`."),
-];
+pub static RESPOND: &[Builtin] =
+    &[
+        host!(
+            "html",
+            "html(content status)",
+            1,
+            2,
+            html,
+            "An HTML response, from a text or a view.",
+            "Une réponse HTML, à partir d'un texte ou d'une vue."
+        ),
+        host!(
+            "json",
+            "json(value status)",
+            1,
+            2,
+            json,
+            "A JSON response: records are objects, lists arrays.",
+            "Une réponse JSON : les enregistrements sont des objets, les listes des tableaux."
+        ),
+        host!(
+            "status",
+            "status(response code)",
+            2,
+            2,
+            status,
+            "The response with another status: `\"Introuvable\" |> status(404)`.",
+            "La réponse avec un autre statut : `\"Introuvable\" |> status(404)`."
+        ),
+        host!(
+            "redirect",
+            "redirect(url code)",
+            1,
+            2,
+            redirect,
+            "A redirection (303 See Other unless given: 301, 302, 307, 308).",
+            "Une redirection (303 See Other sauf si donné : 301, 302, 307, 308)."
+        ),
+        host!(
+            "with_header",
+            "with_header(response name value)",
+            3,
+            3,
+            with_header,
+            "The response with a header.",
+            "La réponse avec un en-tête."
+        ),
+        host!("with_cookie", "with_cookie(response name value options)", 3, 4, with_cookie,
+        "The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`.",
+        "La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}`."),
+        host!(
+            "send_file",
+            "send_file(path)",
+            1,
+            1,
+            send_file,
+            "The content of a file, with its media type.",
+            "Le contenu d'un fichier, avec son type."
+        ),
+        host!("no_content", "no_content()", 0, 0, no_content, "An empty response (204).", "Une réponse vide (204)."),
+        host!(
+            "problem",
+            "problem(status detail)",
+            1,
+            2,
+            problem,
+            "A JSON error: `problem(422 \"le titre manque\")` gives `{\"error\": \"le titre manque\"}`.",
+            "Une erreur JSON : `problem(422 \"le titre manque\")` donne `{\"error\": \"le titre manque\"}`."
+        ),
+    ];
 
 #[cfg(test)]
 mod tests {

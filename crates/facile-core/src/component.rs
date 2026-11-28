@@ -1,7 +1,7 @@
-//! Components: a Rythme file that gives `component = {name, init, update, view}`.
+//! Components: a Rythme file that gives `component = {name init update view}`.
 //!
 //! The server computes `view(init(props))` to send finished HTML; the browser
-//! runs the same file in WebAssembly, then `update(state, message)` and `view`
+//! runs the same file in WebAssembly, then `update(state message)` and `view`
 //! at each event.
 
 use rythme::diagnostic::Fallible;

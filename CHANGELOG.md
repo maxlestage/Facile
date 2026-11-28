@@ -19,6 +19,10 @@ or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
   sample of the documentation and of the READMEs are formatted by the new
   `rythme fmt`; the browser side (`facile.wasm`) is built again with that
   Rythme, and the islands run the same in Chromium.
+- Signatures are shown as code is written: `route(app method path handler)`
+  in `facile reference`, the documentation and the errors, like Rythme's;
+  the calls given as examples in the sentences of the documentation and of
+  the site are written without commas too.
 - Facile depends on the Rythme of `master` that brings them.
 
 ## 0.1.4 — unreleased

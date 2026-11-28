@@ -25,7 +25,7 @@ app("Site")
   |> middleware(signed_in)
 ```
 
-`next(req)` runs the rest of the chain (the next middlewares, then the handler) and returns its response as a record `{status, headers, body}`, which the middleware may read and change. A middleware may also answer without calling `next`.
+`next(req)` runs the rest of the chain (the next middlewares, then the handler) and returns its response as a record `{status headers body}`, which the middleware may read and change. A middleware may also answer without calling `next`.
 
 The middlewares of an application apply to **all its routes**, in the order they were added. To guard only part of a site, put it in an application mounted with `mount` (see [Routes](/en/docs/routes)).
 
@@ -42,7 +42,7 @@ The middlewares of `mw` are written in Rust and run in the engine, before the ca
 | `mw.csrf()` | refuses POST, PUT, PATCH, DELETE sent by another site |
 | `mw.cors(["https://a.com"])` | CORS and preflight requests (`"*"` for all) |
 | `mw.rate_limit(120)` | at most 120 requests a minute per address, then 429 and `Retry-After` |
-| `mw.basic_auth(user, password)` | HTTP Basic authentication, compared in constant time |
+| `mw.basic_auth(user password)` | HTTP Basic authentication, compared in constant time |
 | `mw.bearer(token)` | requires `Authorization: Bearer <token>` |
 | `mw.body_limit(1000000)` | refuses bodies that are too large (413) |
 | `mw.compress()` | gzip for texts, JSON, SVG and WebAssembly (computed once for cached responses) |

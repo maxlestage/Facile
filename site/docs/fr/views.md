@@ -13,11 +13,11 @@ fn carte(produit) = article({class: "carte"} [
 ])
 ```
 
-- `tag()`, `tag(enfants)`, `tag(attributs)`, `tag(attributs, enfants)` ; un texte seul est un enfant (`h2("Titre")`) ;
+- `tag()`, `tag(enfants)`, `tag(attributs)`, `tag(attributs enfants)` ; un texte seul est un enfant (`h2("Titre")`) ;
 - les enfants sont des textes, des vues, des nombres, et des listes (aplaties) ; `()` et `None` ne donnent rien ;
 - un attribut `true` s'écrit seul (`disabled`), `false` ou `()` ne s'écrit pas, une liste de classes est jointe, un enregistrement `style: {color: "red"}` devient du CSS ;
 - les textes sont **toujours échappés** : `raw("<b>...</b>")` écrit du HTML tel quel (seulement le vôtre) ;
-- `h("input", {...})` donne n'importe quel élément ; les éléments courants ont leur fonction (`div`, `span`, `p`, `a`, `h1`...`h6`, `ul`, `ol`, `li`, `nav`, `header`, `footer`, `main`, `section`, `article`, `aside`, `button`, `img`, `form`, `label`, `table`...).
+- `h("input" {...})` donne n'importe quel élément ; les éléments courants ont leur fonction (`div`, `span`, `p`, `a`, `h1`...`h6`, `ul`, `ol`, `li`, `nav`, `header`, `footer`, `main`, `section`, `article`, `aside`, `button`, `img`, `form`, `label`, `table`...).
 
 Une vue n'est qu'une valeur : une fonction peut en renvoyer, une liste peut en contenir, `map` en produit.
 

@@ -25,7 +25,7 @@ app("Site")
   |> middleware(connecte)
 ```
 
-`next(req)` exécute la suite de la chaîne (les middlewares suivants, puis le handler) et renvoie sa réponse sous forme d'enregistrement `{status, headers, body}`, que le middleware peut lire et changer. Un middleware peut aussi répondre sans appeler `next`.
+`next(req)` exécute la suite de la chaîne (les middlewares suivants, puis le handler) et renvoie sa réponse sous forme d'enregistrement `{status headers body}`, que le middleware peut lire et changer. Un middleware peut aussi répondre sans appeler `next`.
 
 Les middlewares d'une application s'appliquent à **toutes ses routes**, dans l'ordre où ils ont été ajoutés. Pour ne protéger qu'une partie du site, mettez-la dans une application montée avec `mount` (voir [Routes](/docs/routes)).
 
@@ -42,7 +42,7 @@ Les middlewares de `mw` sont écrits en Rust et tournent dans le moteur, avant l
 | `mw.csrf()` | refuse les POST, PUT, PATCH, DELETE envoyés par un autre site |
 | `mw.cors(["https://a.fr"])` | CORS et requêtes préalables (`"*"` pour tous) |
 | `mw.rate_limit(120)` | au plus 120 requêtes par minute et par adresse, puis 429 et `Retry-After` |
-| `mw.basic_auth(user, mdp)` | authentification HTTP Basic, comparée en temps constant |
+| `mw.basic_auth(user mdp)` | authentification HTTP Basic, comparée en temps constant |
 | `mw.bearer(jeton)` | exige `Authorization: Bearer <jeton>` |
 | `mw.body_limit(1000000)` | refuse les corps trop gros (413) |
 | `mw.compress()` | gzip des textes, JSON, SVG et WebAssembly (calculé une fois pour les réponses en cache) |

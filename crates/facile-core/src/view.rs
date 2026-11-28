@@ -1,6 +1,6 @@
 //! Views written in Rythme: `div({class: "carte"} [h2("Titre") p("Texte")])`.
 //!
-//! An element is a record `{tag, attrs, children}`; its children are texts,
+//! An element is a record `{tag attrs children}`; its children are texts,
 //! elements and raw HTML (`{raw: "<b>x</b>"}`). The server writes them as
 //! HTML; the browser keeps them as a virtual DOM and patches the page.
 
@@ -80,7 +80,7 @@ pub fn push_children(v: &Value, out: &mut Vec<Value>) {
     }
 }
 
-/// `tag()`, `tag(children)`, `tag(attrs)`, `tag(attrs, children)`.
+/// `tag()`, `tag(children)`, `tag(attrs)`, `tag(attrs children)`.
 fn build(tag: Value, a: &[Value]) -> Value {
     let empty = || EMPTY.with(|e| e.clone());
     let mut children = Vec::new();
@@ -156,7 +156,7 @@ macro_rules! tags {
             $(
                 Builtin {
                     name: stringify!($name),
-                    sig: concat!(stringify!($name), "(attributes, children)"),
+                    sig: concat!(stringify!($name), "(attributes children)"),
                     min: 0,
                     max: 2,
                     cat: util::CATEGORY,
@@ -180,7 +180,7 @@ tags!(
 pub static VIEW: &[Builtin] = &[
     host!(
         "h",
-        "h(tag, attributes, children)",
+        "h(tag attributes children)",
         1,
         3,
         h,
@@ -198,7 +198,7 @@ pub static VIEW: &[Builtin] = &[
     ),
     host!(
         "fragment",
-        "fragment(children, ...)",
+        "fragment(children ...)",
         0,
         util::MANY,
         fragment,

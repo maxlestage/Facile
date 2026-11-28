@@ -2,9 +2,9 @@
 //!
 //! Each middleware gets the request and `next`, a function that runs the
 //! rest of the chain (the next middlewares, then the handler) and returns
-//! its response as a record `{status, headers, body}`. A middleware may
+//! its response as a record `{status headers body}`. A middleware may
 //! answer without calling `next`, change the request it gives to `next`
-//! (`next({..req, user: u})`), or change the response it returns.
+//! (`next({..req user: u})`), or change the response it returns.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -58,6 +58,6 @@ pub static NEXT: Builtin = host!(
     1,
     1,
     next,
-    "Runs the rest of the chain (the next middlewares, then the handler) and returns its response `{status, headers, body}`.",
-    "Exécute la suite de la chaîne (les middlewares suivants, puis le handler) et renvoie sa réponse `{status, headers, body}`."
+    "Runs the rest of the chain (the next middlewares, then the handler) and returns its response `{status headers body}`.",
+    "Exécute la suite de la chaîne (les middlewares suivants, puis le handler) et renvoie sa réponse `{status headers body}`."
 );

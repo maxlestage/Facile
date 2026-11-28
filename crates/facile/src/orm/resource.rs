@@ -3,7 +3,7 @@
 //! - `GET /api/taches`: the rows; `?fait=false` filters on a field,
 //!   `?q=lait` searches the text fields, `?order=-created_at` sorts (a `-`
 //!   for descending), `?limit=10&offset=20`, or `?page=2&per_page=10` for
-//!   `{items, page, per_page, total, pages}`;
+//!   `{items page per_page total pages}`;
 //! - `POST /api/taches`: adds the row of the JSON body (or form): 201;
 //! - `GET`, `PUT`, `PATCH`, `DELETE /api/taches/:id`.
 //!

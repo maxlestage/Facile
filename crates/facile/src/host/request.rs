@@ -1,4 +1,4 @@
-//! The request a handler receives: `{method, path, params, query}`, and
+//! The request a handler receives: `{method path params query}`, and
 //! functions to read the rest of it: `req.header("accept")`,
 //! `req.cookie("theme")`, `req.body()`, `req.json()`, `req.form()`, `req.ip()`.
 //!

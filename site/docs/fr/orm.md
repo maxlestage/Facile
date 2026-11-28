@@ -32,7 +32,7 @@ taches = model("taches" {
 app("Projets") |> models([projets taches])
 ```
 
-Chaque table a un `id` (entier, généré par la base) et, sauf `model(..., {timestamps: false})`, `created_at` et `updated_at`.
+Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {timestamps: false})`, `created_at` et `updated_at`.
 
 | Sorte | Valeur Rythme |
 |---|---|

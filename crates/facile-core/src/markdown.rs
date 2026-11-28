@@ -446,8 +446,8 @@ pub static MARKDOWN: &[Builtin] = &[
         "Markdown as a view: headings with anchors, emphasis, code (Rythme colored), links, lists, quotes, tables. HTML in the text is shown as text.",
         "Du Markdown en vue : titres avec ancres, emphase, code (Rythme coloré), liens, listes, citations, tableaux. Le HTML du texte est affiché comme du texte."),
     host!("toc", "toc(text)", 1, 1, toc,
-        "The headings of a Markdown text: `[{level, title, anchor}]`, for a table of contents.",
-        "Les titres d'un texte Markdown : `[{level, title, anchor}]`, pour une table des matières."),
+        "The headings of a Markdown text: `[{level title anchor}]`, for a table of contents.",
+        "Les titres d'un texte Markdown : `[{level title anchor}]`, pour une table des matières."),
     host!("highlight", "highlight(code)", 1, 1, highlight,
         "Rythme code, colored (`<span class=\"tok-keyword\">`...).", "Du code Rythme, coloré (`<span class=\"tok-keyword\">`...)."),
 ];

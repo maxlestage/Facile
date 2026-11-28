@@ -4,7 +4,7 @@ An **island** is an interactive component written in Rythme. The server computes
 
 ## A component
 
-A component is a file of `client/` that ends with `component = {name, init, update, view}`:
+A component is a file of `client/` that ends with `component = {name init update view}`:
 
 ```rythme
 # client/compteur.ry
@@ -38,7 +38,7 @@ fn home(req) = page({title: "Counter"} [
 ])
 ```
 
-`island(component, props)` calls `init(props)` and `view` on the server, and puts a `<facile-island>` element with the props as JSON. In the browser, `facile.js` loads `facile.wasm` (once for the whole page, cached), the component's file, and takes over when the island is about to be seen.
+`island(component props)` calls `init(props)` and `view` on the server, and puts a `<facile-island>` element with the props as JSON. In the browser, `facile.js` loads `facile.wasm` (once for the whole page, cached), the component's file, and takes over when the island is about to be seen.
 
 ## Events
 
@@ -79,11 +79,11 @@ end
 
 | Effect | What it does |
 |---|---|
-| `fetch_json(url, F)` | `GET`; then `F(Ok(value))` or `F(Err(message))` |
-| `send_json(:post, url, body, F)` | `POST`, `PUT`, `PATCH`, `DELETE` with a JSON body |
-| `after(ms, message)` | the message after that delay |
-| `save(key, value)` | keeps a value in the browser (`localStorage`) |
-| `load(key, F)` | `F(Some(value))` or `F(None)` |
+| `fetch_json(url F)` | `GET`; then `F(Ok(value))` or `F(Err(message))` |
+| `send_json(:post url body F)` | `POST`, `PUT`, `PATCH`, `DELETE` with a JSON body |
+| `after(ms message)` | the message after that delay |
+| `save(key value)` | keeps a value in the browser (`localStorage`) |
+| `load(key F)` | `F(Some(value))` or `F(None)` |
 | `navigate(url)` | goes to another page |
 | `focus("#field")` | puts the focus on an element |
 
