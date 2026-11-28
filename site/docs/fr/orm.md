@@ -1,14 +1,18 @@
 # ORM et bases de données
 
-L'ORM de Facile décrit les données avec des **modèles**, les cherche avec des **requêtes** qui sont des valeurs, et les lit ou les écrit avec `db`. Le même code tourne sur trois bases, choisies par une URL.
+L'ORM de Facile décrit les données avec des **modèles**, les cherche avec des **requêtes** qui sont des valeurs, et les lit ou les écrit avec `db`. Le même code tourne sur chacune des bases ci-dessous, choisie par une URL.
 
-| URL | Base |
-|---|---|
-| `memory://` (par défaut) | en mémoire, partagée par les workers : développement et tests |
-| `sqlite://app.db` | SQLite, compilé dans `facile` : rien à installer |
-| `postgres://user:mdp@hote/base` | PostgreSQL, en TLS (Heroku Postgres, Supabase...) |
+| URL | Base | Dans `facile` |
+|---|---|---|
+| `memory://` (par défaut) | en mémoire, partagée par les workers, vidée quand le serveur s'arrête | toujours |
+| `memory://data/app.facile` | en mémoire, gardée dans un fichier et relue au démarrage | toujours |
+| `sqlite://app.db` | SQLite, dans un fichier : rien à installer | oui |
+| `postgres://user:mdp@hote/base` | PostgreSQL, en TLS (Heroku Postgres, Supabase...) | oui |
+| `mysql://user:mdp@hote/base`, `mariadb://...` | MySQL et MariaDB | oui |
+| `redis://hote:6379`, `rediss://...` | Redis | oui |
+| `mongodb://hote/base`, `mongodb+srv://...` | MongoDB | avec la fonctionnalité `mongodb` |
 
-L'URL vient de la variable `DATABASE_URL`, ou de `database(app "sqlite://app.db")`.
+L'URL vient de la variable `DATABASE_URL`, ou de `database(app "sqlite://app.db")`. Si l'URL est fausse ou si le serveur ne répond pas, l'application ne démarre pas, et dit pourquoi. Voir [Choisir la base](#choisir-la-base) pour savoir laquelle prendre, et ce que chacune demande.
 
 ## Modèles
 
@@ -66,6 +70,39 @@ trouvees = taches |> search([:titre :courriel] "ada")                # un texte 
 legeres = taches |> pick([:id :titre])                                # seulement ces champs
 ```
 
+### Conditions
+
+`where(requête champ valeur)` garde les lignes où le champ a la valeur ; `where(requête champ opérateur valeur)` le compare. Plusieurs `where` doivent tous être remplis.
+
+| Condition | Écrire |
+|---|---|
+| égal, différent | `where(q :fait false)`, `where(q :statut "!=" "fermee")` (aussi `:eq`, `:ne`) |
+| comparaisons | `"<"`, `"<="`, `">"`, `">="` (aussi `:lt`, `:le`, `:gt`, `:ge`) : `where(q :priorite ">=" 3)` |
+| entre deux valeurs, toutes deux comprises | `where(q :prix :between [10 20])` |
+| dans une liste, hors d'une liste | `where(q :statut :in ["ouverte" "en_retard"])`, `:not_in` |
+| vide, non vide | `where(q :echeance None)` ou `:is_null` ; `where(q :echeance "!=" None)` ou `:not_null` |
+| un texte dedans, au début, à la fin (sans la casse) | `:contains`, `:starts_with`, `:ends_with` |
+| un motif | `where(q :titre :like "Fact_re %")` : `%` est un texte quelconque, `_` un caractère ; `:ilike` ignore la casse |
+| l'une de plusieurs conditions | `where_any(q [[:priorite 5] [:fait true]])` |
+| le contraire d'une condition | `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])` |
+
+Dans un motif, écrivez `\%` et `\_` pour les caractères eux-mêmes (dans un texte Rythme, où `\` s'écrit deux fois : `"100\\%"`). `:contains`, `:starts_with` et `:ends_with` prennent leur texte tel quel : un `%` y est un `%`.
+
+Les conditions se combinent. Dans `where_any`, une condition peut être une liste de conditions à remplir toutes, ou `[:not condition]` :
+
+```rythme
+# (priorité au-dessus de 2 et dans ce projet) ou faite
+taches |> where_any([[[:priorite ">" 2] [:projet_id 7]] [:fait true]])
+
+# pas en retard, ou sans échéance
+taches |> where_any([[:not [:echeance "<" "2026-11-01"]] [:echeance :is_null]])
+
+# pas (ouverte et urgente)
+taches |> where_not([[:statut "ouverte"] [:priorite 5]])
+```
+
+Un champ vide n'est ni égal à une valeur ni différent d'elle, comme en SQL : `where(q :poids "!=" 1.5)` et `where_not(q :poids 1.5)` ne gardent pas les lignes sans poids. Ajoutez-les avec `where_any(q [[:poids "!=" 1.5] [:poids :is_null]])`.
+
 ## Lire
 
 ```rythme
@@ -119,6 +156,8 @@ end
 
 Tout ce que la fonction écrit est gardé, sauf si elle renvoie `Err(...)` ou s'arrête sur une erreur : alors **rien** n'est gardé. Une transaction dans une autre devient un point de sauvegarde.
 
+**Recommencée en cas de conflit.** Quand deux transactions se gênent, la base en arrête une : un interblocage (PostgreSQL, MySQL), un échec de sérialisation (PostgreSQL), une base où une autre connexion a écrit entre-temps (SQLite), des tables qu'un autre client a changées pendant la transaction (Redis). `db.transaction` annule alors tout et exécute de nouveau la fonction, jusqu'à cinq fois en tout, avec une courte attente entre deux. La fonction peut donc s'exécuter plus d'une fois : gardez-y ce qui appartient à la transaction (les lectures et les écritures de la base), pas ce qui ne doit arriver qu'une fois (l'envoi d'un e-mail). Après cinq conflits de suite, la requête s'arrête sur une erreur et rien n'est écrit.
+
 ## SQL écrit à la main
 
 ```rythme
@@ -126,7 +165,7 @@ db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? AND fait = 
 # Ok([{statut: "ouverte", n: 4}, ...]) ou Err(message)
 ```
 
-Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL).
+Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases SQL (SQLite, PostgreSQL, MySQL) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
 
 ## Une API REST en une ligne
 
@@ -152,3 +191,48 @@ app("API") |> resource("/api/taches" taches)
 | la méthode n'a pas d'action (`resource(app chemin modele [:list :show])`) | `405` | avec l'en-tête `Allow` |
 
 `resource(app chemin modele [:list :show])` ne garde que certaines actions. Les middlewares de l'application s'appliquent aussi à ces routes ; pour garder une API, montez-la : `mount(app "/api" api)` avec `middleware(api mw.bearer(jeton))`.
+
+## Choisir la base
+
+| Prenez | Quand |
+|---|---|
+| `memory://` | vous développez ou testez : rien à installer, vidée à chaque démarrage |
+| `memory://data/app.facile` | une petite application sur une machine qui a un disque : la vitesse de la mémoire, et les données gardées |
+| `sqlite://app.db` | une machine qui a un disque, plus de données que la mémoire n'en tient à l'aise, du SQL à la main |
+| `postgres://...` | la production, plusieurs machines, une base gérée (le choix par défaut) |
+| `mysql://...`, `mariadb://...` | votre hébergeur ou votre entreprise fait tourner MySQL ou MariaDB |
+| `redis://...` | des sessions, des caches, des files, des tables de taille modeste qui doivent être rapides |
+| `mongodb://...` | vos données vivent déjà dans MongoDB |
+
+Tout ce que décrit cette page fonctionne sur chacune : modèles, colonnes ajoutées, validation, `unique`, relations, agrégats, pages, transactions avec points de sauvegarde, `resource`. `db.sql` demande une base SQL.
+
+### La base en mémoire gardée dans un fichier
+
+`DATABASE_URL=memory://data/app.facile` garde tout en mémoire, partagé par les workers comme `memory://`, et écrit aussi chaque changement dans le fichier, relu quand le serveur redémarre. Le chemin part du dossier de l'application ; le fichier et son dossier sont créés s'ils manquent.
+
+Le fichier est du texte, un changement par ligne, chacun avec une somme de contrôle. Un changement est ajouté à la fin, en une écriture, quand il est gardé (à la fin de sa transaction) : il survit à un plantage du serveur. Une ligne coupée par un plantage se reconnaît à sa somme et est écartée au démarrage suivant (une copie du fichier est gardée à côté, avec `.damaged`). De temps en temps, et à chaque démarrage, le fichier est réécrit en entier, plus court : dans un fichier voisin, qui prend ensuite sa place d'un coup, si bien que le fichier n'est jamais à moitié écrit.
+
+Il lui faut un disque qui reste (pas celui de Heroku), et un seul processus serveur : deux processus ne doivent pas ouvrir le même fichier.
+
+### MySQL et MariaDB
+
+`mysql://user:motdepasse@hote:3306/base` (ou `mariadb://`, la même chose). Ajoutez `?sslmode=require` pour TLS (`verify_ca` ou `verify_identity` pour vérifier aussi le certificat).
+
+Les tables sont créées en `utf8mb4` avec la collation `utf8mb4_bin` : les textes se comparent et se trient comme dans les autres bases (`"a"` diffère de `"A"`). MySQL ne sait pas indexer un texte de longueur quelconque : un champ `:text` qui est `unique` ou `index` est un `VARCHAR` de son `max` (255 sans `max`), donnez donc un `max` aux longs ; les autres textes n'ont pas de limite.
+
+### Redis
+
+`redis://hote:6379`, `redis://:motdepasse@hote:6379/0`, `rediss://...` pour TLS (ajoutez `#insecure` quand le certificat est celui du serveur lui-même, comme sur Heroku). Chaque ligne est un objet JSON dans un hash, lisible par d'autres programmes (`HGET facile:{taches}:rows 1`) ; `?prefix=boutique` met un autre mot que `facile` devant les clés, pour que plusieurs applications partagent un serveur.
+
+Une ligne demandée par son id est lue seule. Toute autre requête lit les lignes de sa table et Facile l'exécute sur elles, comme `memory://` : bien pour des milliers de lignes, pas pour des millions. Chaque écriture est un script que Redis exécute seul ; une transaction est envoyée entière à sa fin, et refusée (puis recommencée) quand un autre client a changé ses tables entre-temps.
+
+### MongoDB
+
+Le pilote de MongoDB amène un grand arbre de crates : il n'est donc pas dans le `facile` installé par défaut :
+
+```sh
+cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb
+```
+
+Sans lui, une URL `mongodb://` arrête l'application au démarrage en donnant cette commande. Chaque modèle est une collection, chaque ligne un document dont le `_id` est l'`id` de la ligne ; un champ vide n'est pas dans le document, et un champ `:json` est la valeur elle-même. Les filtres, le tri, `limit` et `offset` s'exécutent dans MongoDB. Sur un replica set (MongoDB Atlas), `db.transaction` est une transaction de MongoDB ; sur un serveur seul, qui n'en a pas, ce que la fonction a écrit est défait écriture par écriture quand elle échoue.
+

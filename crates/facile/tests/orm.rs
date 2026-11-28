@@ -192,6 +192,40 @@ fn memory_kept_in_a_file() {
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
+/// What a route reads from the database is never kept as the answer of its
+/// path: the same request answers what the tables hold now.
+fn never_kept(url: &str) {
+    with_app(url, |rt| {
+        assert_eq!(get(rt, "/depart").0, 200);
+        assert_eq!(get(rt, "/soldes").1, "[0,0]");
+        assert_eq!(get(rt, "/soldes").1, "[0,0]");
+        assert_eq!(get(rt, "/vite").0, 200);
+        assert_eq!(get(rt, "/soldes").1, "[0,0,-1]");
+        // Conditions written with the new functions, run by `db.count`.
+        assert_eq!(get(rt, "/positifs").1, "2");
+        assert_eq!(get(rt, "/vite").0, 200);
+        assert_eq!(get(rt, "/positifs").1, "2");
+        assert_eq!(get(rt, "/soldes").1, "[0,0,-1,-1]");
+    });
+}
+
+#[test]
+fn what_is_read_from_the_database_is_not_kept() {
+    let file = std::env::temp_dir().join(format!("facile-orm-kept-{}", std::process::id())).join("base.facile");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    never_kept(&format!("memory://{}", file.display()));
+    facile::orm::memory::close(&file);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    if let Some(url) = server("FACILE_TEST_REDIS") {
+        let _alone = alone();
+        never_kept(&url);
+    }
+    if let Some(url) = server("FACILE_TEST_MYSQL") {
+        let _alone = alone();
+        never_kept(&url);
+    }
+}
+
 #[test]
 fn a_file_of_something_else_is_refused() {
     let file = std::env::temp_dir().join(format!("facile-orm-other-{}.txt", std::process::id()));
@@ -356,4 +390,119 @@ fn mongodb() {
     scenario(&url);
     scenario(&url);
     refusals(&url);
+}
+
+// ----- a model that changes ---------------------------------------------
+
+use facile::orm::model::{Field, Kind, Model};
+use facile::orm::query::Query;
+use facile::orm::Cell;
+
+fn field(name: &str, kind: Kind, unique: bool) -> Field {
+    Field {
+        name: name.into(),
+        kind,
+        required: false,
+        unique,
+        index: false,
+        default: None,
+        min: None,
+        max: None,
+        email: false,
+        one_of: Vec::new(),
+        refers: None,
+    }
+}
+
+/// A table made for a first model gets the columns of the next one, and a
+/// field that becomes unique is then kept unique by the database itself.
+fn evolves(url: &str, table: &str, sql: bool) {
+    global();
+    let mut db = facile::orm::connect(url).expect("the database opens");
+    if sql {
+        db.raw(&format!("DROP TABLE IF EXISTS {table}"), vec![]).expect("the table is dropped");
+    }
+    let v1 = Model {
+        table: table.into(),
+        fields: vec![field("nom", Kind::Text, false), field("code", Kind::Text, false)],
+        has_many: vec![],
+        timestamps: false,
+    };
+    db.migrate(&v1).unwrap();
+    let cols = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let text = |t: &str| Cell::Text(t.into());
+    let ada = db.insert(&v1, &cols(&["nom", "code"]), vec![text("Ada"), text("a1")]).unwrap();
+    assert_eq!(ada[1..], [text("Ada"), text("a1")]);
+
+    // The model grows: two fields more, timestamps, and `code` is now unique.
+    let v2 = Model {
+        table: table.into(),
+        fields: vec![
+            field("nom", Kind::Text, false),
+            field("code", Kind::Text, true),
+            field("age", Kind::Int, false),
+            field("actif", Kind::Bool, false),
+        ],
+        has_many: vec![],
+        timestamps: true,
+    };
+    db.migrate(&v2).unwrap();
+    // Twice: what is there is left alone.
+    db.migrate(&v2).unwrap();
+    let all = db.select(&v2, &Query::default()).unwrap();
+    assert_eq!(all, vec![vec![ada[0].clone(), text("Ada"), text("a1"), Cell::Null, Cell::Null, Cell::Null, Cell::Null]]);
+    let bob =
+        db.insert(&v2, &cols(&["nom", "code", "age", "actif"]), vec![text("Bob"), text("b2"), Cell::Int(41), Cell::Bool(true)]).unwrap();
+    assert_eq!(bob[1..5], [text("Bob"), text("b2"), Cell::Int(41), Cell::Bool(true)]);
+    // The database refuses a second `a1`, whoever asks: written, and changed into.
+    let e = db.insert(&v2, &cols(&["nom", "code"]), vec![text("Eve"), text("a1")]).unwrap_err();
+    assert!(e.contains("unique"), "{e}");
+    let Cell::Int(bob_id) = bob[0] else { panic!("an id") };
+    let e = db.update(&v2, &Query::eq("id", Cell::Int(bob_id)), &cols(&["code"]), vec![text("a1")]).unwrap_err();
+    assert!(e.contains("unique"), "{e}");
+    // Several rows may have no code at all, and a code given up is free again.
+    db.insert(&v2, &cols(&["nom"]), vec![text("Cy")]).unwrap();
+    db.insert(&v2, &cols(&["nom"]), vec![text("Di")]).unwrap();
+    assert_eq!(db.update(&v2, &Query::eq("id", ada[0].clone()), &cols(&["code"]), vec![Cell::Null]).unwrap(), 1);
+    assert_eq!(db.update(&v2, &Query::eq("id", Cell::Int(bob_id)), &cols(&["code"]), vec![text("a1")]).unwrap(), 1);
+    // A change that changes nothing still finds its row.
+    assert_eq!(db.update(&v2, &Query::eq("id", Cell::Int(bob_id)), &cols(&["code"]), vec![text("a1")]).unwrap(), 1);
+    assert_eq!(db.aggregate(&v2, &Query::default(), "count", "*").unwrap(), Cell::Int(4));
+    assert_eq!(db.aggregate(&v2, &Query::default(), "sum", "age").unwrap(), Cell::Int(41));
+    assert_eq!(db.aggregate(&v2, &Query::default(), "avg", "age").unwrap(), Cell::Float(41.0));
+    assert_eq!(db.aggregate(&v2, &Query::eq("nom", text("Nobody")), "max", "age").unwrap(), Cell::Null);
+    db.ping().unwrap();
+    // Left empty for the next run.
+    assert_eq!(db.delete(&v2, &Query::default()).unwrap(), 4);
+    assert_eq!(db.select(&v2, &Query::default()).unwrap(), Vec::<Vec<Cell>>::new());
+}
+
+#[test]
+fn a_model_that_changes_on_sqlite() {
+    let file = std::env::temp_dir().join(format!("facile-orm-evolves-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    evolves(&format!("sqlite://{}", file.display()), "zz_evolue", true);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
+    }
+}
+
+#[test]
+fn a_model_that_changes_on_the_servers() {
+    if let Some(url) = server("FACILE_TEST_POSTGRES") {
+        evolves(&url, "zz_evolue", true);
+    }
+    if let Some(url) = server("FACILE_TEST_MYSQL") {
+        evolves(&url, "zz_evolue", true);
+    }
+    if let Some(url) = server("FACILE_TEST_REDIS") {
+        // Redis has no table to drop: a table of its own each time.
+        let table = format!("zz_evolue_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
+        evolves(&url, &table, false);
+    }
+    #[cfg(feature = "mongodb")]
+    if let Some(url) = server("FACILE_TEST_MONGODB") {
+        let table = format!("zz_evolue_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
+        evolves(&url, &table, false);
+    }
 }

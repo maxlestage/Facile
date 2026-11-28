@@ -20,6 +20,26 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_USER: facile
+          MARIADB_PASSWORD: facile
+          MARIADB_DATABASE: facile_test
+          MARIADB_ROOT_PASSWORD: facile
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -32,6 +52,15 @@ jobs:
       - run: cargo test
         env:
           FACILE_TEST_POSTGRES: postgres://facile:facile@localhost/facile_test
+          FACILE_TEST_MYSQL: mysql://facile:facile@127.0.0.1:3306/facile_test
+          FACILE_TEST_REDIS: redis://127.0.0.1:6379/5
+      - name: MongoDB, which is only compiled when asked
+        run: |
+          cargo clippy -p facile --all-targets --features mongodb -- -D warnings
+          cargo test -p facile --features mongodb --test orm
+          cargo test -p facile --features mongodb --lib mongo
+        env:
+          FACILE_TEST_MONGODB: mongodb://127.0.0.1:27017/facile_test
       - name: The WebAssembly of the browser builds
         run: cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm
       - name: The site and the examples pass the checker

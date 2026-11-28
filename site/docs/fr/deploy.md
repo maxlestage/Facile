@@ -25,7 +25,7 @@ heroku addons:create heroku-postgresql:essential-0
 git push heroku main
 ```
 
-Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage. Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
+Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage. Avec un autre module, donnez son URL à `DATABASE_URL` : `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` pour MySQL (JawsDB), de même avec `REDIS_URL` pour Heroku Key-Value Store (son certificat `rediss://` est accepté tel quel sur Heroku). Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
 
 Derrière un autre proxy (Render, Fly.io, Cloudflare, Nginx), dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (voir [Sécurité](/docs/security)). Sans cela, tous les visiteurs ont l'adresse du proxy et partagent une seule limite de débit.
 
@@ -40,6 +40,19 @@ heroku stack:set heroku-24
 web: exec bin/facile serve site
 ```
 
+## Bases de données
+
+`DATABASE_URL` choisit la base au démarrage du serveur ; les tables des modèles sont alors créées, et les colonnes ajoutées aux modèles depuis leur sont ajoutées.
+
+| Où vous déployez | Base |
+|---|---|
+| une machine ou un conteneur dont le disque reste | `sqlite:///data/app.db`, ou `memory:///data/app.facile` pour une petite application (montez `/data` en volume) |
+| Heroku, Render, Fly.io... (le disque est vidé à chaque démarrage) | un serveur : `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` |
+
+Une base dans un fichier (`sqlite://`, `memory://fichier`) appartient à un seul processus serveur : un conteneur, pas plusieurs.
+
+`facile` contient SQLite, PostgreSQL, MySQL/MariaDB et Redis. MongoDB s'ajoute à la compilation, parce que son pilote est gros : dans le `Dockerfile` qu'écrit `facile new`, ajoutez `--features mongodb` à la ligne `cargo install` (ou `cargo build`). Une URL `mongodb://` donnée à un `facile` compilé sans lui arrête le serveur au démarrage, avec la commande pour l'installer.
+
 ## Bilan de santé et métriques
 
 `health(app)` donne aux répartiteurs de charge et aux plateformes de conteneurs un `GET /health` à interroger (`200`, ou `503` quand la base ne répond pas), et `metrics(app)` un `GET /metrics` pour Prometheus. Derrière un proxy comme le routeur de Heroku, les métriques demandent `METRICS_TOKEN` : voir [Exploitation](/docs/operations).
@@ -50,7 +63,7 @@ web: exec bin/facile serve site
 |---|---|
 | `PORT` | le port (après `--port` ; avant `settings(app {port: ...})`, puis 3000) |
 | `WEB_CONCURRENCY` | le nombre de workers (un par cœur par défaut) |
-| `DATABASE_URL` | la base : `memory://`, `sqlite://...`, `postgres://...` |
+| `DATABASE_URL` | la base : `memory://`, `memory://fichier`, `sqlite://...`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (voir [ORM](/docs/orm)) |
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |
 | `DYNO` | posée par Heroku : l'adresse du client est alors lue auprès de son routeur |
 | `METRICS_TOKEN` | avec `metrics(app)` : le jeton qui lit `/metrics` (`Authorization: Bearer ...`) |

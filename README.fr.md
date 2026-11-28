@@ -48,7 +48,7 @@ chaque requête.
 | ⚡ **Aussi rapide que Vitesse** | Un thread par cœur, epoll, pipelining, aucun verrou ni allocation sur le chemin d'une requête. Sur le banc d'essai de Vitesse, Facile et Vitesse sont au coude-à-coude, loin devant actix-web et axum (voir plus bas). |
 | ♻️ **Le cache de la pureté** | Rythme est purement fonctionnel : une réponse qui ne lit que son chemin est gardée et redonnée en ~70 ns de CPU, sans rien configurer. Facile observe ce que lit le handler (en-têtes, base, horloge, fichiers) et ne garde que ce qui est sûr. |
 | 🧅 **Middlewares** | En Rythme (`fn(req next)`), ou natifs en Rust avec `mw` : WAF, robots, en-têtes de sécurité et CSP, CSRF, CORS, limite de débit, Basic/Bearer, clés d'idempotence, gzip, identifiants, journaux. Pour toute l'application, un groupe (`mount`) ou une seule route. |
-| 🗄️ **Un ORM qui gère tout** | Modèles, requêtes composables, validation, relations (`include`), agrégats, pagination, transactions (points de sauvegarde), SQL à la main, migrations automatiques, API REST en une ligne. En mémoire, SQLite ou PostgreSQL. |
+| 🗄️ **Un ORM qui gère tout** | Modèles, requêtes composables, validation, relations (`include`), agrégats, pagination, transactions (points de sauvegarde), SQL à la main, migrations automatiques, API REST en une ligne. En mémoire (gardée dans un fichier si vous voulez), SQLite, PostgreSQL, MySQL/MariaDB, Redis ou MongoDB : la base est une URL. |
 | 🏝️ **Front en WebAssembly** | Les composants s'écrivent en Rythme (`init`, `update`, `view`, effets) et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; seule la partie qui change est réécrite. |
 | 🔎 **Pages et SEO** | `page({...})` écrit tout le `<head>` : titre, description, canonique, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` rend la documentation, avec le code Rythme coloré. |
 | 📈 **Exploitation** | `health()`, `metrics()` (Prometheus) et `api_docs()` (OpenAPI 3.1 et Swagger UI, à partir de vos routes et de vos modèles) tiennent chacun en une ligne ; `pwa()` rend l'application installable et utilisable hors ligne ; les pages ont un thème intégré, des transitions et le préchargement, sous une Content-Security-Policy qui autorise exactement ce qu'elles écrivent. |
@@ -112,6 +112,8 @@ par [`scripts/build-wasm.sh`](scripts/build-wasm.sh) et embarqué dans le binair
 ```sh
 cargo test                                   # moteur, ORM (mémoire, SQLite), applications de test
 FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # aussi sur PostgreSQL
+FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL ou MariaDB, Redis
+FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm
 scripts/build-wasm.sh                        # après un changement du côté navigateur
 node tests/browser/islands.cjs http://localhost:3300         # les îlots dans Chromium (Playwright)
 facile dev site                              # le site, http://localhost:3000

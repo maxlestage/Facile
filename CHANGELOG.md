@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+More databases, and more to ask of them, to do what Paquets does:
+
+- **MySQL and MariaDB**: `DATABASE_URL=mysql://user:password@host/base` (or
+  `mariadb://`), with `?sslmode=require` for TLS. Models, added columns,
+  validation, `unique`, relations, aggregates, pages, transactions with
+  savepoints, `db.sql` and `resource` work as on PostgreSQL. Tables are
+  made in `utf8mb4_bin`; a `:text` field that is `unique` or `index` is a
+  `VARCHAR` of its `max` (255 without one).
+- **Redis**: `redis://host:6379/0` (`rediss://` for TLS, `?prefix=name` to
+  share a server). Each row is a JSON object in a hash, unique fields have
+  their own hash, each write is one script that checks what it relies on.
+  A row is read alone by its id; other queries are run on the rows of the
+  table, as `memory://` does.
+- **MongoDB**: `mongodb://host/base`, in a `facile` built with
+  `--features mongodb` (without it, the URL stops the server with the
+  command to install it). A collection per model, filters, sorting,
+  `limit` and `offset` translated to MongoDB.
+- **The in-memory database kept in a file**: `memory://data/app.facile`
+  keeps the tables in memory, shared by the workers, and writes each
+  change to the file, read back at startup. A line cut short by a crash is
+  dropped; the file is written whole again by a rename, never half.
+  `memory://` alone is as before.
+- **Conditions**: `where(q :price :between [10 20])`, real patterns with
+  `:like` and `:ilike` (`%`, `_`, `\%` for the character), `:is_null` and
+  `:not_null`, `where_not(q field operator value)` for the opposite of a
+  condition, and groups in `where_any`: a list of conditions that must all
+  hold, `[:not condition]`. On every database an empty field is neither
+  equal to a value nor different from it. **Changed**: `:like` used to be
+  another name of `:contains`; it now takes a pattern (`:like "%milk%"`).
+- **`db.transaction` runs again on conflicts**: a deadlock or a
+  serialization failure (PostgreSQL 40001 and 40P01, MySQL 1213 and 1205),
+  a busy SQLite database, a Redis table changed by another client. Five
+  attempts in all, then an error; the function may therefore run more
+  than once.
+- Errors of PostgreSQL now carry what the server said (`db error: ERROR:
+  deadlock detected`), and `db.find` in memory no longer reads every row.
+
 Routes, requests, settings and security, to do what Paquets does:
 
 - **Every method has its shortcut**: `on_head`, `on_options` and `on_any`

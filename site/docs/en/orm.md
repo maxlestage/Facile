@@ -1,14 +1,18 @@
 # ORM and databases
 
-Facile's ORM describes data with **models**, looks for it with **queries** that are values, and reads or writes it with `db`. The same code runs on three databases, chosen by a URL.
+Facile's ORM describes data with **models**, looks for it with **queries** that are values, and reads or writes it with `db`. The same code runs on every database below, chosen by a URL.
 
-| URL | Database |
-|---|---|
-| `memory://` (the default) | in memory, shared by the workers: development and tests |
-| `sqlite://app.db` | SQLite, compiled into `facile`: nothing to install |
-| `postgres://user:pass@host/db` | PostgreSQL, over TLS (Heroku Postgres, Supabase...) |
+| URL | Database | In `facile` |
+|---|---|---|
+| `memory://` (the default) | in memory, shared by the workers, emptied when the server stops | always |
+| `memory://data/app.facile` | in memory, kept in a file and read back at startup | always |
+| `sqlite://app.db` | SQLite, in a file: nothing to install | yes |
+| `postgres://user:pass@host/db` | PostgreSQL, over TLS (Heroku Postgres, Supabase...) | yes |
+| `mysql://user:pass@host/db`, `mariadb://...` | MySQL and MariaDB | yes |
+| `redis://host:6379`, `rediss://...` | Redis | yes |
+| `mongodb://host/db`, `mongodb+srv://...` | MongoDB | with the feature `mongodb` |
 
-The URL comes from the `DATABASE_URL` variable, or from `database(app "sqlite://app.db")`.
+The URL comes from the `DATABASE_URL` variable, or from `database(app "sqlite://app.db")`. If the URL is wrong or the server cannot be reached, the application does not start, and says why. See [Choosing the database](#choosing-the-database) for which one to take, and what each one needs.
 
 ## Models
 
@@ -66,6 +70,39 @@ found = tasks |> search([:title :email] "ada")                       # a text in
 light = tasks |> pick([:id :title])                                   # only these fields
 ```
 
+### Conditions
+
+`where(query field value)` keeps the rows where the field has the value; `where(query field operator value)` compares it. Several `where` must all hold.
+
+| Condition | Write |
+|---|---|
+| equal, different | `where(q :done false)`, `where(q :status "!=" "closed")` (also `:eq`, `:ne`) |
+| comparisons | `"<"`, `"<="`, `">"`, `">="` (also `:lt`, `:le`, `:gt`, `:ge`): `where(q :priority ">=" 3)` |
+| between two values, both included | `where(q :price :between [10 20])` |
+| in a list, not in a list | `where(q :status :in ["open" "late"])`, `:not_in` |
+| empty, not empty | `where(q :due None)` or `:is_null`; `where(q :due "!=" None)` or `:not_null` |
+| a text inside, at the start, at the end (case ignored) | `:contains`, `:starts_with`, `:ends_with` |
+| a pattern | `where(q :title :like "Inv_ice %")`: `%` is any text, `_` one character; `:ilike` ignores the case |
+| one of several conditions | `where_any(q [[:priority 5] [:done true]])` |
+| the opposite of a condition | `where_not(q :status "closed")`, `where_not(q :price :between [10 20])` |
+
+In a pattern, write `\%` and `\_` for the characters themselves (in a Rythme text, where `\` is written twice: `"100\\%"`). `:contains`, `:starts_with` and `:ends_with` take their text as it is: a `%` in it is a `%`.
+
+Conditions combine. In `where_any`, a condition can be a list of conditions that must all hold, or `[:not condition]`:
+
+```rythme
+# (priority above 2 and in this project) or done
+tasks |> where_any([[[:priority ">" 2] [:project_id 7]] [:done true]])
+
+# not late, or without a due date
+tasks |> where_any([[:not [:due "<" "2026-11-01"]] [:due :is_null]])
+
+# not (open and urgent)
+tasks |> where_not([[:status "open"] [:priority 5]])
+```
+
+An empty field is neither equal to a value nor different from it, as in SQL: `where(q :weight "!=" 1.5)` and `where_not(q :weight 1.5)` do not keep the rows without a weight. Add them with `where_any(q [[:weight "!=" 1.5] [:weight :is_null]])`.
+
 ## Reading
 
 ```rythme
@@ -119,6 +156,8 @@ end
 
 Everything the function writes is kept, unless it returns `Err(...)` or stops on an error: then **nothing** is kept. A transaction inside another becomes a savepoint.
 
+**Retried on conflicts.** When two transactions get in each other's way, the database stops one of them: a deadlock (PostgreSQL, MySQL), a serialization failure (PostgreSQL), a database another connection wrote to meanwhile (SQLite), tables another client changed while the transaction ran (Redis). `db.transaction` then undoes everything and runs the function again, up to five times in all, with a short wait in between. So the function may run more than once: keep in it what belongs to the transaction (reads and writes of the database), not what must happen once (sending an e-mail). After five conflicts in a row, the request stops on an error and nothing is written.
+
 ## SQL written by hand
 
 ```rythme
@@ -126,7 +165,7 @@ db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? AND done = ?
 # Ok([{status: "open", n: 4}, ...]) or Err(message)
 ```
 
-The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL).
+The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the SQL databases (SQLite, PostgreSQL, MySQL); with the others it gives `Err(message)`. Put a comma between the text and the list: a list right after a text would take a character out of it.
 
 ## A REST API in one line
 
@@ -152,3 +191,47 @@ app("API") |> resource("/api/tasks" tasks)
 | the method has no action (`resource(app path model [:list :show])`) | `405` | with the `Allow` header |
 
 `resource(app path model [:list :show])` keeps only some actions. The middlewares of the application apply to these routes too; to guard an API, mount it: `mount(app "/api" api)` with `middleware(api mw.bearer(token))`.
+
+## Choosing the database
+
+| Take | When |
+|---|---|
+| `memory://` | you develop or test: nothing to install, emptied at each start |
+| `memory://data/app.facile` | a small application on one machine with a disk: the speed of memory, and the data kept |
+| `sqlite://app.db` | one machine with a disk, more data than fits comfortably in memory, SQL by hand |
+| `postgres://...` | production, several machines, a managed database (the default choice) |
+| `mysql://...`, `mariadb://...` | your host or your company runs MySQL or MariaDB |
+| `redis://...` | sessions, caches, queues, tables of a modest size that must be fast |
+| `mongodb://...` | your data already lives in MongoDB |
+
+Every feature of this page works on each of them: models, added columns, validation, `unique`, relations, aggregates, pages, transactions with savepoints, `resource`. `db.sql` needs an SQL database.
+
+### The in-memory database kept in a file
+
+`DATABASE_URL=memory://data/app.facile` keeps everything in memory, shared by the workers like `memory://`, and also writes every change to the file, which is read back when the server starts again. The path starts from the application's folder; the file and its folder are made when they are missing.
+
+The file is text, one change per line, each with a checksum. A change is added at the end, in one write, when it is kept (at the end of its transaction): it survives a crash of the server. A line cut short by a crash is recognised by its checksum and dropped at the next start (a copy of the file is kept next to it, with `.damaged`). From time to time, and at each start, the file is written whole again, shorter: to a file next to it, which then takes its place at once, so the file is never half written.
+
+It needs a disk that stays (not Heroku's), and one server process: two processes must not open the same file.
+
+### MySQL and MariaDB
+
+`mysql://user:password@host:3306/database` (or `mariadb://`, the same thing). Add `?sslmode=require` for TLS (`verify_ca` or `verify_identity` to check the certificate as well).
+
+Tables are made in `utf8mb4` with the collation `utf8mb4_bin`: texts are compared and sorted as in the other databases (`"a"` differs from `"A"`). MySQL cannot index a text of any length: a `:text` field that is `unique` or `index` is a `VARCHAR` of its `max` (255 without one), so give `max` to the long ones; the other texts have no limit.
+
+### Redis
+
+`redis://host:6379`, `redis://:password@host:6379/0`, `rediss://...` for TLS (add `#insecure` when the certificate is the server's own, as on Heroku). Each row is a JSON object in a hash, readable by other programs (`HGET facile:{tasks}:rows 1`); `?prefix=shop` puts another word than `facile` in front of the keys, so that several applications share one server.
+
+A row asked for by its id is read alone. Any other query reads the rows of its table and is run on them by Facile, like `memory://`: right for thousands of rows, not for millions. Each write is one script that Redis runs alone; a transaction is sent whole at its end, and refused (then run again) when another client changed its tables meanwhile.
+
+### MongoDB
+
+The driver of MongoDB brings a large tree of crates, so it is not in the `facile` you install by default:
+
+```sh
+cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb
+```
+
+Without it, a `mongodb://` URL stops the application at startup with this very command. Each model is a collection, each row a document whose `_id` is the row's `id`; an empty field is left out of the document, and a `:json` field is the value itself. Filters, sorting, `limit` and `offset` run in MongoDB. On a replica set (MongoDB Atlas), `db.transaction` is a transaction of MongoDB; on a single server, which has none, what the function wrote is undone write by write when it fails.
