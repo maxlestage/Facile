@@ -97,6 +97,7 @@ facile doctor
 | the application | it does not load (`facile check` shows where) | |
 | the database | it does not answer: a wrong `NUAGE_URL`, `NUAGE_TOKEN` or `DATABASE_URL`, a server that is down | a running server holds the folder of Nuage DB (it belongs to one process); migrations have not run yet |
 | `APP_KEY` | it is shorter than 32 bytes; it is missing with `FACILE_ENV=production` | it is missing while you develop |
+| the static files | a folder given to `assets(app prefix folder)` does not exist | |
 | the islands | there are components in `client/` and this `facile` has no WebAssembly runtime | |
 | the tests | | there is no test in `tests/` |
 | `.env` | | the file exists and `.gitignore` does not list it |

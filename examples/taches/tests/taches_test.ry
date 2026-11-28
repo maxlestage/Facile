@@ -1,0 +1,39 @@
+# The tests of the example: `facile test examples/taches` runs them against
+# the application, in memory. Each test starts on an empty database, where
+# `on_start` wrote the first three tasks.
+
+use ../app as exemple
+
+test "la page d'accueil montre la liste et le compteur"
+  reponse = client.get("/")
+  assert_eq(reponse.status 200)
+  assert(reponse.body.contains("<h1>Mes tâches</h1>") "le titre")
+  assert(reponse.body.contains("data-component=\"liste\"") "l'îlot de la liste")
+  assert(reponse.body.contains("data-component=\"compteur\"") "l'îlot du compteur")
+end
+
+test "l'API crée, modifie et supprime une tâche"
+  creee = client.post("/api/taches" {json: {titre: "Tester l'exemple"}})
+  assert_eq(creee.status 201)
+  assert_eq(creee.json.fait false)
+  id = creee.json.id
+  assert_eq(client.patch("/api/taches/{id}" {json: {fait: true}}).json.fait true)
+  assert_eq(db.count(exemple.taches |> where(:fait true)) 1)
+  assert_eq(client.delete("/api/taches/{id}").status 204)
+  assert_eq(client.get("/api/taches/{id}").status 404)
+end
+
+test "les tâches à faire viennent sans celles qui sont faites, la plus récente d'abord"
+  db.insert(exemple.taches {titre: "Déjà faite" fait: true})?
+  db.insert(exemple.taches {titre: "La dernière"})?
+  a_faire = client.get("/a-faire").json
+  assert_eq(len(a_faire) 4)
+  assert_eq(a_faire[0].titre "La dernière")
+  assert(not a_faire.map { |t| t.titre }.contains("Déjà faite") "les tâches faites n'y sont pas")
+end
+
+test "une tâche sans titre, ou au titre trop long, est refusée"
+  assert_eq(client.post("/api/taches" {json: {}}).status 422)
+  assert_eq(client.post("/api/taches" {json: {titre: repeat("a" 121)}}).status 422)
+  assert_eq(db.count(exemple.taches) 3)
+end

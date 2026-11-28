@@ -168,16 +168,18 @@ Les pages des comptes se testent comme les autres (`client.post("/login" {form: 
 Un test lit et écrit la base avec `db`, comme un handler. Il utilise les fichiers qui définissent les modèles :
 
 ```rythme
-use "../models/tache.ry" as tache
+use ../models/tache
 
 test "les tâches faites ne sont pas listées"
   db.insert(tache.taches {titre: "Ancienne" fait: true})?
   db.insert(tache.taches {titre: "Nouvelle"})?
   listees = client.get("/api/taches?fait=false").json
-  assert_eq(listees.map { |t| t.titre } ["Nouvelle"])
+  assert_eq(listees.map { |t| t.titre }, ["Nouvelle"])
   assert_eq(db.count(tache.taches) 2)
 end
 ```
+
+> Une liste d'un seul élément écrite juste après un appel, un bloc ou un texte est lue comme un indice (`noms["Nouvelle"]`) : mettez une virgule avant, comme ci-dessus.
 
 La base des tests est la base en mémoire de Facile (`memory://`) : les modèles, les requêtes, les relations, les transactions, le stockage clé-valeur y marchent comme sur les autres. Elle ne lit pas le SQL : une application qui écrit du SQL à la main (`db.sql`, des migrations en SQL) lance ses tests avec
 

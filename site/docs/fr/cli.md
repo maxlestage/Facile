@@ -97,6 +97,7 @@ facile doctor
 | l'application | elle ne se charge pas (`facile check` montre où) | |
 | la base de données | elle ne répond pas : un `NUAGE_URL`, un `NUAGE_TOKEN` ou un `DATABASE_URL` faux, un serveur arrêté | un serveur qui tourne tient le dossier de Nuage DB (il appartient à un seul processus) ; des migrations ne sont pas encore passées |
 | `APP_KEY` | elle fait moins de 32 octets ; elle manque avec `FACILE_ENV=production` | elle manque pendant le développement |
+| les fichiers statiques | un dossier donné à `assets(app préfixe dossier)` n'existe pas | |
 | les îlots | il y a des composants dans `client/` et ce `facile` n'a pas de runtime WebAssembly | |
 | les tests | | il n'y a pas de test dans `tests/` |
 | `.env` | | le fichier existe et `.gitignore` ne le liste pas |

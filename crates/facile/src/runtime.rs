@@ -296,6 +296,8 @@ pub struct Runtime {
     /// `summary` given by `describe`, the action of a `resource`, the pages
     /// of the accounts and of the admin panel, the routes Facile adds.
     pub route_docs: Vec<String>,
+    /// The folders of static files the application serves: prefix, folder.
+    pub assets: Vec<(String, PathBuf)>,
     /// The database of `facile test`, whatever the environment and the
     /// application say (see [`Runtime::force_database`]).
     forced_database: Option<String>,
@@ -481,10 +483,12 @@ impl Runtime {
         }
         let mut natives = Natives::from_values(&list("natives"), &route_natives, production, seed);
         let mut statics = Statics::new(!production);
+        let mut assets = Vec::new();
         for a in list("assets") {
             let prefix = field(&a, "prefix").map(|p| p.display()).unwrap_or_default();
             let folder = field(&a, "folder").map(|p| p.display()).unwrap_or_default();
             statics.mount(&prefix, resolve(&folder));
+            assets.push((prefix, resolve(&folder)));
         }
         let s = field(value, "settings").cloned().unwrap_or(Value::Unit);
         let int = |k: &str| match field(&s, k) {
@@ -543,6 +547,7 @@ impl Runtime {
             production,
             routes,
             route_docs,
+            assets,
             forced_database: None,
         })
     }

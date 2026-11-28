@@ -1,6 +1,6 @@
 # Applications built in a test, next to the one of the project.
 
-use "../models/note.ry" as note
+use ../models/note
 
 fn only_with_token(req next) = match req.header("x-token")
   Some("secret") -> next(req)

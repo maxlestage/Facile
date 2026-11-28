@@ -168,16 +168,18 @@ The pages of the accounts are tested like any other (`client.post("/login" {form
 A test reads and writes the database with `db`, like a handler. It uses the files that define the models:
 
 ```rythme
-use "../models/task.ry" as task
+use ../models/task
 
 test "done tasks are not listed"
   db.insert(task.tasks {title: "Old" done: true})?
   db.insert(task.tasks {title: "New"})?
   listed = client.get("/api/tasks?done=false").json
-  assert_eq(listed.map { |t| t.title } ["New"])
+  assert_eq(listed.map { |t| t.title }, ["New"])
   assert_eq(db.count(task.tasks) 2)
 end
 ```
+
+> A list of one element written right after a call, a block or a text is read as an index (`names["New"]`): put a comma before it, as above.
 
 The database of the tests is Facile's own database in memory (`memory://`): models, queries, relations, transactions, the key-value store work on it as on the others. It does not read SQL: an application that writes SQL by hand (`db.sql`, migrations in SQL) runs its tests with
 

@@ -80,9 +80,18 @@ pub fn run(entry: &Path, paths: &[PathBuf], options: &Options) -> Result<Summary
     // Loaded and started once before any test: its problems are shown once,
     // and what a test file computes when it is read has a database.
     first.begin_test(false).map_err(|e| {
+        // The database of the tests does not read SQL: SQLite in memory does.
+        let hint = if !options.sqlite && e.contains("`db.sql`") {
+            tr(
+                "\n  → `facile test --sqlite` runs each test on an empty SQLite database in memory",
+                "\n  → `facile test --sqlite` lance chaque test sur une base SQLite vide en mémoire",
+            )
+        } else {
+            String::new()
+        };
         tr(
-            &format!("the application does not start, so no test ran: {e}"),
-            &format!("l'application ne démarre pas, aucun test n'a donc tourné : {e}"),
+            &format!("the application does not start, so no test ran: {e}{hint}"),
+            &format!("l'application ne démarre pas, aucun test n'a donc tourné : {e}{hint}"),
         )
     })?;
     session::open(first);

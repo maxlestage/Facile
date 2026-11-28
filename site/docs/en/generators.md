@@ -98,7 +98,7 @@ end
 migration(3 "add_slug" migrate_add_slug)
 ```
 
-Its version follows the migrations the application already has (those of the folder, and those listed in `app.ry`). Write its steps: SQL in a text, a model, a function, a record with a step for each database (see [ORM](/en/docs/orm#migrations)). A file that needs a model uses the file that defines it: `use "../models/post.ry" as post`, then `post.posts`.
+Its version follows the migrations the application already has (those of the folder, and those listed in `app.ry`). Write its steps: SQL in a text, a model, a function, a record with a step for each database (see [ORM](/en/docs/orm#migrations)). A file that needs a model uses the file that defines it: `use ../models/post`, then `post.posts`.
 
 > The files of `migrations/` and `app.ry` share their top-level names: two of them cannot define a function of the same name. The generator names the function after the migration (`migrate_add_slug`) for that reason.
 

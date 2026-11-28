@@ -82,6 +82,8 @@ jobs:
           ./target/release/facile check site
           ./target/release/facile check examples/taches
           ./target/release/facile check bench/app.ry
+      - name: The tests of the example pass
+        run: ./target/release/facile test examples/taches
       - name: A new application works, and its tests pass
         run: |
           ./target/release/facile new /tmp/essai

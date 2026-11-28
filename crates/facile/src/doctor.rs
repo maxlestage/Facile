@@ -60,6 +60,8 @@ struct Loaded {
     pending: usize,
     accounts: bool,
     port: Option<u16>,
+    /// The folders of static files it serves that do not exist: prefix, folder.
+    missing_folders: Vec<(String, String)>,
 }
 
 fn inspect(file: &Path) -> Result<Loaded, String> {
@@ -79,6 +81,12 @@ fn inspect(file: &Path) -> Result<Loaded, String> {
         pending,
         accounts: facile::auth::enabled(),
         port: rt.settings.port,
+        missing_folders: rt
+            .assets
+            .iter()
+            .filter(|(_, folder)| !folder.is_dir())
+            .map(|(prefix, folder)| (prefix.clone(), folder.display().to_string()))
+            .collect(),
     })
 }
 
@@ -144,6 +152,19 @@ pub fn checks(file: &Path, port: Option<u16>, production: bool) -> Vec<Check> {
                     "vérifiez NUAGE_URL et NUAGE_TOKEN, ou DATABASE_URL (l'environnement, puis le fichier `.env`)",
                 ),
             )),
+        }
+        // The folders the application serves.
+        for (prefix, folder) in &l.missing_folders {
+            out.push(problem(
+                tr(
+                    &format!("the folder `{folder}`, served at `{prefix}`, does not exist: its files would not be found"),
+                    &format!("le dossier `{folder}`, servi sous `{prefix}`, n'existe pas : ses fichiers seraient introuvables"),
+                ),
+                tr(
+                    "make the folder, or change `assets(app prefix folder)` in the application",
+                    "créez le dossier, ou changez `assets(app préfixe dossier)` dans l'application",
+                ),
+            ));
         }
         if l.pending > 0 {
             out.push(note(

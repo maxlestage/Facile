@@ -231,6 +231,34 @@ fn without_tests_or_without_an_application() {
     let _ = std::fs::remove_dir_all(&empty);
 }
 
+#[test]
+fn an_application_that_writes_sql_is_tested_on_sqlite_in_memory() {
+    let dir = folder("sql");
+    write(
+        &dir,
+        &[
+            (
+                "app.ry",
+                "posts = model(\"posts\" {title: field(:text {required: true})})\n\nfn titles(req) = db.sql(\"SELECT title FROM posts ORDER BY title\")\n\napp(\"Sql\")\n  |> models([posts])\n  |> migrations([migration(1 \"index_titles\" [posts \"CREATE INDEX posts_title ON posts (title)\"])])\n  |> on_get(\"/titles\" titles)\n",
+            ),
+            (
+                "tests/sql_test.ry",
+                "use \"../app.ry\" as main\n\ntest \"titles come from SQL\"\n  db.insert(main.posts {title: \"B\"})?\n  db.insert(main.posts {title: \"A\"})?\n  assert_eq(client.get(\"/titles\").json [{title: \"A\"} {title: \"B\"}])\nend\n\ntest \"and the next test starts empty\" = assert_eq(db.count(main.posts) 0)\n",
+            ),
+        ],
+    );
+    // The database in memory does not read SQL: the migration stops the start, and the command says what to do.
+    facile(&dir, &["test"])
+        .fails()
+        .says("the application does not start, so no test ran: migration 1 (`index_titles`) failed")
+        .says("→ `facile test --sqlite` runs each test on an empty SQLite database in memory");
+    facile(&dir, &["test", "--sqlite"]).ok().says("1 file(s), 2 test(s): 2 passed, 0 failed");
+    // Nothing is written: neither a database file nor a folder.
+    let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ----- facile new -----------------------------------------------------------
 
 #[test]
@@ -502,6 +530,10 @@ fn the_doctor_checks_what_a_project_needs() {
     write(&app, &[(".gitignore", "/data\n")]);
     facile(&app, &["doctor", "--port", &free]).ok().says("  ! `.env` is read, but .gitignore does not list it");
     std::fs::remove_file(app.join(".env")).unwrap();
+    // A folder of static files that is not there is a problem: its files would be missing.
+    std::fs::rename(app.join("public"), app.join("elsewhere")).unwrap();
+    facile(&app, &["doctor", "--port", &free]).fails().says("/public`, served at `/static`, does not exist").says("1 problem(s) to fix.");
+    std::fs::rename(app.join("elsewhere"), app.join("public")).unwrap();
     // Migrations that have not run, accounts, no tests.
     facile(&app, &["make:migration", "first"]).ok();
     facile(&app, &["make:auth"]).ok();

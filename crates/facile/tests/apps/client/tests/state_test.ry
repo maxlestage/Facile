@@ -1,6 +1,6 @@
 # What a test starts from, and what it keeps between its requests.
 
-use "../models/note.ry" as note
+use ../models/note
 
 test "each test starts on an empty database, where the application started"
   assert_eq(db.count(note.notes) 3)

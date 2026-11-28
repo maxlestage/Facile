@@ -689,7 +689,7 @@ fn migration(plan: &mut Plan, args: &[String], root: &Path, versions: &[i64]) ->
     plan.files.push((
         PathBuf::from(format!("migrations/{version:04}_{name}.ry")),
         format!(
-            "# Migration {version}: {name}. It runs once, in a transaction, when the server\n# starts and with `facile db:migrate`; `facile db:status` lists the migrations.\n#\n# A step is SQL in a text, a model (its table is made or completed), a\n# function that uses `db`, a record with a step for each database, or a list\n# of steps. A file that needs a model uses the file that defines it:\n#   use \"../models/post.ry\" as post\n#   migration({version} \"{name}\" [post.posts {function}])\n\nfn {function}()\n  # db.update_where(post.posts |> where(:slug None) {{slug: \"to-come\"}})?\n  Ok(\"nothing to change yet\")\nend\n\nmigration({version} \"{name}\" {function})\n"
+            "# Migration {version}: {name}. It runs once, in a transaction, when the server\n# starts and with `facile db:migrate`; `facile db:status` lists the migrations.\n#\n# A step is SQL in a text, a model (its table is made or completed), a\n# function that uses `db`, a record with a step for each database, or a list\n# of steps. A file that needs a model uses the file that defines it:\n#   use ../models/post\n#   migration({version} \"{name}\" [post.posts {function}])\n\nfn {function}()\n  # db.update_where(post.posts |> where(:slug None) {{slug: \"to-come\"}})?\n  Ok(\"nothing to change yet\")\nend\n\nmigration({version} \"{name}\" {function})\n"
         ),
     ));
     if !plan.app.has("migrations(\"migrations\")") {
