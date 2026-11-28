@@ -62,6 +62,24 @@ pub fn default_lang() -> String {
     APP_LANG.get().cloned().or_else(|| global().map(|g| g.lang.clone())).unwrap_or_else(|| "en".into())
 }
 
+static LIVE: OnceLock<String> = OnceLock::new();
+
+/// Where a page asks whether the server started again.
+pub const LIVE_PATH: &str = "/_facile/live";
+
+/// Makes this server one that `facile dev` started: its pages reload by
+/// themselves when it is started again (they ask [`LIVE_PATH`] for the name
+/// of the server, which changes then).
+pub fn set_live_reload() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let _ = LIVE.set(format!("{}-{now}", std::process::id()));
+}
+
+/// The name of this server, when its pages reload by themselves.
+pub fn live_reload() -> Option<&'static str> {
+    LIVE.get().map(String::as_str)
+}
+
 thread_local! {
     /// The folder of the application this thread runs.
     static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -769,6 +787,10 @@ impl Runtime {
             let bytes = std::fs::read(file).ok()?;
             return Some(Rc::new(Asset::new(name, bytes, if self.production { "public, max-age=300" } else { "no-cache" })));
         }
+        if rest == "live" {
+            // Never kept: the answer changes when the server does.
+            return Some(Rc::new(Asset::new("live.txt", live_reload()?.as_bytes().to_vec(), "no-store")));
+        }
         let (name, bytes, cache): (&'static str, &'static [u8], &'static str) = crate::assets::find(rest)?;
         BUILTIN.with(|b| Some(b.borrow_mut().entry(name).or_insert_with(|| Rc::new(Asset::new(name, bytes.to_vec(), cache))).clone()))
     }
@@ -995,6 +1017,8 @@ impl Service for Runtime {
         let path = req.path();
         if get {
             if let Some(asset) = self.internal(path).or_else(|| if self.statics.is_empty() { None } else { self.statics.find(path) }) {
+                // What the pages of `facile dev` ask every second is not a line of the log.
+                let started = started.filter(|_| path != LIVE_PATH);
                 return self.serve_asset(req, &asset, started, out);
             }
         }

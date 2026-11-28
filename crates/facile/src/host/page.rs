@@ -335,6 +335,10 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     for js in list_texts(opts, "js") {
         h.push_str(&format!("<script type=\"module\" src=\"{}\"></script>\n", escaped(&js)));
     }
+    if crate::runtime::live_reload().is_some() {
+        // Under `facile dev`: the page reloads when the server started again.
+        h.push_str("<script src=\"/_facile/live.js\" defer></script>\n");
+    }
     h.push_str("</body>\n</html>\n");
     let mut sources = String::new();
     for (directive, list) in [("script-src", scripts), ("style-src", styles)] {

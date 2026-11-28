@@ -10,4 +10,7 @@ WORKDIR /app
 COPY . .
 ENV PORT=3000
 EXPOSE 3000
+# Without NUAGE_URL or DATABASE_URL the database is kept in /app/data, on the
+# container's disk: mount it as a volume (`-v my-app-data:/app/data`), or set
+# NUAGE_URL and NUAGE_TOKEN (a Nuage DB server) or DATABASE_URL.
 CMD ["facile", "serve", "."]

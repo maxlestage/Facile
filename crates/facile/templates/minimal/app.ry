@@ -1,0 +1,23 @@
+# {{nom}}: an application written in Rythme with Facile.
+#   facile dev        http://localhost:3000, reloaded at each change
+#   facile check      checks everything, without running it
+#   facile test       runs the tests of tests/, in memory
+#   facile make:page about      and the other generators: `facile help`
+
+fn accueil(req) = page({
+  title: "{{nom}}"
+  description: "Une application Facile, écrite en Rythme."
+  lang: "fr"
+  theme: true
+} main([
+  h1("{{nom}}")
+  p("Cette page est rendue par le serveur. Modifiez app.ry : elle se recharge.")
+]))
+
+# The application: each line adds something to it. The generators
+# (`facile make:model`, `make:page`...) add their lines here.
+app("{{nom}}")
+  |> nuage("data")
+  |> on_get("/" accueil)
+  |> health()
+  |> middleware(mw.shield())

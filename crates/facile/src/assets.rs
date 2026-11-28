@@ -5,6 +5,8 @@ use facile_core::json::escaped;
 const JS: &[u8] = include_bytes!("../assets/facile.js");
 const CSS: &[u8] = include_bytes!("../assets/facile.css");
 const ICON: &[u8] = include_bytes!("../assets/icon.svg");
+/// Under `facile dev`: reloads the page when the server started again.
+const LIVE: &[u8] = include_bytes!("../assets/live.js");
 /// The Rythme interpreter and the components' runtime, compiled to WebAssembly
 /// (`scripts/build-wasm.sh` builds it from `crates/facile-client`).
 const WASM: &[u8] = include_bytes!("../assets/facile.wasm");
@@ -35,6 +37,7 @@ pub fn find(name: &str) -> Option<(&'static str, &'static [u8], &'static str)> {
     Some(match name {
         "facile.js" => ("facile.js", JS, short),
         "facile.css" => ("facile.css", CSS, short),
+        "live.js" => ("live.js", LIVE, "no-cache"),
         "icon.svg" => ("icon.svg", ICON, day),
         "facile.wasm" => ("facile.wasm", WASM, short),
         "theme.css" => ("theme.css", THEME, short),

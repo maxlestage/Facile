@@ -9,6 +9,8 @@ use facile::runtime::{self, Global, Runtime};
 use facile::server;
 
 mod commands;
+mod doctor;
+mod make;
 mod scaffold;
 
 // Requests allocate many small values (records, texts): mimalloc keeps each
@@ -25,11 +27,17 @@ fn usage() -> String {
         "Facile: web applications written in Rythme.
 
 Usage:
-  facile new NAME          create an application (a folder NAME)
+  facile new NAME          create an application (a folder NAME); --minimal: one page,
+                           nothing in the browser
   facile dev [APP]         serve with live reload and detailed errors
   facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL)
   facile check [APP]       check the application without serving it
-  facile routes [APP]      list the routes
+  facile test [APP]        run the tests written in Rythme, in memory (--filter NAME)
+  facile routes [APP]      list the routes, with what each one does
+  facile doctor [APP]      check what the project needs: the application, the database,
+                           APP_KEY, the port...
+  facile make:model, make:api, make:page, make:migration, make:test, make:auth, make:admin
+                           generators: `facile make` lists them
   facile db:migrate [APP]  run the migrations that have not run yet
   facile db:status [APP]   list the migrations, and which ones ran
   facile db:seed [APP]     run the functions given to `seed(app ...)`
@@ -45,11 +53,17 @@ Options: --port N, --workers N, --lang fr|en|es|de|pt|zh",
         "Facile : des applications web écrites en Rythme.
 
 Utilisation :
-  facile new NOM           crée une application (un dossier NOM)
+  facile new NOM           crée une application (un dossier NOM) ; --minimal : une page,
+                           rien dans le navigateur
   facile dev [APP]         sert avec rechargement et erreurs détaillées
   facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL)
   facile check [APP]       vérifie l'application sans la servir
-  facile routes [APP]      liste les routes
+  facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM)
+  facile routes [APP]      liste les routes, avec ce que fait chacune
+  facile doctor [APP]      vérifie ce dont le projet a besoin : l'application, la base,
+                           APP_KEY, le port...
+  facile make:model, make:api, make:page, make:migration, make:test, make:auth, make:admin
+                           générateurs : `facile make` les liste
   facile db:migrate [APP]  exécute les migrations qui ne sont pas encore passées
   facile db:status [APP]   liste les migrations, et celles qui sont passées
   facile db:seed [APP]     exécute les fonctions données à `seed(app ...)`
@@ -181,7 +195,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         "new" => match o.target.as_deref() {
-            Some(name) => scaffold::create(name),
+            Some(name) => scaffold::create(name, o.minimal),
             None => {
                 Err(tr("give the name of the application: `facile new my-app`", "donnez le nom de l'application : `facile new mon-app`"))
             }
@@ -193,12 +207,29 @@ fn main() -> ExitCode {
         }
         "routes" => routes(o.target.as_deref()),
         "test" => return test(&o),
+        "doctor" => match doctor::run(o.target.as_deref(), o.port) {
+            Ok(true) => Ok(()),
+            Ok(false) => return ExitCode::FAILURE,
+            Err(e) => Err(e),
+        },
+        "make" => {
+            println!("{}", make::usage());
+            Ok(())
+        }
+        make if make.starts_with("make:") => make::run(make, &o.rest, o.api, o.admin),
+        "build" => Err(nothing_to_build()),
         "db:migrate" => database(o.target.as_deref(), commands::Db::Migrate),
         "db:status" => database(o.target.as_deref(), commands::Db::Status),
         "db:seed" => database(o.target.as_deref(), commands::Db::Seed),
         "nuage" => nuage(&o),
         "serve" | "start" => serve(&o, std::env::var("FACILE_ENV").map(|e| e != "development").unwrap_or(true)),
-        "run-dev" => serve(&o, false),
+        "run-dev" => {
+            // Started by `facile dev`: the pages reload when it starts this server again.
+            if std::env::var_os("FACILE_LIVE_RELOAD").is_some_and(|v| !v.is_empty()) {
+                runtime::set_live_reload();
+            }
+            serve(&o, false)
+        }
         "dev" => dev(&o),
         other => Err(tr(&format!("unknown command `{other}`\n\n{}", usage()), &format!("commande inconnue `{other}`\n\n{}", usage()))),
     };
@@ -211,9 +242,17 @@ fn main() -> ExitCode {
     }
 }
 
+/// What `facile build` says: there is no such command, and why.
+fn nothing_to_build() -> String {
+    tr(
+        "there is nothing to build: `facile serve` runs the application from its source files, compresses the static files when it starts, and holds the WebAssembly of the islands. Before a deployment, run `facile check` (the whole application), `facile test` (its tests) and `facile doctor` (what it needs)",
+        "il n'y a rien à construire : `facile serve` exécute l'application depuis ses fichiers source, compresse les fichiers statiques au démarrage, et contient le WebAssembly des îlots. Avant un déploiement, lancez `facile check` (toute l'application), `facile test` (ses tests) et `facile doctor` (ce dont elle a besoin)",
+    )
+}
+
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{admin, app, auth, chain, mw, ops, page, request, respond, session, store, ws};
+    use facile::host::{admin, app, auth, chain, client, mw, ops, page, request, respond, session, store, ws};
     use facile_core::{effects, evaluate, markdown, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -271,6 +310,7 @@ fn reference() -> String {
         "",
     );
     section(&mut out, "kv", &all(store::KV), "");
+    section(&mut out, if fr { "client (dans les tests)" } else { "client (in tests)" }, &all(client::CLIENT), "");
     let tags: Vec<String> = view::TAGS.iter().map(|b| format!("`{}`", b.name)).collect();
     out.push_str(&format!(
         "\n## {}\n\n{}\n\n{}\n",
@@ -434,21 +474,36 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
     .map_err(|e| tr(&format!("cannot listen on port {port}: {e}"), &format!("impossible d'écouter sur le port {port} : {e}")))
 }
 
-/// The newest change among the application's files (and its `.env`).
+/// Whether a change of this file starts the server of `facile dev` again:
+/// the Rythme files (the application, its pages, its models, its migrations,
+/// the components of the browser), the Markdown the application reads when
+/// it starts, and everything in `public/`.
+fn watched(name: &str, in_public: bool) -> bool {
+    in_public || name.ends_with(".ry") || name.ends_with(".md")
+}
+
+/// The newest change among the files `facile dev` watches (and `.env`).
+/// Hidden folders, `target`, `node_modules` and the database's `data` are not read.
 fn last_change(root: &Path) -> SystemTime {
     let mut newest = std::fs::metadata(root.join(".env")).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let mut stack = vec![(root.to_path_buf(), false)];
+    while let Some((dir, in_public)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        // A file added or removed changes its folder.
+        if in_public {
+            if let Ok(t) = std::fs::metadata(&dir).and_then(|m| m.modified()) {
+                newest = newest.max(t);
+            }
+        }
         for e in entries.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name == "target" || name == "node_modules" {
+            if name.starts_with('.') || name == "target" || name == "node_modules" || (name == "data" && dir == root) {
                 continue;
             }
             if p.is_dir() {
-                stack.push(p);
-            } else if name.ends_with(".ry") {
+                stack.push((p, in_public || (name == "public" && dir == root)));
+            } else if watched(&name, in_public) {
                 if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
                     newest = newest.max(t);
                 }
@@ -458,7 +513,7 @@ fn last_change(root: &Path) -> SystemTime {
     newest
 }
 
-/// Serves in a child process, started again when a `.ry` file changes.
+/// Serves in a child process, started again when a file of the application changes.
 fn dev(o: &Options) -> Result<(), String> {
     let file = entry(o.target.as_deref())?;
     let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -468,7 +523,7 @@ fn dev(o: &Options) -> Result<(), String> {
     let key = facile::secure::random_key();
     loop {
         let mut cmd = std::process::Command::new(&exe);
-        cmd.arg("run-dev").arg(&file).env("FACILE_ENV", "development").env("FACILE_DEV_KEY", &key);
+        cmd.arg("run-dev").arg(&file).env("FACILE_ENV", "development").env("FACILE_DEV_KEY", &key).env("FACILE_LIVE_RELOAD", "1");
         if let Some(p) = o.port {
             cmd.arg("--port").arg(p.to_string());
         }

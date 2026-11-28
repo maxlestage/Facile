@@ -1,38 +1,40 @@
 # {{nom}}: an application written in Rythme with Facile.
 #   facile dev        http://localhost:3000, reloaded at each change
 #   facile check      checks everything, without running it
+#   facile test       runs the tests of tests/, in memory
+#   facile make:page about      and the other generators: `facile help`
 
 use client/compteur
-
-## The tasks, kept in the database (DATABASE_URL; memory:// by default).
-taches = model("taches" {
-  titre: field(:text {required: true max: 120})
-  fait: field(:bool {default: false})
-})
+use models/tache
 
 fn accueil(req) = page({
   title: "{{nom}}"
   description: "Une application Facile, écrite en Rythme."
   lang: "fr"
+  theme: true
   css: ["/static/style.css"]
-} [
-  main([
-    h1("{{nom}}")
-    p(["Cette page est rendue par le serveur. Le compteur ci-dessous vit dans le navigateur, en WebAssembly."])
-    island(compteur.component {depart: 0})
-    h2("Les tâches")
-    p([a({href: "/api/taches"} "/api/taches") " : une API REST, écrite en une ligne."])
-  ])
-])
+} main([
+  h1("{{nom}}")
+  p("Cette page est rendue par le serveur. Le compteur ci-dessous vit dans le navigateur, en WebAssembly.")
+  island(compteur.component {depart: 0})
+  h2("Les tâches")
+  ul(db.all(tache.taches).map { |t| li(t.titre) })
+  p([a({href: "/api/taches"} "/api/taches") " : une API REST, écrite en une ligne."])
+]))
 
-fn remplir() = if db.count(taches) > 0
+## The first rows of a new database.
+fn remplir() = if db.count(tache.taches) > 0
   then Ok([])
-  else db.insert_all(taches [{titre: "Lire le guide de Facile"} {titre: "Écrire ma première page"}])
+  else db.insert_all(tache.taches [{titre: "Lire le guide de Facile"} {titre: "Écrire ma première page"}])
 
+# The application: each line adds something to it. The generators
+# (`facile make:model`, `make:page`...) add their lines here.
 app("{{nom}}")
-  |> models([taches])
-  |> resource("/api/taches" taches)
+  |> nuage("data")
+  |> models([tache.taches])
+  |> resource("/api/taches" tache.taches)
   |> on_get("/" accueil)
   |> assets("/static" "public")
+  |> health()
   |> middleware(mw.shield())
   |> on_start(remplir)

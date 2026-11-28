@@ -1,4 +1,7 @@
+# The database while you develop: Nuage DB, in a folder
+/data
 *.db
 *.db-shm
 *.db-wal
+# The settings of this computer (APP_KEY, NUAGE_TOKEN...): never committed
 .env

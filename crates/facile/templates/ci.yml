@@ -9,3 +9,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo install --git https://github.com/maxlestage/Facile facile --locked
       - run: facile check .
+      - run: facile test .
