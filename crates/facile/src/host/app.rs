@@ -346,6 +346,20 @@ fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
             "`theme` is `true` (the built-in theme on every page), :light, :dark or `false`: `{theme: true}`",
             "`theme` vaut `true` (le thème intégré sur chaque page), :light, :dark ou `false` : `{theme: true}`",
         ),
+        ("secret", Value::Text(k)) if k.len() >= crate::secure::signing::MIN_KEY_BYTES => Ok(()),
+        ("secret", _) => Err(error("settings", crate::session::too_short("`secret`"), span)),
+        ("previous_secret", Value::Text(k)) if k.len() >= crate::secure::signing::MIN_KEY_BYTES => Ok(()),
+        ("previous_secret", Value::List(l)) if l.iter().all(|k| matches!(k, Value::Text(k) if k.len() >= crate::secure::signing::MIN_KEY_BYTES)) => Ok(()),
+        ("previous_secret", _) => Err(error(
+            "settings",
+            crate::session::too_short(&tr("each key of `previous_secret` (a text, or a list of texts)", "chaque clé de `previous_secret` (un texte, ou une liste de textes)")),
+            span,
+        )),
+        ("session_ttl", Value::Int(n)) if *n > 0 => Ok(()),
+        ("session_ttl", _) => wrong(
+            "`session_ttl` is how long a session lasts, in seconds, above 0: `{session_ttl: 86400}` for a day",
+            "`session_ttl` est la durée d'une session, en secondes, au-dessus de 0 : `{session_ttl: 86400}` pour un jour",
+        ),
         _ => Ok(()),
     }
 }
@@ -424,8 +438,8 @@ pub static APP: &[Builtin] = &[
         "A function called once when the server starts (to fill a database, say).",
         "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple)."),
     host!("settings", "settings(app settings)", 2, 2, settings,
-        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page).",
-        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page)."),
+        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page), `{secret: \"...\"}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds).",
+        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: \"...\"}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes)."),
     host!("database", "database(app url)", 2, 2, database,
         "The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` wins when it is set.",
         "La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`. `DATABASE_URL` l'emporte s'il est défini."),

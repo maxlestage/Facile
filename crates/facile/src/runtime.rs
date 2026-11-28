@@ -81,6 +81,12 @@ pub fn resolve(path: &str) -> PathBuf {
     }
 }
 
+/// Whether this thread loaded an application (a worker), and not a task
+/// of Rythme (`async fn`), which only gets Facile's functions.
+pub fn loaded_here() -> bool {
+    ROOT.with(|r| r.borrow().is_some())
+}
+
 /// What the interpreter of each thread of Rythme's tasks (`async fn`) gets,
 /// like the workers of the server: Facile's functions, and the database.
 fn prepare_task_thread(it: &mut rythme::interp::Interp) {
@@ -397,6 +403,10 @@ impl Runtime {
             client_ip: ip_source(field(&s, "client_ip")),
         };
         natives.ip = settings.client_ip;
+        // Sessions and accounts: what the application asked, read now; the
+        // keys are looked for when a session is first used, or at the start.
+        crate::session::configure(&s);
+        crate::auth::prepare(&value, seed, production).map_err(LoadError)?;
         if settings.quiet {
             natives.logger = false;
         }
@@ -433,6 +443,10 @@ impl Runtime {
         crate::orm::open(url.as_deref().unwrap_or("memory://"))?;
         if first {
             crate::orm::migrate(&self.models)?;
+        }
+        // The accounts: their keys on every worker, their table once.
+        crate::auth::start(first)?;
+        if first {
             for f in self.on_start.clone() {
                 if let Err(d) = self.driver.interp.call(f, vec![], Span::default()) {
                     return Err(d.render(false));

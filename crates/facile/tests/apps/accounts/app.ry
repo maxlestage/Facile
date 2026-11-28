@@ -1,0 +1,62 @@
+# Accounts: tests/accounts.rs signs up, logs in, asks for a new password
+# and turns two-factor codes on, on each database.
+
+# The links the application would send by e-mail: kept in a table, read by the tests.
+mails = model("accounts_mails" {recipient: :text url: :text})
+
+fn send(link)
+  db.insert(mails {recipient: link.user.email url: link.url})
+end
+
+fn home(req) = match req.user()
+  Some(u) -> "Hello {u.name}"
+  None -> "Hello stranger"
+end
+
+fn dashboard(req) = match req.user()
+  Some(u) -> "Dashboard of {u.email}"
+  None -> "no user here"
+end
+
+fn admin(req) = "Administration"
+
+fn me(req) = req.user()
+
+fn mail(req) = mails |> where(:recipient req.query.recipient) |> order_by(:id :desc) |> db.first
+
+# A user made by code, and a password changed by code.
+fn make(req) = auth.create_user({email: req.query.email name: "Made" password: req.query.password})
+
+fn change(req) = match auth.users |> where(:email req.query.email) |> db.first
+  Some(u) -> auth.set_password(u.id req.query.password)
+  None -> None
+end
+
+# A session of the application, next to the login.
+fn visits(req)
+  session = req.session()
+  n = unwrap_or(get(session "visits") 0) + 1
+  json({visits: n}) |> with_session({..session visits: n})
+end
+
+fn forget(req) = "forgotten" |> clear_session()
+
+app("Accounts")
+  |> auth.accounts({
+    name: "My app"
+    admins: ["boss@example.com"]
+    secret: "the key of the tests of the accounts, long enough"
+    hasher: :fast_for_tests
+    mailer: send
+  })
+  |> models([mails])
+  |> on_get("/" home)
+  |> on_get("/dashboard" dashboard [auth.login_required])
+  |> on_get("/admin" admin [auth.admin_required])
+  |> on_get("/me" me)
+  |> on_get("/mail" mail)
+  |> on_get("/make" make)
+  |> on_get("/change" change)
+  |> on_get("/visits" visits)
+  |> on_get("/forget" forget)
+  |> resource("/api/users" auth.users [:list :show])

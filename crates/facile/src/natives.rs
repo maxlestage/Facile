@@ -662,7 +662,7 @@ fn allowed_origin(req: &Request, origins: &[String]) -> Option<String> {
 }
 
 /// A request sent by a page of another site.
-fn cross_site(req: &Request) -> bool {
+pub(crate) fn cross_site(req: &Request) -> bool {
     if let Some(site) = req.header("sec-fetch-site") {
         return site.eq_ignore_ascii_case("cross-site");
     }

@@ -5,6 +5,7 @@
 //! ([`host`]), the middlewares of `mw` ([`natives`]), the ORM ([`orm`]).
 
 pub mod assets;
+pub mod auth;
 pub mod csp;
 pub mod host;
 pub mod http;
@@ -16,7 +17,9 @@ pub mod orm;
 pub mod pwa;
 pub mod router;
 pub mod runtime;
+pub mod secure;
 pub mod server;
+pub mod session;
 pub mod statics;
 pub mod testing;
 

@@ -25,8 +25,14 @@ thread_local! {
     static CURRENT: Cell<*const Request> = const { Cell::new(std::ptr::null()) };
     /// Where the application of this request reads the client's address.
     static IP_SOURCE: Cell<IpSource> = const { Cell::new(IpSource::Direct) };
+    /// How many requests this thread started to answer: what was found for
+    /// one request (its user) is never given to another.
+    static SERIAL: Cell<u64> = const { Cell::new(0) };
     static SHAPE: Rc<Shape> = Rc::new(Shape::new(
-        ["method", "path", "params", "query", "header", "cookie", "body", "json", "form", "ip"].iter().map(|k| Rc::from(*k)).collect(),
+        ["method", "path", "params", "query", "header", "cookie", "body", "json", "form", "ip", "session", "user"]
+            .iter()
+            .map(|k| Rc::from(*k))
+            .collect(),
     ));
     static EMPTY: Value = Value::Record(Rc::new(Record::new()));
     static METHODS: Vec<(String, Value)> = ["get", "post", "put", "patch", "delete", "head", "options"]
@@ -39,6 +45,7 @@ thread_local! {
 pub fn with_request<R>(req: &Request, ip: IpSource, f: impl FnOnce() -> R) -> R {
     let prev = CURRENT.with(|c| c.replace(req as *const Request));
     let prev_ip = IP_SOURCE.with(|c| c.replace(ip));
+    SERIAL.with(|c| c.set(c.get().wrapping_add(1)));
     let out = f();
     CURRENT.with(|c| c.set(prev));
     IP_SOURCE.with(|c| c.set(prev_ip));
@@ -63,6 +70,18 @@ pub(crate) fn current<R>(f: &str, span: Span, g: impl FnOnce(&Request) -> R) -> 
     // SAFETY: `with_request` set the pointer to a request that lives until it returns,
     // and resets it before; handlers only run inside it, on this thread.
     Ok(g(unsafe { &*p }))
+}
+
+/// The number of the request being answered, on this thread.
+pub(crate) fn serial() -> u64 {
+    SERIAL.with(|c| c.get())
+}
+
+/// The address of the client of the request being answered, read where
+/// the application says (`settings(app {client_ip: ...})`).
+pub(crate) fn client_ip(f: &str, span: Span) -> Fallible<String> {
+    let source = IP_SOURCE.with(|c| c.get());
+    current(f, span, |r| r.client_ip(source))
 }
 
 /// The fields of `a=1&b=deux`, as `parse_query` reads them, each name and
@@ -101,6 +120,8 @@ pub fn request_value(req: &Request, path: &str, params: Value) -> Value {
         Value::Builtin(&ACCESSORS[3]),
         Value::Builtin(&ACCESSORS[4]),
         Value::Builtin(&ACCESSORS[5]),
+        Value::Builtin(&ACCESSORS[6]),
+        Value::Builtin(&ACCESSORS[7]),
     ];
     Value::Record(Rc::new(Record::with_shape(shape, vals)))
 }
@@ -142,7 +163,7 @@ fn ip(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
 }
 
 /// The functions in the request record, in the order of its shape.
-pub static ACCESSORS: [Builtin; 6] = [
+pub static ACCESSORS: [Builtin; 8] = [
     host!(
         "header",
         "req.header(name)",
@@ -188,6 +209,24 @@ pub static ACCESSORS: [Builtin; 6] = [
         ip,
         "The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :heroku})` names it.",
         "L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :heroku})` le nomme."
+    ),
+    host!(
+        "session",
+        "req.session()",
+        0,
+        0,
+        super::session::session,
+        "The session of the visitor: the record written by `with_session`, or `{}`. Read from a signed cookie: a cookie that was changed, or has expired, is no session.",
+        "La session du visiteur : l'enregistrement écrit par `with_session`, ou `{}`. Lue dans un cookie signé : un cookie modifié, ou expiré, n'est pas une session."
+    ),
+    host!(
+        "user",
+        "req.user()",
+        0,
+        0,
+        super::session::user,
+        "The user who is logged in: `Some({id email name admin two_factor created_at updated_at})`, or `None` for a visitor. Needs `auth.accounts(app)`.",
+        "L'utilisateur connecté : `Some({id email name admin two_factor created_at updated_at})`, ou `None` pour un visiteur. Demande `auth.accounts(app)`."
     ),
 ];
 

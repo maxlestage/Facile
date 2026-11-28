@@ -39,6 +39,11 @@ pub fn strict_cookies(on: bool) {
     STRICT_COOKIES.with(|c| c.set(on));
 }
 
+/// Whether cookies are `SameSite=Strict` for the handler that runs.
+pub fn cookies_are_strict() -> bool {
+    STRICT_COOKIES.with(|c| c.get())
+}
+
 pub fn is_response(r: &Record) -> bool {
     r.get("status").is_some() && r.get("headers").is_some() && r.get("body").is_some()
 }

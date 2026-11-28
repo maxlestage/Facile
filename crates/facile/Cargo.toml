@@ -43,6 +43,13 @@ rustc-hash = "2"
 flate2 = "1"
 sha2 = "0.11"
 hmac = "0.13"
+# Sessions and accounts: Argon2id for passwords, XChaCha20-Poly1305 for the
+# two-factor secrets, SHA-1 for the codes of authenticator apps (RFC 6238).
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+sha1 = "0.11"
+subtle = "2.6"
+getrandom = "0.4"
 signal-hook = { version = "0.4", default-features = false }
 mimalloc = { version = "0.1", default-features = false }
 rusqlite = { version = "0.41", features = ["bundled"], optional = true }

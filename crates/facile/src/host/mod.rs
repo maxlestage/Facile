@@ -1,6 +1,7 @@
 //! The functions Facile adds to Rythme.
 
 pub mod app;
+pub mod auth;
 pub mod chain;
 pub mod mw;
 pub mod ops;
@@ -8,6 +9,7 @@ pub mod page;
 pub mod pure;
 pub mod request;
 pub mod respond;
+pub mod session;
 
 use rythme::interp::Interp;
 
@@ -18,6 +20,8 @@ pub fn install(it: &mut Interp) {
     facile_core::util::define(it, app::APP);
     facile_core::util::define(it, ops::OPS);
     facile_core::util::define(it, respond::RESPOND);
+    facile_core::util::define(it, session::SESSION);
+    auth::install(it);
     facile_core::util::define(it, page::PAGE);
     facile_core::util::namespace(it, "mw", mw::MW);
     crate::orm::host::install(it);
