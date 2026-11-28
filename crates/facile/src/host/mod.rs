@@ -4,6 +4,7 @@ pub mod admin;
 pub mod app;
 pub mod auth;
 pub mod chain;
+pub mod client;
 pub mod mw;
 pub mod ops;
 pub mod page;

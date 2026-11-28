@@ -165,6 +165,18 @@ fn query(name: &str, description: &str, schema: Json) -> Json {
     json!({"name": name, "in": "query", "required": false, "description": description, "schema": schema})
 }
 
+/// What one of the six routes of `resource(app path model)` does, in a few words.
+pub fn resource_summary(name: &str, action: &str) -> String {
+    match action {
+        "list" => format!("List the {name} rows"),
+        "create" => format!("Create a row of {name}"),
+        "show" => format!("Get a row of {name}"),
+        "replace" => format!("Replace a row of {name}"),
+        "update" => format!("Change some fields of a row of {name}"),
+        _ => format!("Delete a row of {name}"),
+    }
+}
+
 /// The description of one of the six routes of `resource(app path model)`.
 fn resource_operation(m: &Model, action: &str) -> Map<String, Json> {
     let name = &m.table;
@@ -194,35 +206,31 @@ fn resource_operation(m: &Model, action: &str) -> Map<String, Json> {
             }
             op.insert("parameters".into(), Json::Array(params));
             responses.insert("200".into(), response_json("The rows", json!({"type": "array", "items": row})));
-            format!("List the {name} rows")
+            resource_summary(name, action)
         }
         "create" => {
             body = Some(row.clone());
             responses.insert("201".into(), response_json("The new row, with its id", row.clone()));
             responses.insert("400".into(), response("The body is not a JSON object"));
             responses.insert("422".into(), response_json("A rule of the fields is not met", invalid));
-            format!("Create a row of {name}")
+            resource_summary(name, action)
         }
         "show" => {
             responses.insert("200".into(), response_json("The row", row.clone()));
             responses.insert("404".into(), response("No such row"));
-            format!("Get a row of {name}")
+            resource_summary(name, action)
         }
         "replace" | "update" => {
             body = Some(if action == "replace" { row.clone() } else { json!({"type": "object"}) });
             responses.insert("200".into(), response_json("The row", row.clone()));
             responses.insert("404".into(), response("No such row"));
             responses.insert("422".into(), response_json("A rule of the fields is not met", invalid));
-            if action == "replace" {
-                format!("Replace a row of {name}")
-            } else {
-                format!("Change some fields of a row of {name}")
-            }
+            resource_summary(name, action)
         }
         _ => {
             responses.insert("204".into(), response("Deleted"));
             responses.insert("404".into(), response("No such row"));
-            format!("Delete a row of {name}")
+            resource_summary(name, action)
         }
     };
     op.insert("summary".into(), json!(summary));

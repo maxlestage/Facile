@@ -186,7 +186,8 @@ pub fn prepare(app: &Value, seed: u64, production: bool) -> Result<(), String> {
             window: number(throttle.and_then(|t| given(t, "minutes")))
                 .map_or(default.throttle.window, |m| Duration::from_secs(m.saturating_mul(60))),
         },
-        fast_hasher,
+        // The tests of `facile test` log in often: they never wait for Argon2id.
+        fast_hasher: fast_hasher || crate::testing::active(),
         lang: settings.and_then(|s| field(s, "lang")).map(|l| l.display()).unwrap_or_else(crate::runtime::default_lang),
         seed,
     };

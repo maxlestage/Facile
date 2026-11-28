@@ -65,20 +65,29 @@ Options : --port N, --workers N, --lang fr|en|es|de|pt|zh",
     )
 }
 
+#[derive(Default)]
 struct Options {
     command: String,
     target: Option<String>,
-    /// What follows the target: only `facile nuage` takes more.
+    /// What follows the target (`facile nuage`, `facile test`), or the
+    /// command itself (`facile make:model Post title:string`).
     rest: Vec<String>,
     port: Option<u16>,
     workers: Option<usize>,
     /// `--print`: `facile nuage create` shows the variables instead of writing them.
     print: bool,
+    /// `--minimal`: `facile new` without the browser's side.
+    minimal: bool,
+    /// `--api` and `--admin`: what `facile make:model` adds to the model.
+    api: bool,
+    admin: bool,
+    /// `--filter NAME`: the tests `facile test` runs.
+    filters: Vec<String>,
 }
 
 fn parse_args() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
-    let mut o = Options { command: String::new(), target: None, rest: Vec::new(), port: None, workers: None, print: false };
+    let mut o = Options::default();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--port" | "-p" => {
@@ -98,11 +107,19 @@ fn parse_args() -> Result<Options, String> {
                 }
             }
             "--print" => o.print = true,
+            "--minimal" => o.minimal = true,
+            "--api" => o.api = true,
+            "--admin" => o.admin = true,
+            "--filter" | "--filtre" | "-f" => o.filters.push(
+                args.next()
+                    .ok_or_else(|| tr("--filter needs a part of the name of a test", "--filter attend une partie du nom d'un test"))?,
+            ),
             "-h" | "--help" => o.command = "help".into(),
             "-V" | "--version" => o.command = "version".into(),
             _ if o.command.is_empty() => o.command = a,
+            _ if o.command.starts_with("make:") => o.rest.push(a),
             _ if o.target.is_none() => o.target = Some(a),
-            _ if o.command == "nuage" => o.rest.push(a),
+            _ if o.command == "nuage" || o.command == "test" => o.rest.push(a),
             _ => return Err(tr(&format!("unexpected argument `{a}`"), &format!("argument inattendu `{a}`"))),
         }
     }
@@ -175,6 +192,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         "routes" => routes(o.target.as_deref()),
+        "test" => return test(&o),
         "db:migrate" => database(o.target.as_deref(), commands::Db::Migrate),
         "db:status" => database(o.target.as_deref(), commands::Db::Status),
         "db:seed" => database(o.target.as_deref(), commands::Db::Seed),
@@ -281,11 +299,60 @@ fn routes(target: Option<&str>) -> Result<(), String> {
     let file = entry(target)?;
     set_global(&file, false);
     let f = file.clone();
-    let routes = on_big_stack(move || Runtime::load(&f, false).map(|r| r.routes.clone()).map_err(|e| e.0))?;
-    for (m, p) in routes {
-        println!("{m:<7} {p}");
-    }
+    let (routes, docs) = on_big_stack(move || Runtime::load(&f, false).map(|r| (r.routes.clone(), r.route_docs.clone())).map_err(|e| e.0))?;
+    print!("{}", routes_table(&routes, &docs));
     Ok(())
+}
+
+/// One line per route: its method, its path and, when something says it, what it does.
+fn routes_table(routes: &[(String, String)], docs: &[String]) -> String {
+    let width = routes.iter().map(|(_, p)| p.chars().count()).max().unwrap_or(0);
+    let mut out = String::new();
+    for (i, (m, p)) in routes.iter().enumerate() {
+        match docs.get(i).filter(|d| !d.is_empty()) {
+            Some(doc) => out.push_str(&format!("{m:<7} {p:<width$}  {doc}\n")),
+            None => out.push_str(&format!("{m:<7} {p}\n")),
+        }
+    }
+    out
+}
+
+/// `facile test [APP] [FILE...] [--filter NAME]`: the tests written in
+/// Rythme, against the application, in memory.
+fn test(o: &Options) -> ExitCode {
+    let fail = |e: String| {
+        eprintln!("facile: {e}");
+        ExitCode::FAILURE
+    };
+    // The first word is the application when it is a folder that holds one
+    // (or when this folder holds none); the others are files and folders of tests.
+    let mut words: Vec<String> = o.target.iter().cloned().collect();
+    words.extend(o.rest.iter().cloned());
+    let app = match words.first() {
+        Some(w) if Path::new(w).join("app.ry").is_file() || !Path::new("app.ry").is_file() => Some(words.remove(0)),
+        _ => None,
+    };
+    let file = match entry(app.as_deref()) {
+        Ok(f) => f,
+        Err(e) => return fail(e),
+    };
+    // Named from where `facile` was started, before the folder of the application becomes the current one.
+    let mut paths: Vec<PathBuf> = words.iter().map(|w| std::path::absolute(w).unwrap_or_else(|_| PathBuf::from(w))).collect();
+    set_global(&file, false);
+    // A key for the sessions and the logins of the tests, without the line that says none was given.
+    if std::env::var_os("APP_KEY").is_none_or(|k| k.is_empty()) {
+        std::env::set_var("APP_KEY", facile::secure::random_key());
+    }
+    if paths.is_empty() {
+        paths.push(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
+    }
+    let options = facile::testing::Options { filters: o.filters.clone() };
+    let run = options.clone();
+    match on_big_stack(move || facile::testing::run(&file, &paths, &run)) {
+        Ok(summary) if summary.ok(&options) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => fail(e),
+    }
 }
 
 /// `facile db:migrate`, `db:status`, `db:seed`: the application is loaded

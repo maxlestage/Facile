@@ -1021,6 +1021,15 @@ fn limited(id: usize, per_minute: u32, ip: &str) -> Option<u64> {
     }
 }
 
+/// Forgets the requests counted by the rate limits and the addresses the
+/// strict shield banned: each test of `facile test` starts from nothing.
+pub fn forget() {
+    for shard in windows() {
+        shard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    bans().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 // ----- the automatic bans of the strict shield, shared by the workers ----
 
 /// Refusals within a minute before an address is banned, and for how long.

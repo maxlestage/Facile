@@ -79,6 +79,11 @@ fn store() -> std::sync::MutexGuard<'static, Store> {
     S.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Forgets every answer kept: each test of `facile test` starts from nothing.
+pub fn forget() {
+    *store() = Store::default();
+}
+
 /// FNV-1a over the parts, each ended so that `["ab" "c"]` is not `["a" "bc"]`.
 fn fnv(parts: &[&[u8]]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

@@ -274,6 +274,13 @@ pub struct Runtime {
     pub name: String,
     pub settings: Settings,
     pub routes: Vec<(String, String)>,
+    /// What each route of `routes` does, when something says it: the
+    /// `summary` given by `describe`, the action of a `resource`, the pages
+    /// of the accounts and of the admin panel, the routes Facile adds.
+    pub route_docs: Vec<String>,
+    /// The database of `facile test`, whatever the environment and the
+    /// application say (see [`Runtime::force_database`]).
+    forced_database: Option<String>,
     on_start: Vec<Value>,
     models: Vec<Value>,
     /// `migrations(app ...)`, in the order of their versions.
@@ -354,9 +361,42 @@ impl Runtime {
         if field(&value, "facile").and_then(name_of).as_deref() != Some("app") {
             return Err(LoadError(ends_with_app()));
         }
+        // The migrations: those written in the application, and those of the folders it names.
+        let migrations = migration_values(&mut driver, &value, entry)?;
+        Self::assemble(driver, &value, entry, migrations)
+    }
+
+    /// The application `value` (made in the interpreter of the caller) as a
+    /// runtime, for the tests written in Rythme (see [`crate::testing`]):
+    /// its own interpreter is empty, and each use of the runtime goes through
+    /// [`Runtime::with_interp`] with the interpreter that made the value.
+    /// `migrations` are those of the application, the files of its folders read.
+    pub fn of_value(value: &Value, entry: &Path, migrations: Vec<Value>) -> Result<Runtime, LoadError> {
+        if field(value, "facile").and_then(name_of).as_deref() != Some("app") {
+            return Err(LoadError(util::tr(
+                "this is not an application: give the value made by `app(\"name\")` and the functions that follow it",
+                "ce n'est pas une application : donnez la valeur faite par `app(\"nom\")` et les fonctions qui la suivent",
+            )));
+        }
+        Self::assemble(Driver::new(), value, entry, migrations)
+    }
+
+    /// Runs `f` with `it` as the interpreter of this runtime: the one whose
+    /// functions the application holds. They change places for the time of
+    /// the call, so that nothing is shared.
+    pub fn with_interp<T>(&mut self, it: &mut rythme::interp::Interp, f: impl FnOnce(&mut Runtime) -> T) -> T {
+        std::mem::swap(it, &mut self.driver.interp);
+        let out = f(self);
+        std::mem::swap(it, &mut self.driver.interp);
+        out
+    }
+
+    /// What `value` (an application) becomes for a worker: its routes, its
+    /// middlewares, its settings. `driver` holds the interpreter its functions run in.
+    fn assemble(driver: Driver, value: &Value, entry: &Path, migrations: Vec<Value>) -> Result<Runtime, LoadError> {
         let production = production();
         let list = |k: &str| -> Vec<Value> {
-            match field(&value, k) {
+            match field(value, k) {
                 Some(Value::List(l)) => l.iter().cloned().collect(),
                 _ => Vec::new(),
             }
@@ -366,6 +406,7 @@ impl Runtime {
         let seed = entry.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let mut router = Router::default();
         let mut routes = Vec::new();
+        let mut route_docs = Vec::new();
         let mut route_natives: Vec<(usize, Vec<Value>)> = Vec::new();
         let mut head_routes = false;
         let mut hub: Option<Arc<Hub>> = None;
@@ -400,6 +441,7 @@ impl Runtime {
                 }
             }
             head_routes |= method == "HEAD" || method == "ANY";
+            route_docs.push(route_doc(&r));
             router.add(&method, pattern, Entry { handler, middlewares: mws.into() });
             if matches!(router.routes().last().map(|r| &r.target.handler), Some(Handler::Socket(_))) {
                 // A handshake is a `GET`; the list of routes says what it opens.
@@ -409,12 +451,13 @@ impl Runtime {
         }
         ws::set_hub(hub.clone());
         // What `health`, `metrics`, `api_docs` and `pwa` serve, and what pages read.
-        let operations = crate::ops::prepare(&value).map_err(LoadError)?;
+        let operations = crate::ops::prepare(value).map_err(LoadError)?;
         for (path, handler) in &operations.routes {
             let pattern = Pattern::parse(path).map_err(LoadError)?;
             // A route of the application at the same path answers first.
             if !routes.iter().any(|(m, p)| m == "GET" && p == path) {
                 routes.push(("GET".to_string(), path.clone()));
+                route_docs.push(crate::ops::summary(handler).to_string());
             }
             router.add("GET", pattern, Entry { handler: Handler::Func(Value::Builtin(handler)), middlewares: app_middlewares.clone() });
         }
@@ -425,7 +468,7 @@ impl Runtime {
             let folder = field(&a, "folder").map(|p| p.display()).unwrap_or_default();
             statics.mount(&prefix, resolve(&folder));
         }
-        let s = field(&value, "settings").cloned().unwrap_or(Value::Unit);
+        let s = field(value, "settings").cloned().unwrap_or(Value::Unit);
         let int = |k: &str| match field(&s, k) {
             Some(Value::Int(n)) if *n > 0 => Some(*n as usize),
             _ => None,
@@ -447,34 +490,16 @@ impl Runtime {
         // Sessions and accounts: what the application asked, read now; the
         // keys are looked for when a session is first used, or at the start.
         crate::session::configure(&s);
-        crate::auth::prepare(&value, seed, production).map_err(LoadError)?;
+        crate::auth::prepare(value, seed, production).map_err(LoadError)?;
         // The admin panel: its models and who gets in.
-        crate::admin::prepare(&value).map_err(LoadError)?;
+        crate::admin::prepare(value).map_err(LoadError)?;
         if settings.quiet {
             natives.logger = false;
         }
-        let callable = |k: &str| field(&value, k).filter(|f| f.is_callable()).cloned();
-        // The migrations: those written in the application, and those of the folders it names.
-        let mut migrations = Vec::new();
-        let mut folders = false;
-        for m in list("migrations") {
-            if field(&m, "facile").and_then(name_of).as_deref() == Some("migrations_folder") {
-                let folder = field(&m, "folder").map(|f| f.display()).unwrap_or_default();
-                migrations.extend(migration_files(&mut driver, &resolve(&folder))?);
-                folders = true;
-            } else {
-                migrations.push(m);
-            }
-        }
-        if folders {
-            // The files of the folders were the last ones read: the application is the program again.
-            if let Some(m) = driver.load_file(entry) {
-                let _ = driver.prepare(&m, Mode::Run);
-            }
-        }
+        let callable = |k: &str| field(value, k).filter(|f| f.is_callable()).cloned();
         let migrations = crate::migrations::read(&migrations).map_err(LoadError)?;
         Ok(Runtime {
-            name: field(&value, "name").map(|n| n.display()).unwrap_or_default(),
+            name: field(value, "name").map(|n| n.display()).unwrap_or_default(),
             not_found: callable("not_found"),
             on_error: callable("on_error"),
             on_start: list("on_start"),
@@ -499,6 +524,8 @@ impl Runtime {
             log: Vec::new(),
             production,
             routes,
+            route_docs,
+            forced_database: None,
         })
     }
 
@@ -506,12 +533,39 @@ impl Runtime {
     /// folder), then `DATABASE_URL`, then what the application says
     /// (`database(app ...)`, `nuage(app ...)`), then the memory.
     pub fn database_url(&self) -> String {
+        if let Some(url) = &self.forced_database {
+            return url.clone();
+        }
         let var = |k: &str| std::env::var(k).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
         var("NUAGE_URL")
             .map(|u| crate::orm::nuage::address_of(&u))
             .or_else(|| var("DATABASE_URL"))
             .or_else(|| self.settings.database.clone())
             .unwrap_or_else(|| "memory://".to_string())
+    }
+
+    /// Makes `url` the database of this runtime, whatever `NUAGE_URL`,
+    /// `DATABASE_URL` and the application say: `facile test` runs every
+    /// application in memory, never on the data of the project.
+    pub fn force_database(&mut self, url: &str) {
+        self.forced_database = Some(url.to_string());
+    }
+
+    /// Forgets the responses kept by the cache of pure responses, and the
+    /// lines waiting to be printed: a test starts from nothing.
+    pub fn forget(&mut self) {
+        self.cache.clear();
+        self.log.clear();
+    }
+
+    /// Forgets the lines waiting to be printed (the request log): the tests print their own.
+    pub fn forget_log(&mut self) {
+        self.log.clear();
+    }
+
+    /// The versions of the migrations of the application, in order.
+    pub fn migration_versions(&self) -> Vec<i64> {
+        self.migrations.iter().map(|m| m.version).collect()
     }
 
     /// The database as the startup line shows it: its kind, and for Nuage DB
@@ -779,6 +833,30 @@ impl Runtime {
     }
 }
 
+/// The migrations of an application, in the order it gave them: those it
+/// wrote, and those of the files of the folders it names (read with `driver`).
+fn migration_values(driver: &mut Driver, app: &Value, entry: &Path) -> Result<Vec<Value>, LoadError> {
+    let Some(Value::List(given)) = field(app, "migrations") else { return Ok(Vec::new()) };
+    let mut migrations = Vec::new();
+    let mut folders = false;
+    for m in given.iter() {
+        if field(m, "facile").and_then(name_of).as_deref() == Some("migrations_folder") {
+            let folder = field(m, "folder").map(|f| f.display()).unwrap_or_default();
+            migrations.extend(migration_files(driver, &resolve(&folder))?);
+            folders = true;
+        } else {
+            migrations.push(m.clone());
+        }
+    }
+    if folders {
+        // The files of the folders were the last ones read: the application is the program again.
+        if let Some(m) = driver.load_file(entry) {
+            let _ = driver.prepare(&m, Mode::Run);
+        }
+    }
+    Ok(migrations)
+}
+
 /// The migrations of a folder: each `.ry` file, in the order of the names,
 /// ends with its `migration(...)`.
 fn migration_files(driver: &mut Driver, folder: &Path) -> Result<Vec<Value>, LoadError> {
@@ -816,6 +894,22 @@ fn migration_files(driver: &mut Driver, folder: &Path) -> Result<Vec<Value>, Loa
         }
     }
     Ok(out)
+}
+
+/// What a route does, when something says it: the `summary` of its
+/// description (`describe`, the pages of the accounts and of the admin
+/// panel), or the action of a `resource`.
+fn route_doc(route: &Value) -> String {
+    if let Some(summary) = field(route, "doc").and_then(|d| field(d, "summary")).map(|s| s.display()).filter(|s| !s.is_empty()) {
+        return summary;
+    }
+    match field(route, "handler") {
+        Some(Value::Record(h)) if h.get("resource").is_some() => {
+            let table = h.get("resource").and_then(|m| field(m, "table")).map(|t| t.display()).unwrap_or_default();
+            crate::openapi::resource_summary(&table, &h.get("action").and_then(name_of).unwrap_or_default())
+        }
+        _ => String::new(),
+    }
 }
 
 fn ends_with_app() -> String {

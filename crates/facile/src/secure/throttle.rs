@@ -30,6 +30,13 @@ fn shards() -> &'static [Shard] {
     S.get_or_init(|| (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect())
 }
 
+/// Forgets every failure counted: each test of `facile test` starts from nothing.
+pub fn forget() {
+    for shard in shards() {
+        shard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 /// A limit: so many failures in a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Throttle {

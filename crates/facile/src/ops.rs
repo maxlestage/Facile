@@ -110,6 +110,27 @@ pub fn prepare(app: &Value) -> Result<Operations, String> {
     Ok(Operations { routes, metrics })
 }
 
+/// What a route Facile adds does, for `facile routes`.
+pub fn summary(handler: &'static Builtin) -> &'static str {
+    use crate::host::ops as handlers;
+    let is = |other: &'static Builtin| std::ptr::eq(handler, other);
+    if is(&handlers::HEALTH) {
+        "Health check"
+    } else if is(&handlers::METRICS) {
+        "Prometheus metrics"
+    } else if is(&handlers::OPENAPI) {
+        "The OpenAPI document"
+    } else if is(&handlers::DOCS) {
+        "The API documentation"
+    } else if is(&handlers::MANIFEST) {
+        "The web app manifest"
+    } else if is(&handlers::WORKER) {
+        "The service worker"
+    } else {
+        ""
+    }
+}
+
 // ----- the health check ---------------------------------------------------
 
 /// Whether this thread's database answers: each one is asked in its own

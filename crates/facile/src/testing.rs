@@ -39,3 +39,25 @@ pub fn parse_response(bytes: &[u8]) -> (u16, Vec<(String, String)>, String) {
     let headers = lines.filter_map(|l| l.split_once(": ")).map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
     (status, headers, body.to_string())
 }
+
+// ----- the tests written in Rythme: `facile test` ---------------------------
+
+mod runner;
+mod session;
+
+pub use runner::{run, Options, Summary};
+pub(crate) use session::{with_session, Session};
+
+thread_local! {
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread runs the tests of an application (`facile test`):
+/// its applications are then in memory, and hash passwords with almost no work.
+pub fn active() -> bool {
+    ACTIVE.with(|a| a.get())
+}
+
+pub(crate) fn set_active(on: bool) {
+    ACTIVE.with(|a| a.set(on));
+}

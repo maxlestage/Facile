@@ -304,6 +304,12 @@ pub fn close(path: &Path) {
     stores().remove(&*path.to_string_lossy());
 }
 
+/// Forgets the tables of `memory://`: the next `open` starts from nothing.
+/// For the tests of applications (`facile test`), which each start so.
+pub fn forget() {
+    stores().remove("");
+}
+
 fn missing(m: &Model) -> String {
     facile_core::util::tr(
         &format!("the table `{}` does not exist: add its model to `models(app, [...])`", m.table),
