@@ -128,7 +128,7 @@ fn run_files(root: &Path, paths: &[PathBuf], options: &Options, started: Instant
         }
         out_line(&name);
         for test in &tests {
-            let begun = session::with_session(|s| s.begin_test(true)).unwrap_or(Ok(()));
+            let begun = session::with_session(|s| s.begin_test(true).map(|()| s.running = true)).unwrap_or(Ok(()));
             if let Err(e) = begun {
                 return Err(tr(
                     &format!("the application no longer starts before the test `{}`: {e}", test.name),
@@ -136,6 +136,7 @@ fn run_files(root: &Path, paths: &[PathBuf], options: &Options, started: Instant
                 ));
             }
             let result = rythme_tests::run_test(&mut driver, test);
+            session::with_session(|s| s.running = false);
             let time = if result.seconds >= 0.5 { format!(" ({})", rythme_tests::duration(result.seconds)) } else { String::new() };
             summary.tests += 1;
             match &result.failure {

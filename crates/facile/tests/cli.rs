@@ -191,8 +191,11 @@ fn what_client_refuses_says_what_to_write() {
             ),
         ],
     );
+    // Read when the file is: no test runs yet, the file has an error.
+    write(&dir, &[("tests/too_early_test.ry", "home = client.get(\"/\")\n\ntest \"never runs\" = assert_eq(home.status 200)\n")]);
     let ran = facile(&dir, &["test"]);
     ran.fails()
+        .says("✗ tests/too_early_test.ry: the file has errors, so its tests could not run")
         .says("client.get: `jsn` is not one of its options: {json: value}")
         .says("client.get: the path starts with `/` and has no space")
         .says("client.post: a request has one body: `json`, `form` or `body`, not several")
@@ -203,7 +206,7 @@ fn what_client_refuses_says_what_to_write() {
         .says("the functions of `client` send requests from a test")
         .says("  ✓ from a handler\n")
         .says("client.get: an application built in a test lists its migrations")
-        .says("10 test(s): 1 passed, 9 failed");
+        .says("2 file(s), 10 test(s): 1 passed, 9 failed, 1 file(s) with errors");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -508,6 +511,37 @@ fn the_doctor_checks_what_a_project_needs() {
         .says("  ! 1 migration(s) have not run yet\n      → `facile db:migrate` runs them")
         .says("  ! APP_KEY is not set: fine while you develop")
         .says("  ! no tests in tests/\n      → `facile make:test home` writes a first one");
+    // The folder of Nuage DB belongs to the server that runs on it: something to know, not a problem.
+    {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_facile"))
+            .current_dir(&app)
+            .args(["serve", ".", "--port", &port.to_string(), "--workers", "1"])
+            .env_remove("DATABASE_URL")
+            .env_remove("NUAGE_URL")
+            .env("APP_KEY", key)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20), "the server did not start");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let ran = facile(&app, &["doctor", "--port", &free]);
+        let _ = server.kill();
+        let _ = server.wait();
+        ran.ok().says("  ! the database (nuage, local (data)) is held by a server that runs: it was not asked\n      → stop `facile dev` to check it too");
+    }
+    // What production refuses stops the application from loading there, and only there.
+    let fast = read(&app, "app.ry").replace("auth.accounts()", "auth.accounts({hasher: :fast_for_tests})");
+    write(&app, &[("app.ry", &fast)]);
+    facile(&app, &["doctor", "--port", &free]).ok();
+    facile_with(&app, &["doctor", "--port", &free], &[("FACILE_ENV", "production"), ("APP_KEY", key)])
+        .fails()
+        .says("  ✗ the application does not load")
+        .says("it is refused in production");
     // A database that does not answer, an application that does not load: problems.
     facile_with(&app, &["doctor", "--port", &free], &[("DATABASE_URL", "postgres://nobody:nothing@127.0.0.1:1/none")])
         .fails()

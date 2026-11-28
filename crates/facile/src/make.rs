@@ -416,7 +416,8 @@ impl AppFile {
                 // One item per line: a line more, like the one before.
                 let before = text[..close].trim_end();
                 let indent: String = before.rsplit('\n').next().unwrap_or("").chars().take_while(|c| c.is_whitespace()).collect();
-                format!("{before}\n{indent}{item}\n{}{}", &text[before.len()..close].rsplit('\n').next().unwrap_or(""), &text[close..])
+                let closing = text[before.len()..close].rsplit('\n').next().unwrap_or("");
+                format!("{before}\n{indent}{item}\n{closing}{}", &text[close..])
             } else {
                 format!("{} {item}{}", text[..close].trim_end(), &text[close..])
             };
@@ -446,11 +447,21 @@ fn formatted(code: &str) -> String {
     rythme::format::format(code).unwrap_or_else(|_| code.to_string())
 }
 
-/// Loads the application: the versions of its migrations, and its routes.
-fn load(file: &Path) -> Result<(Vec<i64>, Vec<(String, String)>), String> {
+/// What a generator reads of the application once it is loaded.
+#[derive(Clone)]
+struct Loaded {
+    /// The versions of its migrations.
+    versions: Vec<i64>,
+    /// Its routes: method, path.
+    routes: Vec<(String, String)>,
+}
+
+fn load(file: &Path) -> Result<Loaded, String> {
     let f = file.to_path_buf();
     crate::on_big_stack(move || {
-        facile::runtime::Runtime::load(&f, true).map(|r| (r.migration_versions(), r.routes.clone())).map_err(|e| e.0)
+        facile::runtime::Runtime::load(&f, true)
+            .map(|r| Loaded { versions: r.migration_versions(), routes: r.routes.clone() })
+            .map_err(|e| e.0)
     })
 }
 
@@ -730,7 +741,7 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
     crate::set_global(&file, false);
     // The application as it is: whether it loads, and its migrations.
     let before = load(&file);
-    let versions = before.clone().map(|(versions, _)| versions).unwrap_or_default();
+    let versions = before.clone().map(|l| l.versions).unwrap_or_default();
     let mut plan = Plan { files: Vec::new(), app: AppFile::new(&original), next: Vec::new(), route: None };
     match command {
         "make:model" => model(&mut plan, args, api, admin_too)?,
@@ -774,8 +785,8 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
         std::fs::write(&app_path, &new).map_err(|e| format!("app.ry: {e}"))?;
         let lines = plan.app.added.iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n");
         // Loaded again: the lines are read, and the route they add is there.
-        let after = load(&file).and_then(|(_, routes)| match &plan.route {
-            Some((method, path)) if !routes.iter().any(|(m, p)| m == method && p == path) => Err(String::new()),
+        let after = load(&file).and_then(|loaded| match &plan.route {
+            Some((method, path)) if !loaded.routes.iter().any(|(m, p)| m == method && p == path) => Err(String::new()),
             _ => Ok(()),
         });
         match (after, &before) {

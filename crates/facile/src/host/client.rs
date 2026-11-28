@@ -41,10 +41,11 @@ fn app_first(a: &[Value]) -> (Option<&Value>, usize) {
 
 /// Runs `f` with the session of the test being run.
 fn in_test<T>(name: &str, span: Span, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Fallible<T> {
-    match with_session(f) {
-        Some(Ok(v)) => Ok(v),
-        Some(Err(e)) => Err(error(name, e, span)),
-        None => Err(error(
+    match with_session(|session| session.running.then(|| f(session))) {
+        Some(Some(Ok(v))) => Ok(v),
+        Some(Some(Err(e))) => Err(error(name, e, span)),
+        // No test is running, or a request of the test is being answered.
+        Some(None) | None => Err(error(
             name,
             tr(
                 "the functions of `client` send requests from a test (`test \"name\" ... end`, run by `facile test`): not from a handler, nor when a file is read",
@@ -295,7 +296,7 @@ fn login(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let (app, i) = app_first(a);
     let given = match a.get(i) {
         // An address alone.
-        Some(Value::Text(email)) => util::record(vec![("email", Value::text(&**email))]),
+        Some(Value::Text(email)) => util::record(vec![("email", Value::text(email))]),
         Some(Value::Record(_)) => a[i].clone(),
         _ => {
             return Err(error(

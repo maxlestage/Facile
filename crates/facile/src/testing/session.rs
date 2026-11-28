@@ -38,6 +38,9 @@ pub(crate) struct Session {
     started: Vec<Value>,
     /// The cookies the responses set, sent back with the next requests.
     pub jar: Vec<(String, String)>,
+    /// A test is running: `client` only sends requests then, not while a
+    /// file of tests is read (it would see what the test before left).
+    pub running: bool,
 }
 
 thread_local! {
@@ -83,6 +86,7 @@ impl Session {
             project_stale: false,
             started: Vec::new(),
             jar: Vec::new(),
+            running: false,
         }
     }
 

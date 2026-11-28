@@ -82,7 +82,21 @@ jobs:
           ./target/release/facile check site
           ./target/release/facile check examples/taches
           ./target/release/facile check bench/app.ry
-      - name: A new application works
+      - name: A new application works, and its tests pass
         run: |
           ./target/release/facile new /tmp/essai
           ./target/release/facile check /tmp/essai
+          ./target/release/facile test /tmp/essai
+          ./target/release/facile new /tmp/essai-minimal --minimal
+          ./target/release/facile check /tmp/essai-minimal
+          ./target/release/facile test /tmp/essai-minimal
+      - name: The generators write an application that is checked and tested
+        run: |
+          cd /tmp/essai
+          $GITHUB_WORKSPACE/target/release/facile make:api Post title:string body:text published:bool "views:int?" slug:string:unique --admin
+          $GITHUB_WORKSPACE/target/release/facile make:page about
+          $GITHUB_WORKSPACE/target/release/facile make:migration add_slug
+          $GITHUB_WORKSPACE/target/release/facile make:auth
+          $GITHUB_WORKSPACE/target/release/facile check .
+          $GITHUB_WORKSPACE/target/release/facile test .
+          $GITHUB_WORKSPACE/target/release/facile doctor
