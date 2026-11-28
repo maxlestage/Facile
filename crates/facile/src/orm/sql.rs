@@ -1047,6 +1047,15 @@ mod tests {
             "{}",
             s.text
         );
+        // Nuage DB compares texts byte by byte already.
+        let s = select_sql(&m, &q, Dialect::Nuage);
+        assert!(
+            s.text.ends_with(
+                " ORDER BY \"titre\" ASC NULLS FIRST, \"poids\" DESC NULLS LAST, \"echeance\" DESC NULLS LAST, \"id\" ASC NULLS FIRST"
+            ),
+            "{}",
+            s.text
+        );
         let s = select_sql(&m, &q, Dialect::Sqlite);
         assert!(s.text.ends_with(" ORDER BY \"titre\" ASC, \"poids\" DESC, \"echeance\" DESC, \"id\" ASC"), "{}", s.text);
         let s = select_sql(&m, &q, Dialect::Mysql);

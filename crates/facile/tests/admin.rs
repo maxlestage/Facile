@@ -2,8 +2,9 @@
 //! dashboard, the lists (search, sort, filters, pages) and the forms, on
 //! each database: memory://, a memory file, SQLite, and the servers whose
 //! address a variable gives (`FACILE_TEST_POSTGRES`, `FACILE_TEST_MYSQL`,
-//! `FACILE_TEST_REDIS`, and `FACILE_TEST_MONGODB` with the feature
-//! `mongodb`). The same lists are expected everywhere.
+//! `FACILE_TEST_REDIS`, `FACILE_TEST_NUAGE`, and `FACILE_TEST_MONGODB` with
+//! the feature `mongodb`), and Nuage DB in a folder. The same lists are
+//! expected everywhere.
 
 mod support;
 
@@ -1042,6 +1043,30 @@ fn redis() {
 #[test]
 fn mongodb() {
     let Some(url) = server("FACILE_TEST_MONGODB") else { return };
+    scenario(Some(url.clone()));
+    with_accounts(Some(url));
+}
+
+/// Nuage DB in a folder.
+#[cfg(feature = "nuage")]
+#[test]
+fn nuage_in_a_folder() {
+    let dir = std::env::temp_dir().join(format!("facile-admin-nuage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let url = format!("nuage://{}", dir.display());
+    scenario(Some(url.clone()));
+    with_accounts(Some(url.clone()));
+    facile::orm::nuage::folder::close(&dir);
+    // A second start on the same folder: the tables are there.
+    scenario(Some(url));
+    facile::orm::nuage::folder::close(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Nuage DB server (its token in `NUAGE_TOKEN`).
+#[test]
+fn nuage_on_a_server() {
+    let Some(url) = server("FACILE_TEST_NUAGE") else { return };
     scenario(Some(url.clone()));
     with_accounts(Some(url));
 }

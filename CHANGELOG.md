@@ -41,13 +41,13 @@ An admin panel, to do what Paquets does:
   addresses are kept in lowercase, and the two-factor codes can only be
   turned off there.
 - **The same list from every database**, which the panel needs and every
-  query gets. **Changed** on PostgreSQL: `order_by` puts the rows whose
-  field is empty first (they came last) and sorts texts byte by byte
-  (`COLLATE "C"`: they followed the collation of the database), as SQLite,
-  MySQL, Redis and the database in memory already did. **Changed** on
-  SQLite: `:contains`, `:starts_with`, `:ends_with`, `:ilike` and `search`
-  ignore the case of accented letters too (`É` finds `é`), as the other
-  databases do.
+  query gets. **Changed** on PostgreSQL and Nuage DB: `order_by` puts the
+  rows whose field is empty first (they came last), and PostgreSQL sorts
+  texts byte by byte (`COLLATE "C"`: they followed the collation of the
+  database), as SQLite, MySQL, Redis and the database in memory already
+  did. **Changed** on SQLite: `:contains`, `:starts_with`, `:ends_with`,
+  `:ilike` and `search` ignore the case of accented letters too (`É` finds
+  `é`), as the other databases do.
 - A new page of documentation, Admin panel (English and French).
 
 Nuage DB, a key-value store, versioned migrations and seeds, to do what

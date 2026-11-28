@@ -581,16 +581,19 @@ pub fn write_order_limit(sql: &mut Sql, q: &Query, m: &Model) {
         for (i, (c, desc)) in q.order.iter().enumerate() {
             sql.push(if i == 0 { " ORDER BY " } else { ", " });
             sql.ident(c);
-            if sql.dialect == Dialect::Postgres {
-                // PostgreSQL alone sorts texts by the collation of its database
-                // (`a` before `B` in `en_US`) and puts NULL after the values.
-                if matches!(m.kind_of(c), Some(Kind::Text | Kind::Date | Kind::DateTime | Kind::Json)) {
-                    sql.push(" COLLATE \"C\"");
-                }
-                sql.push(if *desc { " DESC NULLS LAST" } else { " ASC NULLS FIRST" });
-            } else {
-                sql.push(if *desc { " DESC" } else { " ASC" });
+            // PostgreSQL alone sorts texts by the collation of its database
+            // (`a` before `B` in `en_US`).
+            let text = matches!(m.kind_of(c), Some(Kind::Text | Kind::Date | Kind::DateTime | Kind::Json));
+            if sql.dialect == Dialect::Postgres && text {
+                sql.push(" COLLATE \"C\"");
             }
+            sql.push(match (sql.dialect, *desc) {
+                // PostgreSQL and Nuage DB put NULL after the values: they are told not to.
+                (Dialect::Postgres | Dialect::Nuage, false) => " ASC NULLS FIRST",
+                (Dialect::Postgres | Dialect::Nuage, true) => " DESC NULLS LAST",
+                (_, false) => " ASC",
+                (_, true) => " DESC",
+            });
         }
     }
     if let Some(l) = q.limit {
