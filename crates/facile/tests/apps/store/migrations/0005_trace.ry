@@ -1,0 +1,5 @@
+# One migration per file: the file ends with it.
+
+use "../modeles/tables.ry" as tables
+
+migration(5 "trace" fn() = db.insert(tables.traces {quoi: "cinq"}))

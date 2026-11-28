@@ -863,6 +863,88 @@ impl Backend for Redis {
     fn ping(&mut self) -> Result<(), String> {
         self.conn.call(&[b"PING"])?.ok().map(|_| ())
     }
+
+    fn kv(&mut self) -> Option<&mut dyn crate::kv::Native> {
+        Some(self)
+    }
+}
+
+// ----- the key-value store ----------------------------------------------
+
+/// A counter and, when this call creates it, its expiry: in one step.
+const COUNT: &str = "local had = redis.call('EXISTS', KEYS[1]) \
+local v = redis.call('INCRBY', KEYS[1], ARGV[1]) \
+if had == 0 and ARGV[2] ~= '' then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end \
+return v";
+
+/// The keys of the store are Redis's own, under `<prefix>:kv:` (see [`crate::kv`]).
+impl crate::kv::Commands for Redis {
+    fn command(&mut self, args: &[&str]) -> Result<crate::kv::Reply, String> {
+        let key = format!("{}:kv:{}", self.prefix, args.get(1).copied().unwrap_or_default());
+        let mut all: Vec<&[u8]> = args.iter().map(|a| a.as_bytes()).collect();
+        if all.len() > 1 {
+            all[1] = key.as_bytes();
+        }
+        fn told(r: Reply) -> crate::kv::Reply {
+            match r {
+                Reply::Int(n) => crate::kv::Reply::Int(n),
+                Reply::Nil => crate::kv::Reply::Nil,
+                Reply::Array(items) => crate::kv::Reply::List(items.into_iter().map(told).collect()),
+                other => crate::kv::Reply::Text(other.text()),
+            }
+        }
+        self.conn.call(&all)?.ok().map(told)
+    }
+
+    fn incr(&mut self, key: &str, by: i64, ttl_ms: Option<u64>) -> Result<i64, String> {
+        let name = format!("{}:kv:{key}", self.prefix);
+        let ttl = ttl_ms.map(|t| t.max(1).to_string()).unwrap_or_default();
+        match self.conn.eval(COUNT, &[name], &[by.to_string().into_bytes(), ttl.into_bytes()]) {
+            Ok(Reply::Int(n)) => Ok(n),
+            Ok(_) => Err("Redis: a counter without a value".into()),
+            Err(e) if e.contains("not an integer") => Err(crate::kv::not_a_number(key)),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn keys(&mut self, prefix: &str) -> Result<Vec<String>, String> {
+        let base = format!("{}:kv:", self.prefix);
+        // `SCAN` reads a pattern: the characters that mean something in one stand for themselves.
+        let mut pattern = String::with_capacity(base.len() + prefix.len() + 1);
+        for c in base.chars().chain(prefix.chars()) {
+            if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+                pattern.push('\\');
+            }
+            pattern.push(c);
+        }
+        pattern.push('*');
+        let mut keys = Vec::new();
+        let mut cursor = "0".to_string();
+        loop {
+            let mut reply =
+                self.conn.call(&[b"SCAN", cursor.as_bytes(), b"MATCH", pattern.as_bytes(), b"COUNT", b"1000"])?.ok()?.into_array();
+            let found = reply.pop().map(Reply::into_array).unwrap_or_default();
+            cursor = reply.pop().map(|r| r.text()).unwrap_or_else(|| "0".into());
+            keys.extend(found.iter().filter_map(|k| k.text().strip_prefix(&base).map(str::to_string)));
+            if cursor == "0" {
+                return Ok(keys);
+            }
+        }
+    }
+
+    fn clear(&mut self) -> Result<i64, String> {
+        let keys = crate::kv::Commands::keys(self, "")?;
+        let mut deleted = 0;
+        for chunk in keys.chunks(500) {
+            let names: Vec<String> = chunk.iter().map(|k| format!("{}:kv:{k}", self.prefix)).collect();
+            let mut all: Vec<&[u8]> = vec![b"DEL"];
+            all.extend(names.iter().map(|n| n.as_bytes()));
+            if let Reply::Int(n) = self.conn.call(&all)?.ok()? {
+                deleted += n;
+            }
+        }
+        Ok(deleted)
+    }
 }
 
 #[cfg(test)]

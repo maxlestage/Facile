@@ -1,0 +1,4 @@
+# A step only some databases have: the others have nothing to do, and the
+# migration is remembered all the same.
+
+migration(6 "seulement_sql" {sqlite: "UPDATE mig_traces SET quoi = 'cinq, puis six'"})

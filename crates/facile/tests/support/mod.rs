@@ -32,7 +32,7 @@ pub fn in_production() {
 }
 
 /// Runs `f` on a thread with a worker's stack.
-fn on_worker(f: impl FnOnce() + Send + 'static) {
+pub fn on_worker(f: impl FnOnce() + Send + 'static) {
     global();
     std::thread::Builder::new()
         .stack_size(facile::STACK_SIZE)

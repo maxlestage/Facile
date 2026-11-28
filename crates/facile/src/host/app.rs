@@ -210,7 +210,7 @@ fn mount(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         let Value::Record(cur) = &out else { unreachable!() };
         out = push(cur, "natives", scoped);
     }
-    for key in ["assets", "models", "on_start", "components"] {
+    for key in ["assets", "models", "on_start", "components", "migrations", "seeds"] {
         for x in list_of(sub, key) {
             let x = match (key, x) {
                 ("assets", Value::Record(ar)) => {

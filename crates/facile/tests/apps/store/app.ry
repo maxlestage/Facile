@@ -1,0 +1,162 @@
+# The key-value store, checked with assert_eq on whichever database the
+# test names (tests/store.rs runs it on each of them).
+
+fn magasin(req)
+  kv.clear()
+  assert_eq(kv.get("absent") None)
+  assert(kv.set("salut" "bonjour") "a value is written")
+  assert_eq(kv.get("salut") Some("bonjour"))
+  assert(kv.exists("salut") "the key exists")
+  assert(not kv.exists("absent") "no such key")
+
+  # A value comes back as it was written, whatever its kind.
+  kv.set("nombre" 42)
+  kv.set("liste" [1 2 3])
+  kv.set("fiche" {nom: "Ada" age: 36})
+  kv.set("oui" true)
+  kv.set("accents" "été ☀ \"guillemets\"")
+  assert_eq(kv.get("nombre") Some(42))
+  assert_eq(kv.get("liste") Some([1 2 3]))
+  assert_eq(kv.get("fiche") |> map(fn(f) = [f.nom f.age]) Some(["Ada" 36]))
+  assert_eq(kv.get("oui") Some(true))
+  assert_eq(kv.get("accents") Some("été ☀ \"guillemets\""))
+
+  # A lock: only the first one writes, and it frees itself.
+  assert(kv.set("verrou" "moi" {if_absent: true ttl: 30}) "the first takes the lock")
+  assert(not kv.set("verrou" "toi" {if_absent: true}) "the second does not")
+  assert_eq(kv.get("verrou") Some("moi"))
+  match kv.ttl("verrou")
+    Some(s) -> assert(s > 28.0 and s <= 30.0 "about thirty seconds left, not {s}")
+    None -> fail("the lock has no expiry")
+  end
+  assert_eq(kv.ttl("salut") None)
+  assert_eq(kv.ttl("absent") None)
+
+  # Only an existing key; the expiry kept, then removed.
+  assert(not kv.set("absent" 1 {if_present: true}) "nothing to replace")
+  assert_eq(kv.get("absent") None)
+  assert(kv.set("verrou" "nous" {if_present: true keep_ttl: true}) "replaced")
+  assert_eq(kv.get("verrou") Some("nous"))
+  assert(kv.ttl("verrou") != None "the expiry was kept")
+  assert(kv.persist("verrou") "the key exists")
+  assert_eq(kv.ttl("verrou") None)
+  assert(kv.set("verrou" "eux" {ttl: 30}) "written again")
+  assert(kv.set("verrou" "eux") "a plain write")
+  assert_eq(kv.ttl("verrou") None)
+
+  # Counters.
+  moins = 0 - 2
+  assert_eq(kv.incr("visites") 1)
+  assert_eq(kv.incr("visites") 2)
+  assert_eq(kv.incr("visites" 5) 7)
+  assert_eq(kv.incr("visites" moins) 5)
+  assert_eq(kv.get("visites") Some(5))
+  assert_eq(kv.incr("nombre") 43)
+  assert_eq(kv.incr("minute" 1 {ttl: 60}) 1)
+  assert_eq(kv.incr("minute" {ttl: 5}) 2)
+  match kv.ttl("minute")
+    Some(s) -> assert(s > 50.0 and s <= 60.0 "the counter keeps the expiry it was made with, not {s}")
+    None -> fail("the counter has no expiry")
+  end
+  assert_eq(kv.ttl("visites") None)
+
+  # What expires is gone: read, counted, locked or listed.
+  kv.set("bref" "x" {ttl: 0.05})
+  kv.incr("compte_bref" 9 {ttl: 0.05})
+  assert(kv.expire("salut" 0.05) "an expiry on a key that had none")
+  assert(not kv.expire("absent" 5) "no key, no expiry")
+  sleep(0.15)
+  assert_eq(kv.get("bref") None)
+  assert_eq(kv.get("salut") None)
+  assert(not kv.exists("bref") "expired")
+  assert(not kv.delete("salut") "an expired key is not there to delete")
+  assert_eq(kv.incr("compte_bref") 1)
+  assert(kv.set("bref" "y" {if_absent: true}) "an expired key is free")
+  assert(not kv.persist("absent") "no key")
+
+  # Keys by what they start with, sorted; `%` and `_` are characters.
+  kv.set("u:2" "b")
+  kv.set("u:1" "a")
+  kv.set("U:3" "c")
+  kv.set("u%" 1)
+  kv.set("u_x" 1)
+  kv.set("uzx" 1)
+  assert_eq(kv.keys("u:") ["u:1" "u:2"])
+  assert_eq(kv.keys("u%"), ["u%"])
+  assert_eq(kv.keys("u_"), ["u_x"])
+  assert_eq(kv.keys("U"), ["U:3"])
+  assert_eq(kv.keys("rien") [])
+  assert(contains(kv.keys() "visites") and contains(kv.keys() "fiche") "every key without a prefix")
+  assert(not contains(kv.keys() "salut") "but the expired ones")
+
+  assert(kv.delete("u:1") "deleted")
+  assert(not kv.delete("u:1") "already deleted")
+  assert_eq(kv.keys("u:"), ["u:2"])
+
+  # A cache in one call.
+  assert_eq(kv.remember("calcul" 60 fn() = 6 * 7) 42)
+  assert_eq(kv.remember("calcul" 60 fn() = fail("computed again")) 42)
+  assert(kv.ttl("calcul") != None "kept for a while")
+  assert_eq(kv.remember("pour_de_bon" None fn() = {a: [1 2]}) {a: [1 2]})
+  assert_eq(kv.ttl("pour_de_bon") None)
+
+  n = len(kv.keys())
+  assert_eq(kv.clear() n)
+  assert_eq(kv.keys() [])
+  assert_eq(kv.get("visites") None)
+  "ok"
+end
+
+# One more each time: what a request reads from the store is never kept as its answer.
+fn compte(req) = "{kv.incr("course")}"
+fn lu(req) = match kv.get("course")
+  Some(n) -> "{n}"
+  None -> "rien"
+end
+fn depart(req)
+  kv.delete("course")
+  "parti"
+end
+
+# What the store refuses, and how it says it.
+fn refus(req) = match req.query.cas
+  "texte" -> do
+    kv.set("mot" "abc")
+    kv.incr("mot")
+  end
+  "option" -> kv.set("a" 1 {dure: 3})
+  "duree" -> kv.set("a" 1 {ttl: "demain"})
+  "zero" -> kv.expire("a" 0)
+  "cle" -> kv.get("")
+  "incr" -> kv.incr("a" 1 {if_absent: true})
+  _ -> 0
+end
+
+# The store inside a transaction that is undone.
+comptes = model("kv_comptes" {solde: field(:int {default: 0})} {timestamps: false})
+
+fn dedans(req)
+  kv.delete("dans")
+  db.delete_where(comptes)
+  r = db.transaction do
+    db.insert(comptes {solde: 1})?
+    kv.set("dans" "oui" {if_absent: true})
+    assert(not kv.set("dans" "non" {if_absent: true}) "the lock is taken inside the transaction too")
+    assert_eq(kv.incr("dans_n") 1)
+    kv.delete("dans_n")
+    Ok(db.count(comptes))
+  end
+  assert_eq(r Ok(1))
+  assert_eq(kv.get("dans") Some("oui"))
+  kv.delete("dans")
+  "ok"
+end
+
+app("Magasin")
+  |> models([comptes])
+  |> on_get("/magasin" magasin)
+  |> on_get("/compte" compte)
+  |> on_get("/lu" lu)
+  |> on_get("/depart" depart)
+  |> on_get("/refus" refus)
+  |> on_get("/dedans" dedans)

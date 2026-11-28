@@ -10,6 +10,8 @@
 //! | `mysql://...`, `mariadb://...` | MySQL and MariaDB (TLS) |
 //! | `redis://...`, `rediss://...` | Redis |
 //! | `mongodb://...` | MongoDB (feature `mongodb`) |
+//! | `nuage://data` | Nuage DB in a folder of the project (feature `nuage`) |
+//! | `https://...`, `http://...` | a Nuage DB server (its token in `NUAGE_TOKEN`) |
 //!
 //! Each worker has its own connection; values are bound as parameters,
 //! names (checked when the model is made) are quoted: no SQL injection.
@@ -22,10 +24,10 @@ pub mod host;
 pub mod memory;
 pub mod model;
 pub mod mongo;
+pub mod nuage;
 pub mod query;
 pub mod redis;
 pub mod resource;
-#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 pub mod sql;
 #[cfg(feature = "tls")]
 pub mod tls;
@@ -125,6 +127,12 @@ pub trait Backend {
     fn ping(&mut self) -> Result<(), String> {
         Ok(())
     }
+
+    /// The key-value store the database has of its own (see [`crate::kv`]);
+    /// without one, the keys go in a table.
+    fn kv(&mut self) -> Option<&mut dyn crate::kv::Native> {
+        None
+    }
 }
 
 /// This thread's database.
@@ -136,6 +144,22 @@ thread_local! {
     static OPEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The database said a transaction lost against another one (see [`transaction`]).
     static CONFLICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The table of the key-value store was made, or found, by this thread (see [`crate::kv`]).
+    static KV_TABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread has made sure its database has the table of the key-value store.
+pub(crate) fn kv_table_ready() -> bool {
+    KV_TABLE.with(|k| k.get())
+}
+
+pub(crate) fn set_kv_table_ready() {
+    KV_TABLE.with(|k| k.set(true));
+}
+
+/// Whether a transaction is open on this thread.
+pub fn in_transaction() -> bool {
+    OPEN.with(|o| o.get()) > 0
 }
 
 /// The address of the database the server opened first: the threads of
@@ -197,6 +221,7 @@ pub fn connect(url: &str) -> Result<Db, String> {
             return Err(not_compiled("MySQL", "mysql"));
         }
         "redis" | "rediss" => Box::new(redis::Redis::open(url)?),
+        "nuage" | "http" | "https" => Box::new(nuage::open(url)?),
         "mongodb" | "mongodb+srv" => {
             #[cfg(feature = "mongodb")]
             {
@@ -208,10 +233,10 @@ pub fn connect(url: &str) -> Result<Db, String> {
         _ => {
             return Err(tr(
                 &format!(
-                    "unknown database `{url}`: use memory://, memory://file.facile, sqlite://file.db, postgres://..., mysql://..., redis://... or mongodb://..."
+                    "unknown database `{url}`: use memory://, memory://file.facile, sqlite://file.db, postgres://..., mysql://..., redis://..., mongodb://..., nuage://folder or the https:// address of a Nuage DB server"
                 ),
                 &format!(
-                    "base de données inconnue `{url}` : utilisez memory://, memory://fichier.facile, sqlite://fichier.db, postgres://..., mysql://..., redis://... ou mongodb://..."
+                    "base de données inconnue `{url}` : utilisez memory://, memory://fichier.facile, sqlite://fichier.db, postgres://..., mysql://..., redis://..., mongodb://..., nuage://dossier ou l'adresse https:// d'un serveur Nuage DB"
                 ),
             ))
         }
@@ -224,7 +249,13 @@ pub fn open(url: &str) -> Result<(), String> {
     let db = connect(url)?;
     DB.with(|d| *d.borrow_mut() = Some(db));
     OPEN.with(|o| o.set(0));
+    KV_TABLE.with(|k| k.set(false));
     Ok(())
+}
+
+/// Runs `f` on this thread's database.
+pub(crate) fn with_backend<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, String>) -> Result<R, String> {
+    with_db(f)
 }
 
 fn with_db<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, String>) -> Result<R, String> {

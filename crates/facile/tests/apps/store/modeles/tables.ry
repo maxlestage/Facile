@@ -1,0 +1,10 @@
+# The models of the migrations' application, in a file of their own: the
+# migrations kept one per file use them too.
+
+articles = model("mig_articles" {
+  titre: field(:text {required: true})
+  slug: :text
+  vues: field(:int {default: 0})
+})
+
+traces = model("mig_traces" {quoi: :text} {timestamps: false})

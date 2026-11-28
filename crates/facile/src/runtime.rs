@@ -270,6 +270,10 @@ pub struct Runtime {
     pub routes: Vec<(String, String)>,
     on_start: Vec<Value>,
     models: Vec<Value>,
+    /// `migrations(app ...)`, in the order of their versions.
+    migrations: Vec<crate::migrations::Migration>,
+    /// `seed(app ...)`: run by `facile db:seed`.
+    seeds: Vec<Value>,
     /// With `metrics(app)`: every request is counted, but those of this path.
     metrics: Option<Box<str>>,
     /// The response being written has its Content-Security-Policy already
@@ -411,12 +415,33 @@ impl Runtime {
             natives.logger = false;
         }
         let callable = |k: &str| field(&value, k).filter(|f| f.is_callable()).cloned();
+        // The migrations: those written in the application, and those of the folders it names.
+        let mut migrations = Vec::new();
+        let mut folders = false;
+        for m in list("migrations") {
+            if field(&m, "facile").and_then(name_of).as_deref() == Some("migrations_folder") {
+                let folder = field(&m, "folder").map(|f| f.display()).unwrap_or_default();
+                migrations.extend(migration_files(&mut driver, &resolve(&folder))?);
+                folders = true;
+            } else {
+                migrations.push(m);
+            }
+        }
+        if folders {
+            // The files of the folders were the last ones read: the application is the program again.
+            if let Some(m) = driver.load_file(entry) {
+                let _ = driver.prepare(&m, Mode::Run);
+            }
+        }
+        let migrations = crate::migrations::read(&migrations).map_err(LoadError)?;
         Ok(Runtime {
             name: field(&value, "name").map(|n| n.display()).unwrap_or_default(),
             not_found: callable("not_found"),
             on_error: callable("on_error"),
             on_start: list("on_start"),
             models: list("models"),
+            migrations,
+            seeds: list("seeds"),
             metrics: operations.metrics.clone(),
             own_policy: false,
             cache_enabled: settings.cache,
@@ -436,13 +461,40 @@ impl Runtime {
         })
     }
 
+    /// The address of the database: `NUAGE_URL` (a Nuage DB server, or a
+    /// folder), then `DATABASE_URL`, then what the application says
+    /// (`database(app ...)`, `nuage(app ...)`), then the memory.
+    pub fn database_url(&self) -> String {
+        let var = |k: &str| std::env::var(k).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+        var("NUAGE_URL")
+            .map(|u| crate::orm::nuage::address_of(&u))
+            .or_else(|| var("DATABASE_URL"))
+            .or_else(|| self.settings.database.clone())
+            .unwrap_or_else(|| "memory://".to_string())
+    }
+
+    /// The database as the startup line shows it: its kind, and for Nuage DB
+    /// where it is. Never an address with a password or a token.
+    pub fn database_name(&self) -> String {
+        let url = self.database_url();
+        match url.split_once(':').map(|(s, _)| s).unwrap_or("memory") {
+            "nuage" | "http" | "https" => crate::orm::nuage::describe(&url),
+            "" => "memory".to_string(),
+            "postgresql" => "postgres".to_string(),
+            "mariadb" => "mysql".to_string(),
+            "rediss" => "redis".to_string(),
+            "mongodb+srv" => "mongodb".to_string(),
+            scheme => scheme.to_string(),
+        }
+    }
+
     /// Opens the database; with `first` (once for the whole server, before
-    /// the workers), creates the tables of the models and runs `on_start`.
+    /// the workers), creates the tables of the models, runs the migrations
+    /// that have not run yet, then `on_start`.
     pub fn start(&mut self, first: bool) -> Result<(), String> {
-        let url = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty()).or_else(|| self.settings.database.clone());
-        crate::orm::open(url.as_deref().unwrap_or("memory://"))?;
+        crate::orm::open(&self.database_url())?;
         if first {
-            crate::orm::migrate(&self.models)?;
+            self.migrate()?;
         }
         // The accounts: their keys on every worker, their table once.
         crate::auth::start(first)?;
@@ -454,6 +506,26 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Creates or completes the tables of the models, then runs the
+    /// migrations that have not run yet, in order. Gives the ones it ran.
+    /// The database must be open (`start(false)`).
+    pub fn migrate(&mut self) -> Result<Vec<crate::migrations::Status>, String> {
+        crate::orm::migrate(&self.models)?;
+        let list = self.migrations.clone();
+        crate::migrations::run(&mut self.driver.interp, &list)
+    }
+
+    /// Each migration, and whether it ran on the open database.
+    pub fn migration_status(&mut self) -> Result<Vec<crate::migrations::Status>, String> {
+        crate::migrations::status(&self.migrations)
+    }
+
+    /// Runs the functions given to `seed(app ...)`; how many.
+    pub fn seed(&mut self) -> Result<usize, String> {
+        let seeds = self.seeds.clone();
+        crate::migrations::seed(&mut self.driver.interp, &seeds)
     }
 
     /// The lines waiting to be printed (the request log, the refusals a
@@ -659,6 +731,45 @@ impl Runtime {
             (false, false) => Response::json(500, facile_core::json::to_json_text(&util::record(vec![("error", Value::text(message))]))),
         }
     }
+}
+
+/// The migrations of a folder: each `.ry` file, in the order of the names,
+/// ends with its `migration(...)`.
+fn migration_files(driver: &mut Driver, folder: &Path) -> Result<Vec<Value>, LoadError> {
+    let said = |en: String, fr: String| LoadError(util::tr(&en, &fr));
+    let entries = std::fs::read_dir(folder).map_err(|e| {
+        said(
+            format!("the folder of migrations `{}` cannot be read: {e}", folder.display()),
+            format!("le dossier de migrations `{}` est illisible : {e}", folder.display()),
+        )
+    })?;
+    let mut files: Vec<PathBuf> =
+        entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ry") && p.is_file()).collect();
+    files.sort();
+    let mut out = Vec::with_capacity(files.len());
+    for file in files {
+        let shown = file.display();
+        let ends = || {
+            said(
+                format!("`{shown}` must end with its migration: `migration(1 \"create_posts\" ...)`"),
+                format!("`{shown}` doit se terminer par sa migration : `migration(1 \"create_posts\" ...)`"),
+            )
+        };
+        let Some(module) = driver.load_file(&file) else {
+            return Err(said(format!("the migration `{shown}` has errors"), format!("la migration `{shown}` a des erreurs")));
+        };
+        match driver.execute(&module, Mode::Run) {
+            Ok(Some(v)) if field(&v, "facile").and_then(name_of).as_deref() == Some("migration") => out.push(v),
+            Ok(_) => return Err(ends()),
+            Err(_) => {
+                return Err(said(
+                    format!("the migration `{shown}` stopped with an error"),
+                    format!("la migration `{shown}` s'est arrêtée sur une erreur"),
+                ))
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn ends_with_app() -> String {

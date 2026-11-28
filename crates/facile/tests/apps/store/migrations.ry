@@ -1,0 +1,34 @@
+# Versioned migrations and seeds (tests/store.rs): written in the
+# application, and one per file in the folder `migrations`.
+
+use modeles/tables
+
+fn premiers()
+  db.insert(tables.articles {titre: "Bonjour"})?
+  db.insert(tables.articles {titre: "Au revoir" slug: "au-revoir"})?
+  Ok("deux")
+end
+
+fn exemples() = db.insert(tables.articles {titre: "Exemple" slug: "exemple"})
+
+fn trace() = db.insert(tables.traces {quoi: "seconde graine"})
+
+app("Migrations")
+  |> migrations([
+    # Out of order on purpose: they run in the order of their versions.
+    migration(3 "slugs" fn() = db.update_where(tables.articles |> where(:slug None) {slug: "a-venir"}))
+    migration(1 "tables" [tables.articles tables.traces])
+    migration(2 "premiers" premiers)
+    migration(4 "vues" {
+      sqlite: "UPDATE mig_articles SET vues = 7"
+      postgres: "UPDATE mig_articles SET vues = 7"
+      mysql: ["UPDATE mig_articles SET vues = 6" "UPDATE mig_articles SET vues = vues + 1"]
+      nuage: "UPDATE mig_articles SET vues = 7"
+      default: fn() = db.update_where(tables.articles {vues: 7})
+    })
+  ])
+  |> migrations("migrations")
+  |> seed(exemples)
+  |> seed(trace)
+  |> on_get("/articles" fn(req) = tables.articles |> order_by(:id) |> db.all |> map(fn(a) = [a.titre a.slug a.vues]))
+  |> on_get("/traces" fn(req) = tables.traces |> order_by(:id) |> db.all |> map(fn(t) = t.quoi))

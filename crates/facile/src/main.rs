@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use facile::runtime::{self, Global, Runtime};
 use facile::server;
 
+mod commands;
 mod scaffold;
 
 // Requests allocate many small values (records, texts): mimalloc keeps each
@@ -29,6 +30,12 @@ Usage:
   facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL)
   facile check [APP]       check the application without serving it
   facile routes [APP]      list the routes
+  facile db:migrate [APP]  run the migrations that have not run yet
+  facile db:status [APP]   list the migrations, and which ones ran
+  facile db:seed [APP]     run the functions given to `seed(app ...)`
+  facile nuage create [NAME]   a new application on a Nuage DB server (NUAGE_URL,
+                           NUAGE_ADMIN_TOKEN); its address and token go in .env
+  facile nuage list        the applications of that server
   facile version
 
 APP is a folder holding app.ry, or a .ry file (default: the current folder).
@@ -43,6 +50,12 @@ Utilisation :
   facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL)
   facile check [APP]       vérifie l'application sans la servir
   facile routes [APP]      liste les routes
+  facile db:migrate [APP]  exécute les migrations qui ne sont pas encore passées
+  facile db:status [APP]   liste les migrations, et celles qui sont passées
+  facile db:seed [APP]     exécute les fonctions données à `seed(app ...)`
+  facile nuage create [NOM]    une nouvelle application sur un serveur Nuage DB (NUAGE_URL,
+                           NUAGE_ADMIN_TOKEN) ; son adresse et son jeton vont dans .env
+  facile nuage list        les applications de ce serveur
   facile version
 
 APP est un dossier qui contient app.ry, ou un fichier .ry (par défaut : le dossier actuel).
@@ -55,13 +68,17 @@ Options : --port N, --workers N, --lang fr|en|es|de|pt|zh",
 struct Options {
     command: String,
     target: Option<String>,
+    /// What follows the target: only `facile nuage` takes more.
+    rest: Vec<String>,
     port: Option<u16>,
     workers: Option<usize>,
+    /// `--print`: `facile nuage create` shows the variables instead of writing them.
+    print: bool,
 }
 
 fn parse_args() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
-    let mut o = Options { command: String::new(), target: None, port: None, workers: None };
+    let mut o = Options { command: String::new(), target: None, rest: Vec::new(), port: None, workers: None, print: false };
     while let Some(a) = args.next() {
         match a.as_str() {
             "--port" | "-p" => {
@@ -80,10 +97,12 @@ fn parse_args() -> Result<Options, String> {
                     None => return Err(tr(&format!("unknown language `{l}`"), &format!("langue inconnue `{l}`"))),
                 }
             }
+            "--print" => o.print = true,
             "-h" | "--help" => o.command = "help".into(),
             "-V" | "--version" => o.command = "version".into(),
             _ if o.command.is_empty() => o.command = a,
             _ if o.target.is_none() => o.target = Some(a),
+            _ if o.command == "nuage" => o.rest.push(a),
             _ => return Err(tr(&format!("unexpected argument `{a}`"), &format!("argument inattendu `{a}`"))),
         }
     }
@@ -156,6 +175,10 @@ fn main() -> ExitCode {
             Ok(())
         }
         "routes" => routes(o.target.as_deref()),
+        "db:migrate" => database(o.target.as_deref(), commands::Db::Migrate),
+        "db:status" => database(o.target.as_deref(), commands::Db::Status),
+        "db:seed" => database(o.target.as_deref(), commands::Db::Seed),
+        "nuage" => nuage(&o),
         "serve" | "start" => serve(&o, std::env::var("FACILE_ENV").map(|e| e != "development").unwrap_or(true)),
         "run-dev" => serve(&o, false),
         "dev" => dev(&o),
@@ -172,7 +195,7 @@ fn main() -> ExitCode {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{app, auth, chain, mw, ops, page, request, respond, session};
+    use facile::host::{app, auth, chain, mw, ops, page, request, respond, session, store};
     use facile_core::{effects, evaluate, markdown, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -222,6 +245,13 @@ fn reference() -> String {
     );
     section(&mut out, if fr { "Modèles et requêtes" } else { "Models and queries" }, &all(facile::orm::host::ORM), "");
     section(&mut out, "db", &all(facile::orm::host::DB), "");
+    section(
+        &mut out,
+        if fr { "Nuage DB, migrations et données de départ" } else { "Nuage DB, migrations and seeds" },
+        &all(store::STORE),
+        "",
+    );
+    section(&mut out, "kv", &all(store::KV), "");
     let tags: Vec<String> = view::TAGS.iter().map(|b| format!("`{}`", b.name)).collect();
     out.push_str(&format!(
         "\n## {}\n\n{}\n\n{}\n",
@@ -257,6 +287,34 @@ fn routes(target: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// `facile db:migrate`, `db:status`, `db:seed`: the application is loaded
+/// as the server loads it, its database opened, and nothing is served.
+fn database(target: Option<&str>, what: commands::Db) -> Result<(), String> {
+    let file = entry(target)?;
+    set_global(&file, std::env::var("FACILE_ENV").map(|e| e != "development").unwrap_or(false));
+    let f = file.clone();
+    let out = on_big_stack(move || {
+        let mut rt = Runtime::load(&f, false).map_err(|e| e.0)?;
+        if let Some(l) = &rt.settings.lang {
+            runtime::set_app_lang(l);
+        }
+        commands::database(&mut rt, what)
+    })?;
+    print!("{out}");
+    Ok(())
+}
+
+/// `facile nuage create [NAME] [DESCRIPTION]`, `facile nuage list`: in the current folder.
+fn nuage(o: &Options) -> Result<(), String> {
+    // The management token is the environment's own: never the one of a `.env` file.
+    let admin_token = std::env::var("NUAGE_ADMIN_TOKEN").ok();
+    let root = PathBuf::from(".");
+    runtime::load_env_file(&root);
+    let mut args: Vec<String> = o.target.iter().cloned().collect();
+    args.extend(o.rest.iter().cloned());
+    commands::nuage(&root, &args, o.print, admin_token)
+}
+
 fn serve(o: &Options, production: bool) -> Result<(), String> {
     let file = entry(o.target.as_deref())?;
     set_global(&file, production);
@@ -268,12 +326,13 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
                 runtime::set_app_lang(l);
             }
             // The tables are made, and `on_start` runs, once, before the workers start.
+            let database = r.database_name();
             let started = r.start(true).err();
-            (r.settings.workers, r.settings.body_limit, r.name.clone(), started, r.settings.port, r.settings.quiet)
+            (r.settings.workers, r.settings.body_limit, r.name.clone(), started, r.settings.port, r.settings.quiet, database)
         })
     })
     .map_err(|e| e.0)?;
-    let (workers, body_limit, name, db_error, port, quiet) = settings;
+    let (workers, body_limit, name, db_error, port, quiet, database) = settings;
     if let Some(e) = db_error {
         return Err(e);
     }
@@ -287,7 +346,7 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
     }
     let mode = if production { "production".to_string() } else { tr("development", "développement") };
     if !quiet {
-        println!("Facile · {name} · http://localhost:{port} · {} workers · {mode}", config.workers);
+        println!("Facile · {name} · http://localhost:{port} · {} workers · {mode} · {database}", config.workers);
     }
     server::serve(config, move |w| {
         let mut rt = match Runtime::load(&file, true) {

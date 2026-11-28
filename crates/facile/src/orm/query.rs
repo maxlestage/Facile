@@ -390,6 +390,8 @@ pub enum Dialect {
     Postgres,
     /// MySQL and MariaDB.
     Mysql,
+    /// Nuage DB: the SQL its engine reads, close to PostgreSQL's, with `?` parameters.
+    Nuage,
 }
 
 /// SQL being written, with its parameters.
@@ -413,11 +415,11 @@ impl Sql {
         self
     }
 
-    /// A parameter: `?` for SQLite and MySQL, `$n` for PostgreSQL.
+    /// A parameter: `?` for SQLite, MySQL and Nuage DB, `$n` for PostgreSQL.
     pub fn param(&mut self, c: Cell) -> &mut Sql {
         self.params.push(c);
         match self.dialect {
-            Dialect::Sqlite | Dialect::Mysql => self.text.push('?'),
+            Dialect::Sqlite | Dialect::Mysql | Dialect::Nuage => self.text.push('?'),
             Dialect::Postgres => {
                 self.text.push('$');
                 self.text.push_str(&self.params.len().to_string());
@@ -439,7 +441,7 @@ impl Sql {
     fn text_of(&mut self, column: &str) -> &mut Sql {
         match self.dialect {
             Dialect::Sqlite => self.ident(column),
-            Dialect::Postgres => self.push("CAST(").ident(column).push(" AS TEXT)"),
+            Dialect::Postgres | Dialect::Nuage => self.push("CAST(").ident(column).push(" AS TEXT)"),
             Dialect::Mysql => self.push("CAST(").ident(column).push(" AS CHAR)"),
         }
     }
@@ -464,7 +466,7 @@ fn write_like(sql: &mut Sql, column: &str, pattern: &[Tok], ignore_case: bool) {
         (Dialect::Sqlite, false) => {
             sql.ident(column).push(" GLOB ").param(Cell::Text(like_glob(pattern)));
         }
-        (Dialect::Postgres, _) => {
+        (Dialect::Postgres | Dialect::Nuage, _) => {
             sql.text_of(column).push(if ignore_case { " ILIKE " } else { " LIKE " });
             sql.param(Cell::Text(like_sql(pattern))).push(" ESCAPE '|'");
         }
@@ -582,7 +584,7 @@ pub fn write_order_limit(sql: &mut Sql, q: &Query) {
         match sql.dialect {
             Dialect::Sqlite => sql.push(" LIMIT -1"),
             Dialect::Mysql => sql.push(" LIMIT 18446744073709551615"),
-            Dialect::Postgres => sql,
+            Dialect::Postgres | Dialect::Nuage => sql,
         };
     }
     if let Some(o) = q.offset {

@@ -1,0 +1,17 @@
+# A migration that fails: nothing of it is kept, the ones before it are.
+
+use modeles/tables
+
+fn casse()
+  db.insert(tables.traces {quoi: "ne reste pas"})?
+  Err("non")
+end
+
+app("Échec")
+  |> migrations([
+    migration(1 "tables" [tables.articles tables.traces])
+    migration(2 "bonne" fn() = db.insert(tables.traces {quoi: "reste"}))
+    migration(3 "casse" casse)
+    migration(4 "jamais" fn() = db.insert(tables.traces {quoi: "jamais"}))
+  ])
+  |> on_get("/traces" fn(req) = tables.traces |> order_by(:id) |> db.all |> map(fn(t) = t.quoi))

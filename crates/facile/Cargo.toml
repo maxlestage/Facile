@@ -15,7 +15,11 @@ name = "facile"
 path = "src/main.rs"
 
 [features]
-default = ["sqlite", "postgres", "mysql"]
+default = ["sqlite", "postgres", "mysql", "nuage"]
+## Nuage DB in a folder of the project (`nuage(app "data")`, `NUAGE_URL=data`):
+## its engine, embedded. Pure Rust, no asynchronous runtime. A Nuage DB server
+## (`NUAGE_URL=https://...`) is reached without it.
+nuage = ["dep:nuage", "dep:memoire-orm"]
 ## SQLite databases (`DATABASE_URL=sqlite://app.db`), compiled in.
 sqlite = ["dep:rusqlite"]
 ## PostgreSQL, with TLS (Heroku Postgres, Supabase...).
@@ -58,4 +62,9 @@ tokio-postgres-rustls = { version = "0.14", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki-roots = { version = "1.0", optional = true }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"], optional = true }
+# Nuage DB's engine alone (no server, no network stack), pinned to a commit. Memoire is
+# named only for the errors of the engine: keep its `rev` the one Nuage's Cargo.toml pins,
+# so that both are one crate.
+nuage = { git = "https://github.com/maxlestage/Nuage", rev = "9f8ee07c4c03fd6288c879f0e2df7206274fc53a", default-features = false, optional = true }
+memoire-orm = { git = "https://github.com/maxlestage/Memoire", rev = "d084b91", default-features = false, optional = true }
 mongodb = { version = "3.10", default-features = false, features = ["sync", "compat-3-3-0", "bson-2", "rustls-tls", "dns-resolver"], optional = true }

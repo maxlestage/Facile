@@ -1,4 +1,5 @@
-//! SQLite, PostgreSQL and MySQL: the same queries, written in their SQL.
+//! SQLite, PostgreSQL and MySQL: the same queries, written in their SQL
+//! (Nuage DB, in its own module, writes its statements with the same functions).
 
 use std::path::Path;
 
@@ -17,7 +18,7 @@ fn column_type(kind: Kind, field: Option<&Field>, d: Dialect) -> String {
         (Kind::Int, _) => "BIGINT".into(),
         (Kind::Float, Dialect::Sqlite) => "REAL".into(),
         (Kind::Float, Dialect::Postgres) => "DOUBLE PRECISION".into(),
-        (Kind::Float, Dialect::Mysql) => "DOUBLE".into(),
+        (Kind::Float, Dialect::Mysql | Dialect::Nuage) => "DOUBLE".into(),
         (Kind::Bool, Dialect::Sqlite) => "INTEGER".into(),
         (Kind::Bool, _) => "BOOLEAN".into(),
         // MySQL cannot index a TEXT column whole: a text that is unique or
@@ -46,10 +47,10 @@ fn name(n: &str, d: Dialect) -> String {
 }
 
 /// `CREATE TABLE IF NOT EXISTS ...`.
-fn create_table(m: &Model, d: Dialect) -> String {
+pub(super) fn create_table(m: &Model, d: Dialect) -> String {
     let mut cols = vec![match d {
         Dialect::Sqlite => "\"id\" INTEGER PRIMARY KEY AUTOINCREMENT".to_string(),
-        Dialect::Postgres => "\"id\" BIGSERIAL PRIMARY KEY".to_string(),
+        Dialect::Postgres | Dialect::Nuage => "\"id\" BIGSERIAL PRIMARY KEY".to_string(),
         Dialect::Mysql => "`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY".to_string(),
     }];
     for f in &m.fields {
@@ -82,7 +83,7 @@ fn index_name(m: &Model, f: &Field, d: Dialect) -> String {
 }
 
 /// The indexes of the model: their names, and the statements that make them.
-fn indexes(m: &Model, d: Dialect) -> Vec<(String, String)> {
+pub(super) fn indexes(m: &Model, d: Dialect) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for f in &m.fields {
         if !(f.unique || f.index) {
@@ -103,7 +104,7 @@ fn indexes(m: &Model, d: Dialect) -> Vec<(String, String)> {
 }
 
 /// `ALTER TABLE ... ADD COLUMN` for the columns the table lacks.
-fn add_columns(m: &Model, existing: &[String], d: Dialect) -> Vec<String> {
+pub(super) fn add_columns(m: &Model, existing: &[String], d: Dialect) -> Vec<String> {
     let mut out = Vec::new();
     let table = name(&m.table, d);
     for f in &m.fields {
@@ -130,7 +131,7 @@ fn push_columns(sql: &mut Sql, m: &Model) {
     }
 }
 
-fn select_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
+pub(super) fn select_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
     let mut sql = Sql::new(d);
     sql.push("SELECT ");
     push_columns(&mut sql, m);
@@ -140,7 +141,7 @@ fn select_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
     sql
 }
 
-fn aggregate_sql(m: &Model, q: &Query, func: &str, column: &str, d: Dialect) -> Result<Sql, String> {
+pub(super) fn aggregate_sql(m: &Model, q: &Query, func: &str, column: &str, d: Dialect) -> Result<Sql, String> {
     let f = match func {
         "count" => "COUNT",
         "sum" => "SUM",
@@ -178,7 +179,7 @@ fn aggregate_sql(m: &Model, q: &Query, func: &str, column: &str, d: Dialect) -> 
     Ok(sql)
 }
 
-fn insert_sql(m: &Model, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
+pub(super) fn insert_sql(m: &Model, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
     let mut sql = Sql::new(d);
     sql.push("INSERT INTO ").ident(&m.table);
     if cols.is_empty() {
@@ -200,15 +201,16 @@ fn insert_sql(m: &Model, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
         }
         sql.push(")");
     }
-    // MySQL gives the id of the new row, which is then read (it has no RETURNING).
-    if d != Dialect::Mysql {
+    // MySQL gives the id of the new row, which is then read (it has no RETURNING);
+    // Nuage DB too for a row without values (no RETURNING after DEFAULT VALUES).
+    if d != Dialect::Mysql && !(d == Dialect::Nuage && cols.is_empty()) {
         sql.push(" RETURNING ");
         push_columns(&mut sql, m);
     }
     sql
 }
 
-fn update_sql(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
+pub(super) fn update_sql(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
     let mut sql = Sql::new(d);
     sql.push("UPDATE ").ident(&m.table).push(" SET ");
     for (i, (c, v)) in cols.iter().zip(cells).enumerate() {
@@ -221,7 +223,7 @@ fn update_sql(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, d: Dialec
     sql
 }
 
-fn delete_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
+pub(super) fn delete_sql(m: &Model, q: &Query, d: Dialect) -> Sql {
     let mut sql = Sql::new(d);
     sql.push("DELETE FROM ").ident(&m.table);
     write_filtered(&mut sql, m, q);
@@ -251,7 +253,7 @@ fn write_filtered(sql: &mut Sql, m: &Model, q: &Query) {
 }
 
 /// A database error as a message: a unique field taken is said plainly.
-fn message(e: String) -> String {
+pub(super) fn message(e: String) -> String {
     let l = e.to_lowercase();
     if l.contains("unique") || l.contains("duplicate key") || l.contains("duplicate entry") {
         return tr(

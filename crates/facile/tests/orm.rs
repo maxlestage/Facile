@@ -7,6 +7,9 @@
 //! | `FACILE_TEST_MYSQL` | `mysql://user:pass@localhost/db` (MySQL or MariaDB) |
 //! | `FACILE_TEST_REDIS` | `redis://localhost/5` |
 //! | `FACILE_TEST_MONGODB` | `mongodb://localhost/db` (with the feature `mongodb`) |
+//! | `FACILE_TEST_NUAGE` | `http://localhost:8080`, a Nuage DB server whose token is in `NUAGE_TOKEN` |
+//!
+//! Nuage DB in a folder is always tested (feature `nuage`).
 
 use std::path::PathBuf;
 use std::sync::Once;
@@ -96,6 +99,128 @@ fn sqlite() {
         assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
     });
     let _ = std::fs::remove_file(&file);
+}
+
+/// Nuage DB in a folder: the whole scenario, a second start on what the
+/// first one wrote, SQL written by hand, and transactions that get in each
+/// other's way.
+#[cfg(feature = "nuage")]
+#[test]
+fn nuage_in_a_folder() {
+    let folder = std::env::temp_dir().join(format!("facile-orm-nuage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let url = format!("nuage://{}", folder.display());
+    scenario(&url);
+    // The server stops, and starts again on the folder.
+    facile::orm::nuage::folder::close(&folder);
+    scenario(&url);
+    with_app(&url, |rt| {
+        let (s, b) = get(rt, "/sql");
+        assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
+        // Rows written before the stop are read after it.
+        let (s, b) = get(rt, "/api/taches?order=id");
+        assert!(s == 200 && b.contains("Maquette v2") && b.contains("Nouvelle") && !b.contains("Fantôme"), "{s} {b}");
+    });
+    refusals(&url);
+    never_kept(&url);
+    health(&url, "nuage");
+    // Two transactions on the same table: the one that ends second runs again.
+    lost_race(&url);
+    deadlock(&url);
+    evolves(&url, "zz_evolue", true);
+    facile::orm::nuage::folder::close(&folder);
+    let _ = std::fs::remove_dir_all(&folder);
+    // A folder that cannot be made: said, with its path.
+    let e = facile::orm::connect("nuage:///proc/facile/nowhere").err().expect("not a place for a database");
+    assert!(e.contains("Nuage DB cannot open the folder `/proc/facile/nowhere`"), "{e}");
+}
+
+/// A Nuage DB server (`FACILE_TEST_NUAGE`, its token in `NUAGE_TOKEN`): the
+/// same scenario over HTTP, its transactions, and a branch.
+#[test]
+fn nuage_on_a_server() {
+    let Some(url) = server("FACILE_TEST_NUAGE") else { return };
+    let _alone = alone();
+    scenario(&url);
+    scenario(&url);
+    with_app(&url, |rt| {
+        let (s, b) = get(rt, "/sql");
+        assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
+    });
+    refusals(&url);
+    never_kept(&url);
+    health(&url, "nuage");
+    lost_race(&url);
+    deadlock(&url);
+    evolves(&url, "zz_evolue", true);
+    nuage_branch(&url);
+    nuage_sql_in_a_transaction(&url);
+    // A token the server does not know: the application does not start, and the token is not shown.
+    global();
+    let e = facile::orm::nuage::server::Server::open(&url, Some("not-the-token".into()), None).err().expect("refused");
+    assert!(e.contains("refuses the token") && e.contains("NUAGE_TOKEN") && !e.contains("not-the-token"), "{e}");
+    // Something that is not a Nuage DB server.
+    let e = facile::orm::connect("http://127.0.0.1:1").err().expect("nothing listens there");
+    assert!(e.contains("http://127.0.0.1:1") && e.contains("cannot be reached"), "{e}");
+}
+
+/// A branch (`NUAGE_BRANCH`) is made from the main database when it is
+/// missing; what is written on it stays on it.
+fn nuage_branch(url: &str) {
+    use facile::orm::nuage::{server::Server, Nuage};
+    use facile::orm::Backend;
+    global();
+    let token = std::env::var("NUAGE_TOKEN").ok();
+    let m = Model { table: "zz_branche".into(), fields: vec![field("nom", Kind::Text, false)], has_many: vec![], timestamps: false };
+    let cols = vec!["nom".to_string()];
+    let mut main = facile::orm::connect(url).expect("the server");
+    main.raw("DROP TABLE IF EXISTS zz_branche", vec![]).unwrap();
+    main.migrate(&m).unwrap();
+    main.insert(&m, &cols, vec![Cell::Text("avant".into())]).unwrap();
+    let name = format!("facile-test-{}", std::process::id());
+    let open = |name: &str| Nuage::over(Box::new(Server::open(url, token.clone(), Some(name.to_string())).expect("the branch")));
+    let mut branch = open(&name);
+    // The branch starts with what the main database held.
+    assert_eq!(branch.aggregate(&m, &Query::default(), "count", "*").unwrap(), Cell::Int(1));
+    branch.insert(&m, &cols, vec![Cell::Text("sur la branche".into())]).unwrap();
+    main.insert(&m, &cols, vec![Cell::Text("sur la principale".into())]).unwrap();
+    main.insert(&m, &cols, vec![Cell::Text("encore".into())]).unwrap();
+    let names = |db: &mut dyn Backend| db.select(&m, &Query::default()).unwrap().into_iter().map(|r| r[1].as_text()).collect::<Vec<_>>();
+    assert_eq!(names(&mut branch), ["avant", "sur la branche"]);
+    assert_eq!(names(main.as_mut()), ["avant", "sur la principale", "encore"]);
+    // A transaction on the branch stays on it too.
+    branch.begin(0).unwrap();
+    branch.insert(&m, &cols, vec![Cell::Text("en transaction".into())]).unwrap();
+    branch.finish(0, true).unwrap();
+    // Opened again (another worker, another start): found, not made again.
+    assert_eq!(names(&mut open(&name)), ["avant", "sur la branche", "en transaction"]);
+    assert_eq!(names(main.as_mut()).len(), 3);
+    main.raw("DROP TABLE IF EXISTS zz_branche", vec![]).unwrap();
+}
+
+/// On a server, `db.sql` inside a transaction names its columns as outside.
+fn nuage_sql_in_a_transaction(url: &str) {
+    global();
+    let mut db = facile::orm::connect(url).expect("the server");
+    let m = Model { table: "zz_noms".into(), fields: vec![field("nom", Kind::Text, false)], has_many: vec![], timestamps: false };
+    db.raw("DROP TABLE IF EXISTS zz_noms", vec![]).unwrap();
+    db.migrate(&m).unwrap();
+    db.begin(0).unwrap();
+    db.raw("INSERT INTO zz_noms (nom) VALUES (?)", vec![Cell::Text("Ada".into())]).unwrap();
+    let (names, rows) =
+        db.raw("SELECT id AS numero, upper(nom) AS grand FROM zz_noms WHERE nom = ?", vec![Cell::Text("Ada".into())]).unwrap();
+    assert_eq!(names, ["numero", "grand"]);
+    assert_eq!(rows.iter().map(|r| r[1].as_text()).collect::<Vec<_>>(), ["ADA"]);
+    // A model whose table is made inside the transaction.
+    let n = Model { table: "zz_dedans".into(), fields: vec![field("a", Kind::Int, false)], has_many: vec![], timestamps: false };
+    db.migrate(&n).unwrap();
+    db.insert(&n, &["a".to_string()], vec![Cell::Int(7)]).unwrap();
+    assert_eq!(db.aggregate(&n, &Query::default(), "sum", "a").unwrap(), Cell::Int(7));
+    db.finish(0, false).unwrap();
+    // Undone: neither the row nor the table.
+    assert_eq!(db.aggregate(&m, &Query::default(), "count", "*").unwrap(), Cell::Int(0));
+    assert!(db.select(&n, &Query::default()).is_err());
+    db.raw("DROP TABLE IF EXISTS zz_noms", vec![]).unwrap();
 }
 
 /// The address a variable gives, or a word about the database not being tested.
@@ -283,6 +408,11 @@ fn addresses_of_databases() {
     global();
     let e = facile::orm::connect("oracle://x").err().expect("unknown");
     assert!(e.contains("unknown database") && e.contains("mysql://") && e.contains("redis://") && e.contains("mongodb://"), "{e}");
+    assert!(e.contains("nuage://folder") && e.contains("Nuage DB server"), "{e}");
+    let e = facile::orm::connect("nuage://").err().expect("no folder");
+    assert!(e.contains("`nuage://` needs the folder"), "{e}");
+    let e = facile::orm::connect("https://jeton@db.example.com").err().expect("a token in the address");
+    assert!(e.contains("NUAGE_TOKEN") && !e.contains("jeton@"), "{e}");
     // A server that is not there: said, with the name of the database.
     let e = facile::orm::connect("redis://127.0.0.1:1").err().expect("nothing listens there");
     assert!(e.starts_with("Redis:"), "{e}");

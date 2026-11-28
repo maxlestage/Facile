@@ -267,6 +267,8 @@ pub type Tables = HashMap<String, Table>;
 pub struct Store {
     tables: Tables,
     journal: Option<Journal>,
+    /// The key-value store (see [`crate::kv`]): in memory only, emptied when the server stops.
+    kv: crate::kv::Mem,
 }
 
 type Shared = Arc<Mutex<Store>>;
@@ -288,7 +290,7 @@ fn shared(path: Option<&Path>) -> Result<Shared, String> {
         None => Store::default(),
         Some(p) => {
             let (tables, journal) = file::open(p)?;
-            Store { tables, journal: Some(journal) }
+            Store { tables, journal: Some(journal), kv: Default::default() }
         }
     };
     let s = Arc::new(Mutex::new(store));
@@ -339,7 +341,7 @@ fn log(s: &mut Store, pending: &mut Vec<String>, in_transaction: bool, lines: Ve
         pending.extend(lines);
         return Ok(());
     }
-    let Store { tables, journal } = s;
+    let Store { tables, journal, .. } = s;
     match journal {
         Some(j) => j.append(&lines, tables),
         None => Ok(()),
@@ -426,7 +428,7 @@ impl Backend for Memory {
         // The outermost level: what was written goes to the file now.
         let lines = std::mem::take(&mut self.pending);
         let undone = std::mem::take(&mut self.undone);
-        let Store { tables, journal } = &mut *s;
+        let Store { tables, journal, .. } = &mut *s;
         match journal {
             // The tables went back to what they were, with what other workers
             // wrote meanwhile: the file is written again from them.
@@ -434,6 +436,46 @@ impl Backend for Memory {
             Some(j) if !lines.is_empty() => j.append(&lines, tables),
             _ => Ok(()),
         }
+    }
+
+    fn kv(&mut self) -> Option<&mut dyn crate::kv::Native> {
+        Some(self)
+    }
+}
+
+/// The key-value store of `memory://`: each call under the lock of the
+/// tables, so the workers see it whole.
+impl crate::kv::Native for Memory {
+    fn get(&mut self, key: &str) -> Result<Option<String>, String> {
+        self.lock().kv.get(key)
+    }
+
+    fn set(&mut self, key: &str, value: &str, how: &crate::kv::Set) -> Result<bool, String> {
+        self.lock().kv.set(key, value, how)
+    }
+
+    fn delete(&mut self, key: &str) -> Result<bool, String> {
+        self.lock().kv.delete(key)
+    }
+
+    fn incr(&mut self, key: &str, by: i64, ttl_ms: Option<u64>) -> Result<i64, String> {
+        self.lock().kv.incr(key, by, ttl_ms)
+    }
+
+    fn expire(&mut self, key: &str, ttl_ms: Option<u64>) -> Result<bool, String> {
+        self.lock().kv.expire(key, ttl_ms)
+    }
+
+    fn ttl(&mut self, key: &str) -> Result<Option<u64>, String> {
+        self.lock().kv.ttl(key)
+    }
+
+    fn keys(&mut self, prefix: &str) -> Result<Vec<String>, String> {
+        self.lock().kv.keys(prefix)
+    }
+
+    fn clear(&mut self) -> Result<i64, String> {
+        self.lock().kv.clear()
     }
 }
 

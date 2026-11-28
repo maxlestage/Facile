@@ -10,6 +10,8 @@ pub mod csp;
 pub mod host;
 pub mod http;
 pub mod idempotency;
+pub mod kv;
+pub mod migrations;
 pub mod natives;
 pub mod openapi;
 pub mod ops;
