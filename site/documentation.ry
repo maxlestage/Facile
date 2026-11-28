@@ -21,6 +21,8 @@ sujets = [
   ["operations" "Exploitation" "Operations"]
   ["deploy" "Déployer" "Deploying"]
   ["cli" "La commande facile" "The facile command"]
+  ["generators" "Générateurs" "Generators"]
+  ["testing" "Tests" "Testing"]
   ["reference" "Référence" "Reference"]
 ]
 

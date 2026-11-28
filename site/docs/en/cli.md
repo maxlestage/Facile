@@ -2,11 +2,14 @@
 
 | Command | Effect |
 |---|---|
-| `facile new NAME` | creates a whole application in the folder `NAME` |
-| `facile dev [APP]` | serves, reloading at each change of a `.ry` file, with detailed errors |
+| `facile new NAME` | creates a whole application in the folder `NAME`; `--minimal`: one page and its test, nothing in the browser |
+| `facile dev [APP]` | serves, starting again at each change, with detailed errors; open pages reload by themselves |
 | `facile serve [APP]` | serves for production |
 | `facile check [APP]` | checks the whole application (Rythme's checker) without serving it |
-| `facile routes [APP]` | lists the routes (a WebSocket route is shown as `WS`) |
+| `facile test [APP]` | runs the tests written in Rythme against the application, in memory (see [Testing](/en/docs/testing)) |
+| `facile routes [APP]` | lists the routes, with what each one does (a WebSocket route is shown as `WS`) |
+| `facile doctor [APP]` | checks what the project needs: the application, the database, `APP_KEY`, the port... |
+| `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | generators: they write the code and add it to `app.ry` (see [Generators](/en/docs/generators)) |
 | `facile db:migrate [APP]` | runs the migrations that have not run yet, then makes or completes the tables of the models |
 | `facile db:status [APP]` | lists the migrations: applied (and when) or pending |
 | `facile db:seed [APP]` | runs the functions given to `seed(app ...)` (after the migrations and the tables) |
@@ -19,7 +22,87 @@
 
 Options: `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (the language of the messages; `settings(app {lang: "en"})` sets it for the application).
 
-`dev`, `serve`, `check`, `routes` and the `db:` commands first read the `.env` file of the application's folder, if there is one: `KEY=value` lines, `#` comments, an optional `export`, quotes. A variable the environment already has keeps its value.
+`dev`, `serve`, `check`, `test`, `routes`, `doctor`, the generators and the `db:` commands first read the `.env` file of the application's folder, if there is one: `KEY=value` lines, `#` comments, an optional `export`, quotes. A variable the environment already has keeps its value.
+
+## A new application
+
+```sh
+facile new my-app
+# ✓ my-app created (13 files).
+#
+#   cd my-app
+#   facile dev        http://localhost:3000
+#   facile test       its tests, in memory
+```
+
+| File | Role |
+|---|---|
+| `app.ry` | the application: a page, the routes, a health check, the shield |
+| `models/tache.ry` | a model: a table of the database, and its REST API at `/api/taches` |
+| `client/compteur.ry` | a component that lives in the browser (an island) |
+| `tests/app_test.ry` | the tests, run by `facile test` |
+| `public/style.css` | files served at `/static` |
+| `.env.example` | the settings (`PORT`, `APP_KEY`, the database), to copy to `.env` |
+| `.gitignore`, `.dockerignore` | keep `data/`, the databases and `.env` out of Git and of Docker images |
+| `Dockerfile`, `heroku.yml`, `app.json` | deployment (see [Deploying](/en/docs/deploy)) |
+| `.github/workflows/ci.yml` | on each push: `facile check .` and `facile test .` |
+| `README.md` | how to run, test and deploy the project |
+
+The application keeps its data with [Nuage DB](/en/docs/nuage): `nuage("data")` in `app.ry` puts the database in the folder `data/` while you develop (nothing to install; the folder is in `.gitignore`), and `NUAGE_URL` with `NUAGE_TOKEN` point it to a Nuage DB server in production, without changing the code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) still chooses another database. The tests never touch `data/`.
+
+`facile new my-app --minimal` writes one page and its test (10 files): no model, no island, no `public/`, and the same files to deploy. The generators add the rest when you need it.
+
+The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty.
+
+## Routes
+
+```sh
+facile routes
+# GET     /api/tasks      List the tasks rows
+# POST    /api/tasks      Create a row of tasks
+# GET     /api/tasks/:id  Get a row of tasks
+# GET     /login          Login page
+# GET     /stats          Statistics
+# GET     /
+# GET     /health         Health check
+```
+
+One line per route: its method, its path, and what it does when something says it: the `summary` given by [`describe`](/en/docs/operations#describing-a-route), the action of a `resource`, the pages of the accounts and of the admin panel, the routes Facile adds (`health`, `metrics`, `api_docs`, `pwa`). These texts are those of the API documentation: the ones Facile writes are in English.
+
+## Doctor
+
+`facile doctor` checks what a project needs, one line per check:
+
+```sh
+facile doctor
+# facile 0.1.4 (Rythme 1.0.0)
+#
+#   ✓ the application loads: Blog, 14 route(s)
+#   ✓ the database answers: nuage, local (data)
+#   ! 1 migration(s) have not run yet
+#       → `facile db:migrate` runs them (the server too, when it starts)
+#   ! APP_KEY is not set: fine while you develop
+#       → in production, set it on your host: `openssl rand -base64 48` makes one
+#   ✓ islands: 1 component(s) in client/, the WebAssembly runtime is inside facile (4814 kB)
+#   ✓ 3 file(s) of tests in tests/: `facile test` runs them
+#   ✓ the port 3000 is free
+#
+# Ready: `facile dev` to develop, `facile test` to test, `facile serve` in production.
+```
+
+`✓` is right, `!` is something to know, `✗` is a problem: with one, the command ends with a status other than 0, so a deploy script can count on it.
+
+| Check | A problem (`✗`) when | Something to know (`!`) when |
+|---|---|---|
+| the application | it does not load (`facile check` shows where) | |
+| the database | it does not answer: a wrong `NUAGE_URL`, `NUAGE_TOKEN` or `DATABASE_URL`, a server that is down | a running server holds the folder of Nuage DB (it belongs to one process); migrations have not run yet |
+| `APP_KEY` | it is shorter than 32 bytes; it is missing with `FACILE_ENV=production` | it is missing while you develop |
+| the islands | there are components in `client/` and this `facile` has no WebAssembly runtime | |
+| the tests | | there is no test in `tests/` |
+| `.env` | | the file exists and `.gitignore` does not list it |
+| the port | | it is taken (`--port`, then `PORT`, then `settings(app {port})`, then 3000) |
+
+Run it on the host with `FACILE_ENV=production` to check an application as production runs it: the key is then required, and what production refuses (the hasher of tests, for instance) stops the application from loading. Outside a project it only shows the versions.
 
 ## The database
 
@@ -45,4 +128,27 @@ facile db:seed
 
 ## Reloading
 
-`facile dev` starts the server again as soon as a `.ry` file, or the `.env` file, changes. If the application has an error, the message shows and `facile dev` waits for the next fix. Static files are read again at each request: a changed stylesheet shows by reloading the page.
+`facile dev` starts the server again as soon as one of these changes:
+
+| What changes | Why |
+|---|---|
+| a `.ry` file, anywhere in the project | the application, its pages, its models, its migrations, the components of `client/` |
+| a file of `public/` (changed, added, removed) | stylesheets, scripts, images |
+| a `.md` file | the Markdown the application reads when it starts (`read("docs/guide.md")`) |
+| `.env` | the settings |
+
+Hidden folders, `target/` and `node_modules/` are not watched; what the application writes while it runs (its database in `data/`, an SQLite file, uploads) starts nothing again. The server takes a moment to start: sessions and logins survive it.
+
+**Open pages reload by themselves.** Under `facile dev` only, each `page` links a small script (`/_facile/live.js`) that asks the server, every second, whether it started again, and reloads the page when it did. The script is a file of the site itself, so the Content-Security-Policy of the shield allows it as it is; its requests are not in the request log. `facile serve` never adds it.
+
+If the application has an error, the message shows in the terminal and `facile dev` waits for the next change; a handler that fails shows Rythme's whole message in the browser.
+
+## Before a deployment
+
+```sh
+facile check       # the whole application, without running it
+facile test        # its tests, in memory
+facile doctor      # what it needs: the database, APP_KEY...
+```
+
+**There is no `facile build`.** Other frameworks compile the application; a Facile application is not compiled: `facile serve` runs it from its source files, reads and compresses the static files when it starts, and holds the WebAssembly runtime of the islands. There is nothing to prepare before a deployment, so the command does not exist (typing it says so): what a build step checks elsewhere is what the three commands above check.

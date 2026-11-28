@@ -8,7 +8,7 @@ app("Blog")
   |> models([posts])
 ```
 
-Models, queries, relations, aggregates, pages, transactions, `resource`, `db.sql`, migrations and the key-value store work on it as on the other databases (see [ORM](/en/docs/orm)).
+Models, queries, relations, aggregates, pages, transactions, `resource`, `db.sql`, migrations and the key-value store work on it as on the other databases (see [ORM](/en/docs/orm)). An application made by `facile new` starts this way; its tests (`facile test`) never open the folder: each one runs on an empty database in memory.
 
 ## Why Nuage DB
 

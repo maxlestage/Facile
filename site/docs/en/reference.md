@@ -232,6 +232,21 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `kv.clear()` | Deletes every key; how many there were. |
 | `kv.remember(key seconds function)` | A cache in one call: the value kept under the key, or the result of the function, kept for that many seconds (`None`: for good). |
 
+## client (in tests)
+
+| Function | Effect |
+|---|---|
+| `client.get(path options)` | In a test (`facile test`): sends `GET path` to the application of the project, without a port, and gives the response, `{status headers body json}` (`json` is the body read as JSON, or `None`). Options: `{headers: {accept: "text/html"} query: {page: 2}}`. `client.get(app path options)` asks an application built in the test. The cookies a response sets are sent back by the next requests of the test; redirections are not followed. |
+| `client.post(path options)` | Sends `POST path`, with one body: `{json: {title: "Milk"}}`, `{form: {email: "ada@example.com"}}` or `{body: "text"}`; also `headers` and `query`. Gives `{status headers body json}`. With an application first, asks that one. |
+| `client.put(path options)` | Sends `PUT path`, like `client.post`. |
+| `client.patch(path options)` | Sends `PATCH path`, like `client.post`. |
+| `client.delete(path options)` | Sends `DELETE path`, like `client.post`. |
+| `client.request(method path options)` | Sends a request of any method: `client.request(:head "/")`, `client.request(:options "/api/tasks")`. |
+| `client.login(user)` | Logs a user in for the next requests of the test, without the login page: `client.login({email: "ada@example.com"})` makes the user when it does not exist (`name`, `password`, and `admin: true` for an administrator), and gives it. Needs `auth.accounts`. With an application first, logs in to that one. |
+| `client.logout()` | Logs out: the next requests of the test come from a visitor. The other cookies are kept. |
+| `client.forget()` | Forgets every cookie: the next request comes from a new visitor. |
+| `client.cookies()` | The cookies the responses of this test have set, by name: `client.cookies().facile_session`. |
+
 ## HTML elements
 
 Each is called `tag()`, `tag(children)`, `tag(attributes)` or `tag(attributes children)`; `h("name" ...)` gives the others.

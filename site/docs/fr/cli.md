@@ -2,11 +2,14 @@
 
 | Commande | Effet |
 |---|---|
-| `facile new NOM` | crée une application complète dans le dossier `NOM` |
-| `facile dev [APP]` | sert avec rechargement à chaque modification d'un `.ry`, et erreurs détaillées |
+| `facile new NOM` | crée une application complète dans le dossier `NOM` ; `--minimal` : une page et son test, rien dans le navigateur |
+| `facile dev [APP]` | sert, en redémarrant à chaque modification, avec des erreurs détaillées ; les pages ouvertes se rechargent seules |
 | `facile serve [APP]` | sert pour la production |
 | `facile check [APP]` | vérifie toute l'application (le vérificateur de Rythme) sans la servir |
-| `facile routes [APP]` | liste les routes (une route WebSocket est notée `WS`) |
+| `facile test [APP]` | lance les tests écrits en Rythme contre l'application, en mémoire (voir [Tests](/docs/testing)) |
+| `facile routes [APP]` | liste les routes, avec ce que fait chacune (une route WebSocket est notée `WS`) |
+| `facile doctor [APP]` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le port... |
+| `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` (voir [Générateurs](/docs/generators)) |
 | `facile db:migrate [APP]` | exécute les migrations qui ne sont pas encore passées, puis crée ou complète les tables des modèles |
 | `facile db:status [APP]` | liste les migrations : passée (et quand) ou en attente |
 | `facile db:seed [APP]` | exécute les fonctions données à `seed(app ...)` (après les migrations et les tables) |
@@ -19,7 +22,87 @@
 
 Options : `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (la langue des messages ; `settings(app {lang: "fr"})` la fixe pour l'application).
 
-`dev`, `serve`, `check`, `routes` et les commandes `db:` lisent d'abord le fichier `.env` du dossier de l'application, s'il y en a un : des lignes `CLE=valeur`, des commentaires `#`, un `export` facultatif, des guillemets. Une variable que l'environnement a déjà garde sa valeur.
+`dev`, `serve`, `check`, `test`, `routes`, `doctor`, les générateurs et les commandes `db:` lisent d'abord le fichier `.env` du dossier de l'application, s'il y en a un : des lignes `CLE=valeur`, des commentaires `#`, un `export` facultatif, des guillemets. Une variable que l'environnement a déjà garde sa valeur.
+
+## Une nouvelle application
+
+```sh
+facile new mon-app
+# ✓ mon-app est créée (13 fichiers).
+#
+#   cd mon-app
+#   facile dev        http://localhost:3000
+#   facile test       ses tests, en mémoire
+```
+
+| Fichier | Rôle |
+|---|---|
+| `app.ry` | l'application : une page, les routes, un bilan de santé, le bouclier |
+| `models/tache.ry` | un modèle : une table de la base, et son API REST sur `/api/taches` |
+| `client/compteur.ry` | un composant qui vit dans le navigateur (un îlot) |
+| `tests/app_test.ry` | les tests, lancés par `facile test` |
+| `public/style.css` | les fichiers servis sous `/static` |
+| `.env.example` | les réglages (`PORT`, `APP_KEY`, la base), à copier dans `.env` |
+| `.gitignore`, `.dockerignore` | tiennent `data/`, les bases et `.env` hors de Git et des images Docker |
+| `Dockerfile`, `heroku.yml`, `app.json` | le déploiement (voir [Déployer](/docs/deploy)) |
+| `.github/workflows/ci.yml` | à chaque envoi : `facile check .` et `facile test .` |
+| `README.md` | comment lancer, tester et déployer le projet |
+
+L'application garde ses données avec [Nuage DB](/docs/nuage) : `nuage("data")` dans `app.ry` met la base dans le dossier `data/` pendant le développement (rien à installer ; le dossier est dans `.gitignore`), et `NUAGE_URL` avec `NUAGE_TOKEN` la dirigent vers un serveur Nuage DB en production, sans changer le code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) choisit toujours une autre base. Les tests ne touchent jamais à `data/`.
+
+`facile new mon-app --minimal` écrit une page et son test (10 fichiers) : pas de modèle, pas d'îlot, pas de `public/`, et les mêmes fichiers pour déployer. Les générateurs ajoutent le reste quand vous en avez besoin.
+
+Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide.
+
+## Les routes
+
+```sh
+facile routes
+# GET     /api/tasks      List the tasks rows
+# POST    /api/tasks      Create a row of tasks
+# GET     /api/tasks/:id  Get a row of tasks
+# GET     /login          Login page
+# GET     /stats          Statistiques
+# GET     /
+# GET     /health         Health check
+```
+
+Une ligne par route : sa méthode, son chemin, et ce qu'elle fait quand quelque chose le dit : le `summary` donné par [`describe`](/docs/operations#decrire-une-route), l'action d'une `resource`, les pages des comptes et du panneau d'administration, les routes que Facile ajoute (`health`, `metrics`, `api_docs`, `pwa`). Ces textes sont ceux de la documentation de l'API : ceux que Facile écrit sont en anglais.
+
+## Le diagnostic
+
+`facile doctor` vérifie ce dont un projet a besoin, une ligne par vérification :
+
+```sh
+facile doctor
+# facile 0.1.4 (Rythme 1.0.0)
+#
+#   ✓ l'application se charge : Blog, 14 route(s)
+#   ✓ la base de données répond : nuage, local (data)
+#   ! 1 migration(s) ne sont pas encore passées
+#       → `facile db:migrate` les exécute (le serveur aussi, au démarrage)
+#   ! APP_KEY n'est pas donnée : sans gravité pendant le développement
+#       → en production, donnez-la chez votre hébergeur : `openssl rand -base64 48` en fait une
+#   ✓ îlots : 1 composant(s) dans client/, le runtime WebAssembly est dans facile (4814 ko)
+#   ✓ 3 fichier(s) de tests dans tests/ : `facile test` les lance
+#   ✓ le port 3000 est libre
+#
+# Prêt : `facile dev` pour développer, `facile test` pour tester, `facile serve` en production.
+```
+
+`✓` est en ordre, `!` est à savoir, `✗` est un problème : avec un seul, la commande se termine avec un statut différent de 0, et un script de déploiement peut compter dessus.
+
+| Vérification | Un problème (`✗`) quand | À savoir (`!`) quand |
+|---|---|---|
+| l'application | elle ne se charge pas (`facile check` montre où) | |
+| la base de données | elle ne répond pas : un `NUAGE_URL`, un `NUAGE_TOKEN` ou un `DATABASE_URL` faux, un serveur arrêté | un serveur qui tourne tient le dossier de Nuage DB (il appartient à un seul processus) ; des migrations ne sont pas encore passées |
+| `APP_KEY` | elle fait moins de 32 octets ; elle manque avec `FACILE_ENV=production` | elle manque pendant le développement |
+| les îlots | il y a des composants dans `client/` et ce `facile` n'a pas de runtime WebAssembly | |
+| les tests | | il n'y a pas de test dans `tests/` |
+| `.env` | | le fichier existe et `.gitignore` ne le liste pas |
+| le port | | il est pris (`--port`, puis `PORT`, puis `settings(app {port})`, puis 3000) |
+
+Lancez-le chez l'hébergeur avec `FACILE_ENV=production` pour vérifier une application comme la production l'exécute : la clé est alors exigée, et ce que la production refuse (le hacheur des tests, par exemple) empêche l'application de se charger. Hors d'un projet, il ne montre que les versions.
 
 ## La base de données
 
@@ -45,4 +128,27 @@ facile db:seed
 
 ## Le rechargement
 
-`facile dev` relance le serveur dès qu'un fichier `.ry`, ou le fichier `.env`, change. Si l'application a une erreur, le message s'affiche et `facile dev` attend la correction suivante. Les fichiers statiques sont relus à chaque requête : une feuille de style modifiée se voit en rechargeant la page.
+`facile dev` relance le serveur dès que l'un de ces fichiers change :
+
+| Ce qui change | Pourquoi |
+|---|---|
+| un fichier `.ry`, n'importe où dans le projet | l'application, ses pages, ses modèles, ses migrations, les composants de `client/` |
+| un fichier de `public/` (modifié, ajouté, supprimé) | les feuilles de style, les scripts, les images |
+| un fichier `.md` | le Markdown que l'application lit au démarrage (`read("docs/guide.md")`) |
+| `.env` | les réglages |
+
+Les dossiers cachés, `target/` et `node_modules/` ne sont pas surveillés ; ce que l'application écrit pendant qu'elle tourne (sa base dans `data/`, un fichier SQLite, des fichiers reçus) ne relance rien. Le serveur met un instant à redémarrer : les sessions et les connexions y survivent.
+
+**Les pages ouvertes se rechargent seules.** Sous `facile dev` seulement, chaque `page` relie un petit script (`/_facile/live.js`) qui demande au serveur, chaque seconde, s'il a redémarré, et recharge la page quand c'est le cas. Le script est un fichier du site lui-même : la Content-Security-Policy du bouclier le permet telle quelle ; ses requêtes ne sont pas dans le journal des requêtes. `facile serve` ne l'ajoute jamais.
+
+Si l'application a une erreur, le message s'affiche dans le terminal et `facile dev` attend la modification suivante ; un handler qui échoue montre tout le message de Rythme dans le navigateur.
+
+## Avant un déploiement
+
+```sh
+facile check       # toute l'application, sans l'exécuter
+facile test        # ses tests, en mémoire
+facile doctor      # ce dont elle a besoin : la base, APP_KEY...
+```
+
+**Il n'y a pas de `facile build`.** D'autres frameworks compilent l'application ; une application Facile ne se compile pas : `facile serve` l'exécute depuis ses fichiers source, lit et compresse les fichiers statiques au démarrage, et contient le runtime WebAssembly des îlots. Il n'y a rien à préparer avant un déploiement, donc la commande n'existe pas (la taper le dit) : ce qu'une étape de construction vérifie ailleurs, les trois commandes ci-dessus le vérifient.

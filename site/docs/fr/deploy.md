@@ -12,8 +12,10 @@ facile serve mon-app --port 8080 --workers 4
 
 ```sh
 docker build -t mon-app .
-docker run -p 3000:3000 -e DATABASE_URL=sqlite:///data/app.db mon-app
+docker run -p 3000:3000 -v mon-app-data:/app/data mon-app
 ```
+
+Une nouvelle application garde ses données avec [Nuage DB](/docs/nuage) dans le dossier `data/` (`/app/data` dans l'image) : montez-le comme un volume, comme ci-dessus, ou nommez une autre base (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` tient votre propre `data/` et `.env` hors de l'image.
 
 ## Heroku
 
@@ -26,7 +28,7 @@ heroku config:set APP_KEY="$(openssl rand -base64 48)"    # pour les sessions et
 git push heroku main
 ```
 
-Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage. Avec un autre module, donnez son URL à `DATABASE_URL` : `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` pour MySQL (JawsDB), de même avec `REDIS_URL` pour Heroku Key-Value Store (son certificat `rediss://` est accepté tel quel sur Heroku). `APP_KEY` est la clé qui signe les sessions et les connexions (voir [Authentification](/docs/authentication)) ; un bouton Heroku ou une application de revue, qui lisent `app.json`, en reçoivent une toute faite. Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
+Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage (`DATABASE_URL` l'emporte sur le dossier de `nuage("data")`, que le disque de Heroku ne garderait pas ; avec `NUAGE_URL` et `NUAGE_TOKEN`, l'application tourne à la place sur votre serveur Nuage DB). Avec un autre module, donnez son URL à `DATABASE_URL` : `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` pour MySQL (JawsDB), de même avec `REDIS_URL` pour Heroku Key-Value Store (son certificat `rediss://` est accepté tel quel sur Heroku). `APP_KEY` est la clé qui signe les sessions et les connexions (voir [Authentification](/docs/authentication)) ; un bouton Heroku ou une application de revue, qui lisent `app.json`, en reçoivent une toute faite. Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
 
 Derrière un autre proxy (Render, Fly.io, Cloudflare, Nginx), dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (voir [Sécurité](/docs/security)). Sans cela, tous les visiteurs ont l'adresse du proxy et partagent une seule limite de débit.
 
@@ -93,5 +95,9 @@ Un fichier `.env` à côté de `app.ry` donne ces variables pendant le développ
 
 ```sh
 facile check mon-app      # toute l'application, sans la lancer
-facile routes mon-app     # la liste des routes
+facile test mon-app       # ses tests, en mémoire
+facile routes mon-app     # la liste des routes, avec ce que fait chacune
+FACILE_ENV=production facile doctor mon-app   # chez l'hébergeur : la base répond, APP_KEY est donnée...
 ```
+
+Il n'y a pas d'étape de construction : `facile serve` exécute l'application depuis ses fichiers source (voir [La commande facile](/docs/cli#avant-un-deploiement)).

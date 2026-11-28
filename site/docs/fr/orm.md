@@ -251,7 +251,9 @@ Les migrations passent aussi sur une base neuve et vide, où une étape de modè
 migration(4 "index_titres" "CREATE INDEX articles_titre ON articles (titre)")
 ```
 
-Un fichier qui a besoin d'un modèle utilise le fichier qui le définit (`use "../modeles.ry" as modeles`, puis `modeles.articles`). Deux migrations de même version sont refusées au chargement de l'application, et `facile check` le dit.
+Un fichier qui a besoin d'un modèle utilise le fichier qui le définit (`use "../modeles.ry" as modeles`, puis `modeles.articles`). Deux migrations de même version sont refusées au chargement de l'application, et `facile check` le dit. Les fichiers du dossier et `app.ry` partagent leurs noms de premier niveau : donnez aux fonctions d'une migration des noms à elles (`fn migrate_index_titres()`).
+
+`facile make:migration index_titres` écrit le fichier suivant du dossier, avec sa version, et ajoute `migrations("migrations")` à l'application (voir [Générateurs](/docs/generators#migrations)).
 
 ```sh
 facile db:status       # chaque migration : passée (et quand) ou en attente

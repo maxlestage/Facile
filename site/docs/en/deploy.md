@@ -12,8 +12,10 @@ facile serve my-app --port 8080 --workers 4
 
 ```sh
 docker build -t my-app .
-docker run -p 3000:3000 -e DATABASE_URL=sqlite:///data/app.db my-app
+docker run -p 3000:3000 -v my-app-data:/app/data my-app
 ```
+
+A new application keeps its data with [Nuage DB](/en/docs/nuage) in the folder `data/` (`/app/data` in the image): mount it as a volume, as above, or name another database (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` keeps your own `data/` and `.env` out of the image.
 
 ## Heroku
 
@@ -26,7 +28,7 @@ heroku config:set APP_KEY="$(openssl rand -base64 48)"    # for sessions and acc
 git push heroku main
 ```
 
-Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS and creates the tables at startup. With another add-on, hand its URL to `DATABASE_URL`: `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` for MySQL (JawsDB), the same with `REDIS_URL` for Heroku Key-Value Store (its `rediss://` certificate is accepted as it is on Heroku). `APP_KEY` is the key that signs sessions and logins (see [Authentication](/en/docs/authentication)); a Heroku button or a review app, which read `app.json`, get one made for them. Behind Heroku's router, `req.ip()` and the rate limit read the address the router adds to `X-Forwarded-For` (Facile sees `DYNO`: nothing to set), and `mw.https()` redirects to HTTPS.
+Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS and creates the tables at startup (`DATABASE_URL` wins over the folder of `nuage("data")`, which Heroku's disk would not keep; with `NUAGE_URL` and `NUAGE_TOKEN` set, the application runs on your Nuage DB server instead). With another add-on, hand its URL to `DATABASE_URL`: `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` for MySQL (JawsDB), the same with `REDIS_URL` for Heroku Key-Value Store (its `rediss://` certificate is accepted as it is on Heroku). `APP_KEY` is the key that signs sessions and logins (see [Authentication](/en/docs/authentication)); a Heroku button or a review app, which read `app.json`, get one made for them. Behind Heroku's router, `req.ip()` and the rate limit read the address the router adds to `X-Forwarded-For` (Facile sees `DYNO`: nothing to set), and `mw.https()` redirects to HTTPS.
 
 Behind another proxy (Render, Fly.io, Cloudflare, Nginx), say where the visitor's address is: `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (see [Security](/en/docs/security)). Without it, every visitor has the proxy's address and shares one rate limit.
 
@@ -93,5 +95,9 @@ A `.env` file next to `app.ry` gives these variables while you develop (`KEY=val
 
 ```sh
 facile check my-app       # the whole application, without running it
-facile routes my-app      # the list of routes
+facile test my-app        # its tests, in memory
+facile routes my-app      # the list of routes, with what each one does
+FACILE_ENV=production facile doctor my-app    # on the host: the database answers, APP_KEY is set...
 ```
+
+There is no build step: `facile serve` runs the application from its source files (see [The facile command](/en/docs/cli#before-a-deployment)).

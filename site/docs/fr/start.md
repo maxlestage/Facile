@@ -17,17 +17,32 @@ La commande `facile` contient tout : le moteur HTTP, l'interpréteur Rythme, l'O
 
 ```sh
 facile new mon-app
-facile dev mon-app        # http://localhost:3000, rechargé à chaque modification
+cd mon-app
+facile dev                # http://localhost:3000, rechargé à chaque modification
 ```
 
 `facile new` crée ce dossier :
 
 | Fichier | Rôle |
 |---|---|
-| `app.ry` | les routes, les pages, les modèles : le serveur |
+| `app.ry` | l'application : ses routes, ses pages |
+| `models/tache.ry` | un modèle : une table de la base, et son API REST |
 | `client/compteur.ry` | un composant qui vit dans le navigateur (un îlot) |
+| `tests/app_test.ry` | les tests, lancés par `facile test` |
 | `public/` | les fichiers servis tels quels (CSS, images) |
-| `Dockerfile`, `heroku.yml`, `app.json` | le déploiement |
+| `.env.example` | les réglages, à copier dans `.env` |
+| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/ci.yml` | le déploiement et l'intégration continue |
+
+Ouvrez http://localhost:3000 : la page liste deux tâches, gardées par [Nuage DB](/docs/nuage) dans le dossier `data/` (rien à installer), et montre un compteur qui vit dans le navigateur. Modifiez `app.ry` : le serveur redémarre et la page se recharge seule.
+
+```sh
+facile test               # les tests de tests/, contre l'application, en mémoire
+facile check              # toute l'application, sans l'exécuter
+facile make:page about    # une nouvelle page sur /about, avec son test
+facile make:api Post title:string body:text    # un modèle, son API REST, un test
+```
+
+`facile new mon-app --minimal` démarre plus petit : une page et son test, pas de modèle, rien dans le navigateur. Voir [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing).
 
 ## Le plus petit serveur
 
@@ -74,4 +89,5 @@ app("Tâches")
 - [Routes et pages](/docs/routes) : chemins, paramètres, groupes ;
 - [ORM](/docs/orm) : modèles, requêtes, relations, transactions ;
 - [Îlots WebAssembly](/docs/islands) : des composants en Rythme dans le navigateur ;
+- [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile make:*` et `facile test` ;
 - [Déployer](/docs/deploy) : Docker et Heroku.

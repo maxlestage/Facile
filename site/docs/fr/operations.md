@@ -10,7 +10,7 @@ app("Tâches")
   |> api_docs("API des tâches")  # GET /openapi.json, GET /docs
 ```
 
-Ils appartiennent à l'application qui est servie : une application montée dans une autre avec `mount` ne les apporte pas. `facile routes` liste les routes qu'ils ajoutent.
+Ils appartiennent à l'application qui est servie : une application montée dans une autre avec `mount` ne les apporte pas. `facile routes` liste les routes qu'ils ajoutent, et montre le `summary` de chaque route que vous décrivez.
 
 ## Bilan de santé
 

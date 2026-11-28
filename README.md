@@ -67,16 +67,19 @@ cd my-app && facile dev
 
 | Command | Effect |
 |---|---|
-| `facile new NAME` | a whole application, ready to deploy |
+| `facile new NAME` | a whole application, with its tests, ready to deploy (`--minimal`: one page) |
 | `facile dev` | serves with live reload and detailed errors |
 | `facile serve` | serves for production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` or `NUAGE_URL`) |
 | `facile check` | checks the whole application, without running it |
-| `facile routes` | lists the routes |
+| `facile test` | runs the tests written in Rythme against the application, in memory (`client.get`, `client.post`, `client.login`) |
+| `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | generators: they write the code and add it to `app.ry` |
+| `facile routes` | lists the routes, with what each one does |
+| `facile doctor` | checks what the project needs: the application, the database, `APP_KEY`, the port |
 | `facile db:migrate`, `db:status`, `db:seed` | runs the migrations that have not run yet, lists them, runs the seeds |
 | `facile nuage create` | makes the application's database on a Nuage DB server |
 | `facile reference` | every function of Facile, as Markdown |
 
-The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [WebSocket](site/docs/en/websocket.md), [authentication](site/docs/en/authentication.md), [admin panel](site/docs/en/admin.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [reference](site/docs/en/reference.md).
+The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, served by Facile itself, also exported to [GitHub Pages](https://maxlestage.github.io/Facile/)): [getting started](site/docs/en/start.md), [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [ORM](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md), [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [WebSocket](site/docs/en/websocket.md), [authentication](site/docs/en/authentication.md), [admin panel](site/docs/en/admin.md), [security](site/docs/en/security.md), [operations](site/docs/en/operations.md), [deploying](site/docs/en/deploy.md), [the command](site/docs/en/cli.md), [generators](site/docs/en/generators.md), [testing](site/docs/en/testing.md), [reference](site/docs/en/reference.md).
 
 ## Performance
 

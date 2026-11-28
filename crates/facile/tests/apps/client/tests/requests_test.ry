@@ -67,3 +67,13 @@ test "errors are responses"
   # The firewall of the shield refuses an attack.
   assert_eq(client.get("/" {query: {q: "1' OR '1'='1"}}).status 403)
 end
+
+test "the shield answers the tests, which come from this machine"
+  # A known attack tool (it is told there is nothing here), a form sent by another site.
+  assert_eq(client.get("/" {headers: {"user-agent": "sqlmap/1.7"}}).status 404)
+  assert_eq(client.get("/.env").status 404)
+  assert_eq(client.post("/api/notes" {json: {title: "x"} headers: {"sec-fetch-site": "cross-site"}}).status 403)
+  assert_eq(client.post("/api/notes" {json: {}}).json.fields.title "is required")
+  # The metrics are for this machine: the requests of a test are its own.
+  assert(client.get("/metrics").body.contains("facile_requests_total") "this machine reads the metrics")
+end

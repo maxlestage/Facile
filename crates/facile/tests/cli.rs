@@ -121,21 +121,22 @@ fn the_tests_written_in_rythme_run_against_the_application_in_memory() {
         .says("tests/requests_test.ry\n  ✓ a page: its status, its headers, its body\n")
         .says("  ✓ client.login makes the user and logs it in\n")
         .says("  ✓ on_start runs once per test for each application\n")
-        .says("4 file(s), 25 test(s): 25 passed, 0 failed")
+        .says("models/note.ry\n  ✓ the application starts with three notes\n")
+        .says("5 file(s), 29 test(s): 29 passed, 0 failed")
         // The key of the tests is made for them: nothing says one is missing.
         .does_not_say("APP_KEY");
     assert!(!sqlite.exists() && !nuage.exists(), "the tests opened a database of the environment");
     assert!(!app.join("data").exists(), "the tests wrote in the project");
     // In the folder of the application, without naming it; and on SQLite in memory.
-    facile(&app, &["test"]).ok().says("25 passed, 0 failed");
-    facile(&app, &["test", "--sqlite"]).ok().says("25 passed, 0 failed");
+    facile(&app, &["test"]).ok().says("29 passed, 0 failed");
+    facile(&app, &["test", "--sqlite"]).ok().says("29 passed, 0 failed");
     assert!(!app.join(":memory:").exists());
     // Some tests only, by a part of their name, or by their file.
     facile(&app, &["test", "--filter", "LOGIN"])
         .ok()
-        .says("2 test(s): 2 passed, 0 failed, 23 left out by the filter")
+        .says("2 test(s): 2 passed, 0 failed, 27 left out by the filter")
         .does_not_say("a page: its status");
-    facile(&app, &["test", "tests/state_test.ry"]).ok().says("1 file(s), 8 test(s): 8 passed, 0 failed");
+    facile(&app, &["test", "tests/state_test.ry"]).ok().says("1 file(s), 9 test(s): 9 passed, 0 failed");
     facile(&elsewhere, &["test", app.to_str().unwrap(), app.join("tests/accounts_test.ry").to_str().unwrap()])
         .ok()
         .says("1 file(s), 6 test(s)");

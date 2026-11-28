@@ -17,17 +17,32 @@ The `facile` command holds everything: the HTTP engine, the Rythme interpreter, 
 
 ```sh
 facile new my-app
-facile dev my-app         # http://localhost:3000, reloaded at each change
+cd my-app
+facile dev                # http://localhost:3000, reloaded at each change
 ```
 
 `facile new` creates this folder:
 
 | File | Role |
 |---|---|
-| `app.ry` | the routes, the pages, the models: the server |
+| `app.ry` | the application: its routes, its pages |
+| `models/tache.ry` | a model: a table of the database, and its REST API |
 | `client/compteur.ry` | a component that lives in the browser (an island) |
+| `tests/app_test.ry` | the tests, run by `facile test` |
 | `public/` | files served as they are (CSS, images) |
-| `Dockerfile`, `heroku.yml`, `app.json` | deployment |
+| `.env.example` | the settings, to copy to `.env` |
+| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/ci.yml` | deployment and continuous integration |
+
+Open http://localhost:3000: the page lists two tasks, kept by [Nuage DB](/en/docs/nuage) in the folder `data/` (nothing to install), and shows a counter that lives in the browser. Change `app.ry`: the server starts again and the page reloads by itself.
+
+```sh
+facile test               # the tests of tests/, against the application, in memory
+facile check              # the whole application, without running it
+facile make:page about    # a new page at /about, with its test
+facile make:api Post title:string body:text    # a model, its REST API, a test
+```
+
+`facile new my-app --minimal` starts smaller: one page and its test, no model, nothing in the browser. See [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing).
 
 ## The smallest server
 
@@ -74,4 +89,5 @@ app("Tasks")
 - [Routes and pages](/en/docs/routes): paths, parameters, groups;
 - [ORM](/en/docs/orm): models, queries, relations, transactions;
 - [WebAssembly islands](/en/docs/islands): Rythme components in the browser;
+- [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile make:*` and `facile test`;
 - [Deploying](/en/docs/deploy): Docker and Heroku.

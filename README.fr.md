@@ -68,16 +68,19 @@ cd mon-app && facile dev
 
 | Commande | Effet |
 |---|---|
-| `facile new NOM` | une application complète, prête à déployer |
+| `facile new NOM` | une application complète, avec ses tests, prête à déployer (`--minimal` : une page) |
 | `facile dev` | sert avec rechargement et erreurs détaillées |
 | `facile serve` | sert pour la production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` ou `NUAGE_URL`) |
 | `facile check` | vérifie toute l'application, sans la lancer |
-| `facile routes` | liste les routes |
+| `facile test` | lance les tests écrits en Rythme contre l'application, en mémoire (`client.get`, `client.post`, `client.login`) |
+| `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` |
+| `facile routes` | liste les routes, avec ce que fait chacune |
+| `facile doctor` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le port |
 | `facile db:migrate`, `db:status`, `db:seed` | exécute les migrations qui ne sont pas encore passées, les liste, exécute les données de départ |
 | `facile nuage create` | crée la base de l'application sur un serveur Nuage DB |
 | `facile reference` | toutes les fonctions de Facile, en Markdown |
 
-La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [WebSocket](site/docs/fr/websocket.md), [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
+La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [WebSocket](site/docs/fr/websocket.md), [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [la commande](site/docs/fr/cli.md), [générateurs](site/docs/fr/generators.md), [tests](site/docs/fr/testing.md), [référence](site/docs/fr/reference.md).
 
 ## Performances
 

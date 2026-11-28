@@ -3,3 +3,9 @@ notes = model("notes" {
   title: field(:text {required: true max: 80})
   pinned: field(:bool {default: false})
 })
+
+# A test written next to the code: `facile test` runs it with those of tests/.
+test "the application starts with three notes"
+  assert_eq(db.count(notes) 3)
+  assert_eq(db.count(notes |> where(:pinned true)) 1)
+end

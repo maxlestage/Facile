@@ -221,7 +221,9 @@ Hacher un mot de passe est lent exprès : des dizaines de millisecondes, pendant
 
 ### Dans les tests
 
-Argon2id rendrait lent chaque test qui se connecte. `hasher: :fast_for_tests` hache presque sans travail :
+Les tests écrits en Rythme et lancés par `facile test` n'ont besoin de rien : les mots de passe y sont hachés presque sans travail, et `client.login({email: "ada@example.com"})` connecte un utilisateur sans la page de connexion (voir [Tests](/docs/testing#cookies-sessions-et-connexions)).
+
+Pour des tests qui appellent de l'extérieur un serveur à vous, Argon2id rendrait lente chaque connexion. `hasher: :fast_for_tests` hache presque sans travail :
 
 ```rythme
 rapide = env("TESTS") == Some("1")

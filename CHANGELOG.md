@@ -2,6 +2,69 @@
 
 ## Unreleased
 
+The command line, to do what Paquets' does: generators, tests written in
+Rythme, a doctor.
+
+- **`facile test`** runs the tests written in Rythme (`test "name" ... end`,
+  `assert`, `assert_eq`: Rythme's own tests and runner) against the
+  application, without a port. Each test starts on an empty database in
+  memory, where the application started (its migrations, its tables,
+  `on_start`), whatever `NUAGE_URL`, `DATABASE_URL` and `nuage(app "data")`
+  say: the data of the project is never opened. `--filter NAME` runs some
+  tests, `--sqlite` runs each one on an empty SQLite database in memory
+  (for `db.sql` and migrations in SQL). A failed test, a file with errors
+  or an application that does not start end the command with a status
+  other than 0.
+- **`client`**, in tests: `client.get(path options)`, `client.post`,
+  `client.put`, `client.patch`, `client.delete` and
+  `client.request(method path options)` send a request to the application
+  of the project and give `{status headers body json}`; options are
+  `{json form body headers query}`. With an application first
+  (`client.get(small "/ping")`), they ask an application built in the test.
+  The cookies a response sets are sent back by the next requests of the
+  test; `client.login({email: "ada@example.com" admin: true})` logs a user
+  in without the login page (and makes it when it does not exist),
+  `client.logout()`, `client.forget()`, `client.cookies()`. Passwords are
+  hashed with almost no work under `facile test`, and a key signs its
+  sessions: no option, no `APP_KEY`. Nothing is left from one test to the
+  next: rows, keys of the key-value store, requests counted by a rate
+  limit, failed logins.
+- **Generators**: `facile make:model Post title:string body:text
+  published:bool "views:int?" slug:string:unique` writes `models/post.ry`
+  and adds it to `app.ry` (`--api`, `--admin`); `make:api` adds
+  `resource("/api/posts" post.posts)` and a test of the API; `make:page
+  about` writes `pages/about.ry`, its route and a test; `make:migration
+  add_slug` writes the next file of `migrations/`; `make:test checkout`;
+  `make:auth` turns accounts on; `make:admin Post Comment` puts models in
+  the admin panel. They never overwrite a file, write Rythme formatted as
+  `rythme fmt` formats it, load the application afterwards, and print the
+  lines to add when `app.ry` could not take them.
+- **`facile new`**: the new application keeps its data with Nuage DB in
+  the folder `data/` (`nuage("data")`; `NUAGE_URL` and `NUAGE_TOKEN`, or
+  `DATABASE_URL`, in production), has a model in `models/`, a health check,
+  the built-in theme, a test file, `.env.example`, `.dockerignore`, `/data`
+  in `.gitignore`, and a CI that runs `facile check` and `facile test`.
+  `facile new NAME --minimal` writes one page and its test, nothing in the
+  browser.
+- **`facile doctor`** checks what a project needs, one line per check: the
+  application loads, the database answers, the migrations that have not
+  run, `APP_KEY` (required with `FACILE_ENV=production`), the WebAssembly
+  runtime when there are islands, the tests, `.env` out of Git, the port.
+  A problem ends it with a status other than 0.
+- **`facile routes`** shows what each route does: the `summary` of
+  `describe`, the action of a `resource`, the pages of the accounts and of
+  the admin panel, the routes Facile adds.
+- **`facile dev`** also starts the server again when a file of `public/`
+  or a Markdown file changes, and **the pages opened in a browser reload by
+  themselves** (a small script of the site itself, linked under `facile
+  dev` only, allowed by the shield's policy as it is).
+- There is no `facile build`: an application is not compiled, `facile
+  serve` runs it from its source files; `facile build` says so, and names
+  `facile check`, `facile test` and `facile doctor`.
+- From Rust: `facile::testing::run` runs the tests of an application,
+  `Runtime::of_value` makes a runtime of an application value.
+- New pages of documentation: Generators and Testing (English and French).
+
 WebSocket, in the engine and in Rythme, to do what Paquets does:
 
 - **`on_ws(app "/chat/:name" chat)`** declares a WebSocket route. Its

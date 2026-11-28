@@ -150,7 +150,7 @@ Your own settings are read with Rythme's `env(name)`, which gives `Some(text)` o
 site_name = unwrap_or(env("SITE_NAME") "My site")
 ```
 
-While you develop, write them in a **`.env` file** next to `app.ry`: `facile dev`, `serve`, `check` and `routes` read it at startup.
+While you develop, write them in a **`.env` file** next to `app.ry`: `facile dev`, `serve`, `check`, `test` and `routes` read it at startup.
 
 ```sh
 # .env
@@ -159,4 +159,4 @@ SITE_NAME="My shop"
 export API_TOKEN='0123456789abcdef0123'
 ```
 
-One `KEY=value` per line; `#` starts a comment; `export` is allowed; values may be between quotes. A variable the environment already has **keeps its value**: in production the host's settings count, not the file. `facile new` puts `.env` in `.gitignore`: keep secrets out of Git.
+One `KEY=value` per line; `#` starts a comment; `export` is allowed; values may be between quotes. A variable the environment already has **keeps its value**: in production the host's settings count, not the file. `facile new` puts `.env` in `.gitignore`, and writes `.env.example`, the list of the settings to copy: keep secrets out of Git.

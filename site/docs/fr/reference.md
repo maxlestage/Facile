@@ -232,6 +232,21 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `kv.clear()` | Supprime toutes les clés ; combien il y en avait. |
 | `kv.remember(key seconds function)` | Un cache en un appel : la valeur gardée sous la clé, ou le résultat de la fonction, gardé ce nombre de secondes (`None` : pour de bon). |
 
+## client (dans les tests)
+
+| Fonction | Effet |
+|---|---|
+| `client.get(path options)` | Dans un test (`facile test`) : envoie `GET chemin` à l'application du projet, sans port, et donne la réponse, `{status headers body json}` (`json` est le corps lu comme du JSON, ou `None`). Options : `{headers: {accept: "text/html"} query: {page: 2}}`. `client.get(app chemin options)` interroge une application construite dans le test. Les cookies qu'une réponse pose sont renvoyés par les requêtes suivantes du test ; les redirections ne sont pas suivies. |
+| `client.post(path options)` | Envoie `POST chemin`, avec un corps : `{json: {titre: "Lait"}}`, `{form: {email: "ada@example.com"}}` ou `{body: "texte"}` ; aussi `headers` et `query`. Donne `{status headers body json}`. Avec une application en premier, interroge celle-là. |
+| `client.put(path options)` | Envoie `PUT chemin`, comme `client.post`. |
+| `client.patch(path options)` | Envoie `PATCH chemin`, comme `client.post`. |
+| `client.delete(path options)` | Envoie `DELETE chemin`, comme `client.post`. |
+| `client.request(method path options)` | Envoie une requête de n'importe quelle méthode : `client.request(:head "/")`, `client.request(:options "/api/taches")`. |
+| `client.login(user)` | Connecte un utilisateur pour les requêtes suivantes du test, sans passer par la page de connexion : `client.login({email: "ada@example.com"})` crée l'utilisateur s'il n'existe pas (`name`, `password`, et `admin: true` pour un administrateur), et le donne. Demande `auth.accounts`. Avec une application en premier, connecte à celle-là. |
+| `client.logout()` | Déconnecte : les requêtes suivantes du test viennent d'un visiteur. Les autres cookies sont gardés. |
+| `client.forget()` | Oublie tous les cookies : la requête suivante vient d'un nouveau visiteur. |
+| `client.cookies()` | Les cookies que les réponses de ce test ont posés, par nom : `client.cookies().facile_session`. |
+
 ## Éléments HTML
 
 Chacun s'appelle `tag()`, `tag(enfants)`, `tag(attributs)` ou `tag(attributs enfants)` ; `h("nom" ...)` donne les autres.

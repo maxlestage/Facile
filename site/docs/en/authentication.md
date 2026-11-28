@@ -221,7 +221,9 @@ Hashing a password is slow on purpose: tens of milliseconds, during which the wo
 
 ### In tests
 
-Argon2id would make each test that logs in slow. `hasher: :fast_for_tests` hashes with almost no work:
+The tests written in Rythme and run by `facile test` need nothing: passwords are hashed with almost no work there, and `client.login({email: "ada@example.com"})` logs a user in without the login page (see [Testing](/en/docs/testing#cookies-sessions-and-logins)).
+
+For tests that call a server of yours from outside, Argon2id would make each login slow. `hasher: :fast_for_tests` hashes with almost no work:
 
 ```rythme
 fast = env("TESTS") == Some("1")
