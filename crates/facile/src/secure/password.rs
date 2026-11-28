@@ -20,9 +20,12 @@ const SALT_BYTES: usize = 16;
 #[derive(Clone)]
 pub struct PasswordHasher {
     params: Params,
-    /// The hash of a random password, for the addresses without an account.
-    dummy: OnceLock<String>,
 }
+
+/// The hash of a random password, for the addresses without an account:
+/// one for the real parameters, one for those of tests, made once for the
+/// whole server.
+static DUMMY: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
 
 impl std::fmt::Debug for PasswordHasher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,13 +42,13 @@ impl Default for PasswordHasher {
 impl PasswordHasher {
     /// Argon2id with OWASP's parameters: `m = 19456 KiB, t = 2, p = 1`.
     pub fn new() -> PasswordHasher {
-        PasswordHasher { params: Params::new(19 * 1024, 2, 1, None).expect("valid Argon2 parameters"), dummy: OnceLock::new() }
+        PasswordHasher { params: Params::new(19 * 1024, 2, 1, None).expect("valid Argon2 parameters") }
     }
 
     /// Parameters that cost nothing (`m = 8 KiB, t = 1`), for tests only:
     /// such hashes are guessed quickly.
     pub fn insecure_fast_for_tests() -> PasswordHasher {
-        PasswordHasher { params: Params::new(8, 1, 1, None).expect("valid Argon2 parameters"), dummy: OnceLock::new() }
+        PasswordHasher { params: Params::new(8, 1, 1, None).expect("valid Argon2 parameters") }
     }
 
     /// Whether this is the hasher of tests.
@@ -92,13 +95,23 @@ impl PasswordHasher {
     /// without an account, so that the time taken does not tell which
     /// addresses have one.
     pub fn verify_dummy(&self, password: &str) -> bool {
-        let dummy = self.dummy.get_or_init(|| {
+        let _ = self.verify(password, self.dummy());
+        false
+    }
+
+    fn dummy(&self) -> &'static str {
+        DUMMY[usize::from(self.is_fast())].get_or_init(|| {
             let mut secret = [0u8; 24];
             random(&mut secret);
             self.hash(&b64url(&secret)).unwrap_or_default()
-        });
-        let _ = self.verify(password, dummy);
-        false
+        })
+    }
+
+    /// Makes now the hash [`verify_dummy`](Self::verify_dummy) checks
+    /// against: the first address without an account then takes no longer
+    /// than the next ones.
+    pub fn warm(&self) {
+        let _ = self.dummy();
     }
 }
 

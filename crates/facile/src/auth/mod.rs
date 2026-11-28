@@ -220,6 +220,7 @@ pub fn start(first: bool) -> Result<(), String> {
     });
     if first {
         users::migrate()?;
+        state.hasher.warm();
     }
     let _ = FIRST.set(state.clone());
     STATE.with(|s| *s.borrow_mut() = Some(state));
@@ -239,11 +240,16 @@ pub fn state() -> Result<Arc<State>, String> {
     if let Some(s) = STATE.with(|s| s.borrow().clone()) {
         return Ok(s);
     }
+    if enabled() {
+        // The application has accounts, and its server has not started: its file is being read.
+        return Err(tr(
+            "the accounts work once the server has started: call this from a handler, or from a function given to `on_start`",
+            "les comptes marchent une fois le serveur démarré : appelez ceci depuis un handler, ou depuis une fonction donnée à `on_start`",
+        ));
+    }
     // A thread that loaded no application (a task): the accounts of the server.
-    if !enabled() {
-        if let Some(s) = FIRST.get().filter(|_| !crate::runtime::loaded_here()) {
-            return Ok(s.clone());
-        }
+    if let Some(s) = FIRST.get().filter(|_| !crate::runtime::loaded_here()) {
+        return Ok(s.clone());
     }
     Err(missing())
 }

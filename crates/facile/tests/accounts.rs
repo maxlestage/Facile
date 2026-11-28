@@ -1080,3 +1080,28 @@ fn only_what_reads_the_visitor_is_computed_again() {
         assert_eq!(b.get(rt, "/login").body, Browser::default().get(rt, "/login").body);
     });
 }
+
+#[test]
+fn an_administrator_made_when_the_server_starts() {
+    let email = address("founder");
+    let app = app_with(
+        "registration: false",
+        &format!(
+            "  |> on_get(\"/back\" inside [auth.admin_required])\n  |> on_start(fn() = auth.create_user({{email: \"{email}\" name: \"Founder\" password: \"the first password\" admin: true}}))\n"
+        ),
+    );
+    with_app("accounts-seed", &[("app.ry", &app)], move |rt| {
+        let mut b = Browser::default();
+        assert_eq!(b.get(rt, "/register").status, 404);
+        assert_eq!(log_in(&mut b, rt, &email, "the first password").status, 303);
+        assert_eq!(b.get(rt, "/back").body, "inside");
+    });
+    // While the file of the application is read, no server has started: said, not guessed.
+    let early = "made = auth.create_user({email: \"early@example.com\" name: \"Early\" password: \"long enough\"})\n\n\
+                 fn home(req) = text(made)\n\napp(\"Essai\")\n  |> auth.accounts({hasher: :fast_for_tests})\n  |> on_get(\"/\" home)\n";
+    with_app("accounts-early", &[("app.ry", early)], |rt| {
+        let a = Browser::default().api(rt, "/");
+        assert!(a.body.contains("this needs accounts") || a.body.contains("once the server has started"), "{}", a.body);
+        assert!(!a.body.contains("early@example.com"), "{}", a.body);
+    });
+}
