@@ -201,7 +201,7 @@ struct Ids {
 }
 
 impl Ids {
-    fn next(&mut self) -> usize {
+    fn take(&mut self) -> usize {
         self.next += 1;
         self.seed.wrapping_add(self.next.wrapping_mul(0x9e37_79b9_7f4a_7c15)) as usize
     }
@@ -230,7 +230,7 @@ fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
     let keep = |name: &str| !without.iter().any(|w| w == name);
     let mut kinds = Vec::new();
     if level == Level::Strict && keep("auto_ban") {
-        kinds.push(Kind::AutoBan { id: ids.next() });
+        kinds.push(Kind::AutoBan { id: ids.take() });
     }
     if level == Level::Strict && keep("https") {
         kinds.push(Kind::Https);
@@ -248,7 +248,7 @@ fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
         kinds.push(Kind::Csrf);
     }
     if keep("rate_limit") {
-        kinds.push(Kind::RateLimit { per_minute, id: ids.next() });
+        kinds.push(Kind::RateLimit { per_minute, id: ids.take() });
     }
     if let (Some(max), true) = (body, keep("body_limit")) {
         kinds.push(Kind::BodyLimit(max));
@@ -310,7 +310,7 @@ impl Natives {
                         Some(Value::Int(n)) => (*n).clamp(1, u32::MAX as i64) as u32,
                         _ => 60,
                     };
-                    let id = ids.next();
+                    let id = ids.take();
                     push(Kind::RateLimit { per_minute: n, id })
                 }
                 "basic_auth" => {
@@ -348,7 +348,7 @@ impl Natives {
                         Some(Value::Int(n)) if n > 0 => n as u64,
                         _ => idempotency::DEFAULT_TTL,
                     };
-                    let id = ids.next();
+                    let id = ids.take();
                     push(Kind::Idempotency { id, ttl: Duration::from_secs(ttl) })
                 }
                 "shield" => {
@@ -1268,6 +1268,89 @@ mod tests {
         }
         let shard_total: usize = windows().iter().map(|w| w.lock().unwrap().keys().filter(|k| k.0 == id).count()).sum();
         assert_eq!(shard_total, 4);
+    }
+
+    #[test]
+    fn a_prefix_holds_its_path_and_what_is_below() {
+        for (path, prefix, inside) in [
+            ("/admin", "/admin", true),
+            ("/admin/", "/admin", true),
+            ("/admin/users/7", "/admin", true),
+            ("/administrators", "/admin", false),
+            ("/admin.json", "/admin", false),
+            ("/adm", "/admin", false),
+            ("/", "/admin", false),
+            ("/api/v1/x", "/api/v1", true),
+            ("/api/v10", "/api/v1", false),
+        ] {
+            assert_eq!(under(path, prefix), inside, "{path} under {prefix}");
+        }
+    }
+
+    #[test]
+    fn the_kinds_of_bodies_a_shield_lets_in() {
+        for (content_type, strict, api) in [
+            ("application/json", true, true),
+            ("Application/JSON; charset=utf-8", true, true),
+            ("application/problem+json", true, true),
+            ("application/vnd.api+JSON", true, true),
+            ("application/x-www-form-urlencoded", true, false),
+            ("multipart/form-data; boundary=x", true, false),
+            ("application/jsonx", false, false),
+            ("application/xml", false, false),
+            ("text/plain", false, false),
+            ("text/json", false, false),
+            ("json", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!(body_type_allowed(content_type, false), strict, "{content_type}");
+            assert_eq!(body_type_allowed(content_type, true), api, "{content_type}");
+        }
+    }
+
+    #[test]
+    fn twenty_refusals_in_a_minute_ban_an_address() {
+        let id = next_limiter() + (1 << 40);
+        assert!(banned(id, "1.2.3.4").is_none());
+        for _ in 0..BAN_STRIKES - 1 {
+            strike(id, "1.2.3.4");
+        }
+        assert!(banned(id, "1.2.3.4").is_none());
+        strike(id, "5.6.7.8");
+        strike(id + 1, "1.2.3.4");
+        assert!(banned(id, "1.2.3.4").is_none());
+        strike(id, "1.2.3.4");
+        let wait = banned(id, "1.2.3.4").expect("banned");
+        assert!((BAN_FOR.as_secs() - 5..=BAN_FOR.as_secs()).contains(&wait), "{wait}");
+        // The others, and the other shields, are not.
+        assert!(banned(id, "5.6.7.8").is_none() && banned(id + 1, "1.2.3.4").is_none());
+    }
+
+    #[test]
+    fn the_numbers_of_the_limits_are_the_same_on_every_worker() {
+        let numbers = |seed| {
+            let mut ids = Ids { seed, next: 0 };
+            [ids.take(), ids.take(), ids.take()]
+        };
+        assert_eq!(numbers(7), numbers(7));
+        assert_ne!(numbers(7), numbers(8));
+        let n = numbers(7);
+        assert!(n[0] != n[1] && n[1] != n[2] && n[0] != n[2]);
+    }
+
+    #[test]
+    fn security_headers_are_whole_lines() {
+        let lines = |csp, level, production| String::from_utf8(security_headers(csp, level, production)).unwrap();
+        let recommended = lines(DEFAULT_CSP, Level::Recommended, false);
+        assert!(recommended.starts_with("content-security-policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"));
+        assert!(recommended.ends_with("cross-origin-opener-policy: same-origin\r\n") && !recommended.contains("strict-transport-security"));
+        assert!(
+            lines(DEFAULT_CSP, Level::Recommended, true).ends_with("strict-transport-security: max-age=31536000; includeSubDomains\r\n")
+        );
+        assert!(lines(STRICT_CSP, Level::Strict, false).contains("cross-origin-embedder-policy: require-corp\r\n"));
+        assert!(lines(API_CSP, Level::Api, false).contains("cache-control: no-store\r\n"));
+        // A policy that would start another header is left out, not written.
+        assert!(!lines("x\r\nset-cookie: a=b", Level::Recommended, false).contains("set-cookie"));
     }
 
     #[test]

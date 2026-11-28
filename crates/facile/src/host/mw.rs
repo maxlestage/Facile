@@ -206,14 +206,16 @@ fn shield(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             }
             ("log", Value::Bool(_)) => {}
             ("log", _) => return wrong("`log` is `true` or `false`".into(), "`log` vaut `true` ou `false`".into()),
-            (other, _) => return wrong(
-                format!(
+            (other, _) => {
+                return wrong(
+                    format!(
                     "`{other}` is not an option of the shield: it takes `preset`, `without`, `rate_limit`, `body_limit`, `csp` and `log`"
                 ),
-                format!(
+                    format!(
                     "`{other}` n'est pas une option du bouclier : il prend `preset`, `without`, `rate_limit`, `body_limit`, `csp` et `log`"
                 ),
-            ),
+                )
+            }
         }
     }
     Ok(native("shield", vec![("options", a[0].clone())]))

@@ -743,6 +743,51 @@ impl Service for Runtime {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_port_is_the_option_then_the_environment_then_the_setting() {
+        use super::choose_port;
+        assert_eq!(choose_port(None, None, None), 3000);
+        assert_eq!(choose_port(None, None, Some(8080)), 8080);
+        assert_eq!(choose_port(None, Some("5000"), Some(8080)), 5000);
+        assert_eq!(choose_port(Some(4000), Some("5000"), Some(8080)), 4000);
+        // A `PORT` that is not a port says nothing.
+        assert_eq!(choose_port(None, Some("beaucoup"), Some(8080)), 8080);
+        assert_eq!(choose_port(None, Some(""), None), 3000);
+        assert_eq!(choose_port(None, Some(" 5000 "), None), 5000);
+    }
+
+    #[test]
+    fn env_files() {
+        let text = "# The settings of this machine.\n\
+            PORT=8080\n\
+            \n\
+            export SITE_NAME=\"Ma boutique\" # shown in the title\n\
+            \texport   TOKEN='abc # not a comment'\n\
+            VIDE=\n\
+            URL=postgres://ada:secret@localhost/app?sslmode=require#frag\n\
+            PHRASE = deux mots   # a comment\n\
+            LIGNES=\"un\\ndeux \\\"cité\\\" \\\\\"\n\
+            sans signe egal\n\
+            =sans nom\n\
+            1CHIFFRE=x\n\
+            NOM-AVEC-TIRET=x\n\
+            PORT=9090\n";
+        let pairs: Vec<(String, String)> = super::parse_env(text);
+        let expected = [
+            ("PORT", "8080"),
+            ("SITE_NAME", "Ma boutique"),
+            ("TOKEN", "abc # not a comment"),
+            ("VIDE", ""),
+            ("URL", "postgres://ada:secret@localhost/app?sslmode=require#frag"),
+            ("PHRASE", "deux mots"),
+            ("LIGNES", "un\ndeux \"cité\" \\"),
+            ("PORT", "9090"),
+        ];
+        assert_eq!(pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), expected);
+        assert!(super::parse_env("").is_empty());
+        assert!(super::load_env_file(std::path::Path::new("/nulle/part")).is_empty());
+    }
+
+    #[test]
     fn request_ids_in_hexadecimal() {
         for x in [0, 1, 0xab, 0x0123_4567_89ab_cdef, u64::MAX, 1 << 63, 0xf00d] {
             assert_eq!(super::hex16(x), format!("{x:016x}").as_bytes());

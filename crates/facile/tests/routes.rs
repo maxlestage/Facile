@@ -189,6 +189,12 @@ fn a_group_behind_a_password() {
         // A path that only starts with the same letters is not in the group.
         assert_eq!(get(rt, "/administrateurs").body, "ok");
         assert_eq!(get(rt, "/").body, "ok");
+        // A route of a group keeps its own middlewares under the prefix.
+        assert_eq!(get(rt, "/club").body, "ok");
+        assert_eq!(get(rt, "/club/salon").status, 401);
+        let a = send(rt, "GET", "/club/salon", &[ADA], "");
+        assert_eq!((a.status, a.header("x-signe")), (200, Some("oui")));
+        assert_eq!(get(rt, "/club").header("x-signe"), None);
         // A token for an API, with its own CORS.
         let a = get(rt, "/api");
         assert_eq!((a.status, a.header("www-authenticate")), (401, Some("Bearer")));
@@ -368,13 +374,9 @@ fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-/// `GET path` on a server of this machine, waiting for it to listen: the status and the body.
-fn fetch(port: u16, path: &str) -> Option<(u16, String)> {
-    fetch_with(port, path, "")
-}
-
-/// Like `fetch`, with more header lines (each ended by `\r\n`).
-fn fetch_with(port: u16, path: &str, headers: &str) -> Option<(u16, String)> {
+/// `GET path` on a server of this machine, waiting for it to listen: the
+/// status and the body. `headers` are more header lines, each ended by `\r\n`.
+fn fetch(port: u16, path: &str, headers: &str) -> Option<(u16, String)> {
     let until = Instant::now() + Duration::from_secs(20);
     loop {
         if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
@@ -401,7 +403,7 @@ fn served_with(dir: &Path, args: &[&str], env: &[(&str, &str)], port: u16, heade
     let mut c = facile(dir);
     c.arg("serve").args(args).envs(env.iter().copied()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = c.spawn().unwrap();
-    let answer = fetch_with(port, "/", headers);
+    let answer = fetch(port, "/", headers);
     // SIGTERM: the server stops by itself, and what it printed is whole.
     unsafe { kill(child.id() as i32, 15) };
     let mut printed = String::new();
@@ -476,7 +478,8 @@ fn a_quiet_application_prints_nothing() {
 /// a minute for each, with `client_ip` set as given (or not at all).
 fn address_app(name: &str, client_ip: Option<&str>) -> PathBuf {
     let setting = client_ip.map(|c| format!(" |> settings({{client_ip: {c}}})")).unwrap_or_default();
-    let app = format!("fn adresse(req) = req.ip()\n\napp(\"Adresses\") |> on_get(\"/\" adresse) |> middleware(mw.rate_limit(2)){setting}\n");
+    let app =
+        format!("fn adresse(req) = req.ip()\n\napp(\"Adresses\") |> on_get(\"/\" adresse) |> middleware(mw.rate_limit(2)){setting}\n");
     folder(&format!("address-{name}"), &[("app.ry", &app)])
 }
 
@@ -540,11 +543,9 @@ fn the_address_a_proxy_gives() {
         });
     }
     // A header with one address, set by the platform.
-    for (name, setting, header) in [
-        ("cloudflare", ":cloudflare", "cf-connecting-ip"),
-        ("fly", ":fly", "fly-client-ip"),
-        ("real-ip", "\"X-Real-IP\"", "x-real-ip"),
-    ] {
+    for (name, setting, header) in
+        [("cloudflare", ":cloudflare", "cf-connecting-ip"), ("fly", ":fly", "fly-client-ip"), ("real-ip", "\"X-Real-IP\"", "x-real-ip")]
+    {
         with_folder(address_app(name, Some(setting)), move |rt| {
             let proxy = "10.1.2.3";
             assert_eq!(seen(rt, proxy, &[(header, "203.0.113.1"), ("x-forwarded-for", "6.6.6.6")]), (200, "203.0.113.1".into()));

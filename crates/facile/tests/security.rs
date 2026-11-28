@@ -139,7 +139,10 @@ fn the_strict_shield() {
         assert_eq!(send(rt, "GET", "/", &[("user-agent", "${jndi:ldap://x/a}")], "").status, 403);
         assert_eq!(send(rt, "GET", "/", &[("x-api-version", "1 UNION SELECT 2")], "").status, 403);
         assert_eq!(send(rt, "GET", "/", &[("cookie", "note=<script>"), ("authorization", "Bearer ../x")], "").status, 200);
-        assert_eq!(send(rt, "GET", "/", &[("user-agent", "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0")], "").status, 200);
+        assert_eq!(
+            send(rt, "GET", "/", &[("user-agent", "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0")], "").status,
+            200
+        );
         assert_eq!(get(rt, "/?q=1%27%20UNION%20SELECT%20x").status, 403);
         assert_eq!(get(rt, "/.env").status, 404);
         // Forms sent by another site.
@@ -214,7 +217,10 @@ fn the_shield_of_an_api() {
     with_app("shield/api.ry", |rt| {
         let a = get(rt, "/");
         assert_eq!((a.status, a.body.as_str()), (200, "{\"ok\":true}"));
-        assert_eq!(a.header("content-security-policy"), Some("default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"));
+        assert_eq!(
+            a.header("content-security-policy"),
+            Some("default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        );
         assert_eq!(a.header("cache-control"), Some("no-store"));
         assert_eq!(a.header("referrer-policy"), Some("no-referrer"));
         assert_eq!(a.header("x-frame-options"), Some("DENY"));
@@ -261,6 +267,15 @@ fn the_shield_changed_by_its_options() {
              shield: rate_limit refused GET / (429) from 203.0.113.3\n"
         );
     });
+}
+
+#[test]
+fn limits_are_counted_by_all_the_workers() {
+    // Two workers of the same application, three requests a minute for an
+    // address: the fourth is refused, whichever worker it reaches.
+    let visit = |rt: &mut Runtime| from(rt, "203.0.113.40", "GET", "/", &[], "").status;
+    with_app("shield/options.ry", move |rt| assert_eq!((visit(rt), visit(rt)), (200, 200)));
+    with_app("shield/options.ry", move |rt| assert_eq!((visit(rt), visit(rt)), (200, 429)));
 }
 
 // ----- mw.idempotency ----------------------------------------------------
