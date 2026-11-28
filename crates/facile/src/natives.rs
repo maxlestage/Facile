@@ -126,6 +126,11 @@ pub struct Natives {
     list: Vec<Native>,
     /// The headers that every response gets, written once.
     static_headers: Vec<u8>,
+    /// The same without the Content-Security-Policy, for the responses that
+    /// carry their own (see [`Natives::write_head`]).
+    plain_headers: Vec<u8>,
+    /// The policies the middlewares write, read back from their lines.
+    policies: Vec<Policy>,
     pub compress: bool,
     pub logger: bool,
     pub request_id: bool,
@@ -144,6 +149,31 @@ pub struct Natives {
     pub ip: IpSource,
     /// The request `mw.idempotency` let through, until its response is known.
     pending: RefCell<Option<idempotency::Pending>>,
+}
+
+/// The Content-Security-Policy one of the middlewares writes
+/// (`mw.security_headers`, `mw.shield`, `mw.headers`): a response can add
+/// sources to it, for itself.
+struct Policy {
+    /// The number of the middleware in the list.
+    native: usize,
+    csp: String,
+    /// The other lines of that middleware.
+    rest: Vec<u8>,
+}
+
+/// The policy among lines of headers, and the lines without it.
+fn split_policy(lines: &[u8]) -> Option<(String, Vec<u8>)> {
+    let text = std::str::from_utf8(lines).ok()?;
+    let mut csp = None;
+    let mut rest = Vec::with_capacity(lines.len());
+    for line in text.split_inclusive("\r\n") {
+        match line.strip_prefix("content-security-policy: ") {
+            Some(value) if csp.is_none() => csp = Some(value.trim_end().to_string()),
+            _ => rest.extend_from_slice(line.as_bytes()),
+        }
+    }
+    Some((csp?, rest))
 }
 
 const DEFAULT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self'; media-src 'self' blob: https:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
@@ -360,7 +390,7 @@ impl Natives {
             }
         }
         let mut n = Natives { list, ..Natives::default() };
-        for x in &n.list {
+        for (i, x) in n.list.iter().enumerate() {
             let global = x.scope.is_empty() && x.route.is_none();
             n.by_route |= x.route.is_some();
             match &x.kind {
@@ -369,12 +399,21 @@ impl Natives {
                 Kind::RequestId => n.request_id = true,
                 Kind::Timing => n.timing = true,
                 Kind::StrictCookies => n.strict_cookies = true,
-                Kind::Headers(lines) if global => n.static_headers.extend_from_slice(lines),
+                Kind::Headers(lines) => {
+                    let policy = split_policy(lines);
+                    if global {
+                        n.static_headers.extend_from_slice(lines);
+                        n.plain_headers.extend_from_slice(policy.as_ref().map_or(lines, |(_, rest)| rest));
+                    }
+                    if let Some((csp, rest)) = policy {
+                        n.policies.push(Policy { native: i, csp, rest });
+                    }
+                }
                 Kind::Cors { origins, .. } if global && origins.len() == 1 && origins[0] == "*" => {
                     n.static_headers.extend_from_slice(b"access-control-allow-origin: *\r\n");
+                    n.plain_headers.extend_from_slice(b"access-control-allow-origin: *\r\n");
                     n.checks = true;
                 }
-                Kind::Headers(_) => {}
                 Kind::Idempotency { .. } | Kind::AutoBan { .. } => {
                     n.checks = true;
                     n.after = true;
@@ -526,10 +565,53 @@ impl Natives {
         }
     }
 
-    /// Headers that depend on the request or on the path (written on each response).
-    pub fn dynamic_headers(&self, req: &Request, route: Option<usize>, out: &mut Vec<u8>) {
+    /// Writes the status line and the headers of `resp`, then the headers
+    /// every response gets. A response that carries its own
+    /// Content-Security-Policy keeps it, in place of the middlewares'; a
+    /// response that names sources for its policy (a page with inline code:
+    /// [`crate::csp::ADD`]) gets the policy with these sources, for itself
+    /// only. True then: the policy of this response is written, and
+    /// [`Natives::dynamic_headers`] must not write another.
+    #[inline]
+    pub fn write_head(&self, path: &str, route: Option<usize>, resp: &Response, out: &mut Vec<u8>) -> bool {
+        if resp.headers.iter().any(|(k, _)| k == crate::csp::ADD || k == crate::csp::POLICY) {
+            return self.write_head_with_policy(path, route, resp, out);
+        }
+        resp.write_head(out);
+        out.extend_from_slice(&self.static_headers);
+        false
+    }
+
+    fn write_head_with_policy(&self, path: &str, route: Option<usize>, resp: &Response, out: &mut Vec<u8>) -> bool {
+        use crate::csp::{merged, ADD, POLICY};
+        let additions = resp.header(ADD);
+        let mut bare = Response { status: resp.status, headers: Vec::with_capacity(resp.headers.len()), body: crate::http::Body::Empty };
+        let mut own = false;
+        for (k, v) in &resp.headers {
+            if k == POLICY {
+                own = true;
+                bare.headers.push((k.clone(), merged(v, additions).into_owned().into()));
+            } else if k != ADD {
+                bare.headers.push((k.clone(), v.clone()));
+            }
+        }
+        bare.write_head(out);
+        if !own {
+            for p in &self.policies {
+                if self.list[p.native].applies(path, route) {
+                    header_line(out, POLICY, &merged(&p.csp, additions));
+                }
+            }
+        }
+        out.extend_from_slice(&self.plain_headers);
+        true
+    }
+
+    /// Headers that depend on the request or on the path (written on each
+    /// response). `own_policy`: the response has its Content-Security-Policy already.
+    pub fn dynamic_headers(&self, req: &Request, route: Option<usize>, own_policy: bool, out: &mut Vec<u8>) {
         let path = req.path();
-        for n in &self.list {
+        for (i, n) in self.list.iter().enumerate() {
             if !n.applies(path, route) {
                 continue;
             }
@@ -542,6 +624,10 @@ impl Natives {
                             out.extend_from_slice(b"access-control-allow-credentials: true\r\n");
                         }
                     }
+                }
+                // Its policy is written already, with what the response adds to it.
+                Kind::Headers(lines) if !global && own_policy => {
+                    out.extend_from_slice(self.policies.iter().find(|p| p.native == i).map_or(lines, |p| &p.rest))
                 }
                 Kind::Headers(lines) if !global => out.extend_from_slice(lines),
                 _ => {}

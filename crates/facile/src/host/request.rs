@@ -45,7 +45,9 @@ pub fn with_request<R>(req: &Request, ip: IpSource, f: impl FnOnce() -> R) -> R 
     out
 }
 
-fn current<R>(f: &str, span: Span, g: impl FnOnce(&Request) -> R) -> Fallible<R> {
+/// Gives `g` the request being answered, and marks the response as one
+/// that depends on more than its path and query.
+pub(crate) fn current<R>(f: &str, span: Span, g: impl FnOnce(&Request) -> R) -> Fallible<R> {
     util::mark_impure();
     let p = CURRENT.with(|c| c.get());
     if p.is_null() {

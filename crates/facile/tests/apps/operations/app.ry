@@ -1,0 +1,76 @@
+# Operations and pages: tests/operations.rs and tests/pages.rs run it.
+
+tasks = model("tasks" {
+  title: field(:text {required: true min: 2 max: 120})
+  done: field(:bool {default: false})
+  priority: field(:int {min: 1 max: 5})
+  kind: field(:text {one_of: ["home" "work"]})
+  mail: field(:text {email: true unique: true})
+})
+
+fn home(req) = page({title: "Home" lang: "en" theme: true transitions: true prefetch: :hover} [
+  section({class: "hero"} [h1("Tasks") a({class: "button" href: "/next"} ["Next"])])
+])
+
+fn plain(req) = page({title: "Plain"}, [h1("Plain")])
+fn dark(req) = page({title: "Dark" theme: :dark} [h1("Dark")])
+fn sepia(req) = page({title: "Sepia" theme: "sepia"} [h1("Sepia")])
+fn next_page(req) = page({title: "Next" prerender: :visible noindex: true nofollow: true} [h1("Next")])
+fn press(req) = page({title: "Press" prefetch: :press pwa: false} [h1("Press")])
+fn inline(req) = page({title: "Inline" pwa: false head: [raw("<script>window.answer = 42</script>") meta({name: "author" content: "Ada"})]} [h1("Inline")])
+
+fn fonts(req) = page({title: "Fonts" pwa: false css: ["https://fonts.example/css"]} [h1("Fonts")])
+  |> with_csp("style-src https://fonts.example; font-src https://fonts.example")
+  |> with_csp("font-src https://fonts.example https://more.example")
+
+fn own(req) = page({title: "Own" prefetch: :hover pwa: false} [h1("Own")]) |> with_header("content-security-policy" "default-src 'none'")
+fn never(req) = page({title: "Never" prefetch: :never} [h1("Never")])
+fn wrong(req) = "text" |> with_csp("script https://cdn.example")
+fn framed(req) = "framed" |> with_csp("frame-ancestors https://partner.example")
+
+fn numbers(req) = {tasks: db.count(tasks)}
+fn user(req) = {id: req.params.id}
+fn file(req) = req.params.path
+fn boom(req) = 1 // 0
+fn kill(req) = db.sql("SELECT pg_terminate_backend(pg_backend_pid())")
+fn search(req) = db.all(tasks)
+
+app("Tasks")
+  |> resource("/api/tasks" tasks)
+  |> assets("/static" "public")
+  |> on_get("/" home)
+  |> on_get("/plain" plain)
+  |> on_get("/dark" dark)
+  |> on_get("/sepia" sepia)
+  |> on_get("/next" next_page)
+  |> on_get("/press" press)
+  |> on_get("/inline" inline)
+  |> on_get("/fonts" fonts)
+  |> on_get("/own" own)
+  |> on_get("/never" never)
+  |> on_get("/wrong" wrong)
+  |> on_get("/framed" framed)
+  |> on_get("/stats" numbers)
+  |> on_get("/users/:id" user)
+  |> on_get("/files/*path" file)
+  |> on_get("/boom" boom)
+  |> on_get("/kill" kill)
+  |> on_get("/search" search)
+  |> route(:any "/anything" numbers)
+  |> describe(:get "/stats" {summary: "Statistics" tags: ["stats"] responses: {"200": "How many tasks"}})
+  |> describe(:get "/search" {
+    summary: "Search the tasks"
+    description: "Every task that holds the words."
+    tags: :tasks
+    query: {q: "The words to search"}
+    returns: [tasks]
+    deprecated: true
+  })
+  |> describe(:get "/users/:id" "A user")
+  |> describe(:get "/boom" {hidden: true})
+  |> describe(:delete "/api/tasks/:id" {summary: "Forget a task"})
+  |> health()
+  |> metrics()
+  |> api_docs("Tasks API" {version: "2.0.0" description: "The tasks, as JSON."})
+  |> pwa({name: "My tasks" short_name: "Tasks" description: "Tasks, offline too." theme_color: "#6d4aff" background_color: "#0b0b12" display: :standalone categories: ["productivity"] precache: ["/static/site.css"] network_only: ["/stats"]})
+  |> middleware(mw.shield())

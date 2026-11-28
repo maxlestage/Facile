@@ -172,7 +172,7 @@ fn main() -> ExitCode {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{app, chain, mw, page, request, respond};
+    use facile::host::{app, chain, mw, ops, page, request, respond};
     use facile_core::{effects, evaluate, markdown, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -196,6 +196,7 @@ fn reference() -> String {
     };
     let all = |l: &'static [Builtin]| l.iter().collect::<Vec<_>>();
     section(&mut out, "Application", &all(app::APP), "");
+    section(&mut out, if fr { "Exploitation" } else { "Operations" }, &all(ops::OPS), "");
     section(&mut out, if fr { "Requête" } else { "Request" }, &request::ACCESSORS.iter().collect::<Vec<_>>(), "");
     section(&mut out, if fr { "Réponses" } else { "Responses" }, &all(respond::RESPOND), "");
     section(&mut out, "Middlewares", &[&chain::NEXT], "");
@@ -294,7 +295,7 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
             eprintln!("facile: {e}");
             std::process::exit(1);
         }
-        Box::new(rt)
+        rt.into_service()
     })
     .map_err(|e| tr(&format!("cannot listen on port {port}: {e}"), &format!("impossible d'écouter sur le port {port} : {e}")))
 }

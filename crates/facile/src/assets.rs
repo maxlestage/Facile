@@ -9,14 +9,42 @@ const ICON: &[u8] = include_bytes!("../assets/icon.svg");
 /// (`scripts/build-wasm.sh` builds it from `crates/facile-client`).
 const WASM: &[u8] = include_bytes!("../assets/facile.wasm");
 
+/// The built-in theme of the pages (`page({theme: true})`).
+const THEME: &[u8] = include_bytes!("../assets/theme.css");
+/// The icons of installable applications that give none (`scripts/build-icons.py` draws them).
+const ICON_192: &[u8] = include_bytes!("../assets/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../assets/icon-512.png");
+const ICON_MASKABLE: &[u8] = include_bytes!("../assets/icon-maskable-512.png");
+const ICON_APPLE: &[u8] = include_bytes!("../assets/apple-touch-icon.png");
+
+/// The theme's address: its name changes with its content, so browsers keep
+/// it for a year and still get the next one at once.
+pub fn theme_url() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(THEME);
+        format!("/_facile/theme.{}.css", digest.iter().take(5).map(|b| format!("{b:02x}")).collect::<String>())
+    })
+}
+
 /// `(name, content, Cache-Control)` of a file of Facile.
 pub fn find(name: &str) -> Option<(&'static str, &'static [u8], &'static str)> {
     let short = "public, max-age=3600";
+    let day = "public, max-age=86400";
     Some(match name {
         "facile.js" => ("facile.js", JS, short),
         "facile.css" => ("facile.css", CSS, short),
-        "icon.svg" => ("icon.svg", ICON, "public, max-age=86400"),
+        "icon.svg" => ("icon.svg", ICON, day),
         "facile.wasm" => ("facile.wasm", WASM, short),
+        "theme.css" => ("theme.css", THEME, short),
+        "icon-192.png" => ("icon-192.png", ICON_192, day),
+        "icon-512.png" => ("icon-512.png", ICON_512, day),
+        "icon-maskable-512.png" => ("icon-maskable-512.png", ICON_MASKABLE, day),
+        "apple-touch-icon.png" => ("apple-touch-icon.png", ICON_APPLE, day),
+        n if theme_url().strip_prefix("/_facile/") == Some(n) => {
+            (&theme_url()["/_facile/".len()..], THEME, "public, max-age=31536000, immutable")
+        }
         _ => return None,
     })
 }

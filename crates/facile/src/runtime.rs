@@ -125,6 +125,8 @@ struct Cached {
     head: Vec<u8>,
     body: Rc<[u8]>,
     gz: Option<Rc<[u8]>>,
+    /// Its Content-Security-Policy is in `head` (a page with inline code).
+    own_policy: bool,
 }
 
 const CACHE_MAX_ENTRIES: usize = 8192;
@@ -262,6 +264,24 @@ pub struct Runtime {
     pub routes: Vec<(String, String)>,
     on_start: Vec<Value>,
     models: Vec<Value>,
+    /// With `metrics(app)`: every request is counted, but those of this path.
+    metrics: Option<Box<str>>,
+    /// The response being written has its Content-Security-Policy already
+    /// (see [`Natives::write_head`]): told to `finish`, which forgets it.
+    own_policy: bool,
+}
+
+/// A runtime whose requests are counted (`metrics(app)`).
+struct Counted(Runtime);
+
+impl Service for Counted {
+    fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
+        self.0.handle_counted(req, out)
+    }
+
+    fn after_turn(&mut self) {
+        self.0.after_turn()
+    }
 }
 
 /// Why an application could not be loaded (its messages were already shown).
@@ -339,6 +359,16 @@ impl Runtime {
             routes.push((method.clone(), path));
             router.add(&method, pattern, Entry { handler, middlewares: mws.into() });
         }
+        // What `health`, `metrics`, `api_docs` and `pwa` serve, and what pages read.
+        let operations = crate::ops::prepare(&value).map_err(LoadError)?;
+        for (path, handler) in &operations.routes {
+            let pattern = Pattern::parse(path).map_err(LoadError)?;
+            // A route of the application at the same path answers first.
+            if !routes.iter().any(|(m, p)| m == "GET" && p == path) {
+                routes.push(("GET".to_string(), path.clone()));
+            }
+            router.add("GET", pattern, Entry { handler: Handler::Func(Value::Builtin(handler)), middlewares: app_middlewares.clone() });
+        }
         // The same on every worker of this application, and only on them.
         let seed = entry.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let mut natives = Natives::from_values(&list("natives"), &route_natives, production, seed);
@@ -377,6 +407,8 @@ impl Runtime {
             on_error: callable("on_error"),
             on_start: list("on_start"),
             models: list("models"),
+            metrics: operations.metrics.clone(),
+            own_policy: false,
             cache_enabled: settings.cache,
             ip: settings.client_ip,
             route: None,
@@ -419,13 +451,38 @@ impl Runtime {
     /// Answers one request with an already parsed body (tests and tools).
     pub fn respond(&mut self, req: &Request) -> Vec<u8> {
         let mut out = Vec::new();
-        self.handle(req, &mut out);
+        if self.metrics.is_some() {
+            self.handle_counted(req, &mut out);
+        } else {
+            self.handle(req, &mut out);
+        }
         out
     }
 
+    /// What the engine runs for this application: the runtime itself, or,
+    /// when the application asked for metrics, the runtime behind the
+    /// counters. Decided here, once: an application without `metrics`
+    /// answers its requests exactly as before.
+    pub fn into_service(self) -> Box<dyn Service> {
+        if self.metrics.is_some() {
+            Box::new(Counted(self))
+        } else {
+            Box::new(self)
+        }
+    }
+
+    /// Answers `req` and counts it (but the requests that read the metrics).
+    fn handle_counted(&mut self, req: &Request, out: &mut Vec<u8>) {
+        if self.metrics.as_deref() == Some(req.path()) {
+            return self.handle(req, out);
+        }
+        let (request, at) = (crate::ops::Counted::start(), out.len());
+        self.handle(req, out);
+        request.end(crate::ops::status_written(&out[at..]));
+    }
+
     fn write(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
-        resp.write_head(out);
-        out.extend_from_slice(self.natives.static_headers());
+        self.own_policy = self.natives.write_head(req.path(), self.route, resp, out);
         let ct = resp.header("content-type").unwrap_or("");
         let gz = if self.natives.compress
             && req.accepts_gzip()
@@ -443,7 +500,8 @@ impl Runtime {
     /// Ends a response whose head is written: the headers that depend on the
     /// request, then the body.
     fn finish(&mut self, req: &Request, status: u16, body: &[u8], gz: Option<&[u8]>, started: Option<Instant>, out: &mut Vec<u8>) {
-        self.natives.dynamic_headers(req, self.route, out);
+        let own_policy = std::mem::take(&mut self.own_policy);
+        self.natives.dynamic_headers(req, self.route, own_policy, out);
         let body = match gz {
             Some(g) => {
                 out.extend_from_slice(b"content-encoding: gzip\r\nvary: accept-encoding\r\n");
@@ -665,6 +723,7 @@ impl Service for Runtime {
                 out.extend_from_slice(&c.head);
                 let body = c.body.clone();
                 let gz = c.gz.clone().filter(|_| self.natives.compress && req.accepts_gzip());
+                self.own_policy = c.own_policy;
                 return self.finish(req, 200, &body, gz.as_deref(), started, out);
             }
         }
@@ -714,8 +773,7 @@ impl Service for Runtime {
             && !resp.headers.iter().any(|(k, _)| k == "set-cookie");
         if keep {
             let mut head = Vec::with_capacity(256);
-            resp.write_head(&mut head);
-            head.extend_from_slice(self.natives.static_headers());
+            let own_policy = self.natives.write_head(path, self.route, &resp, &mut head);
             let ct = resp.header("content-type").unwrap_or("");
             let body: Rc<[u8]> = Rc::from(resp.body.as_slice());
             let gz = (self.natives.compress && body.len() > 1024 && http::compressible(ct)).then(|| Rc::from(http::gzip(&body)));
@@ -724,7 +782,8 @@ impl Service for Runtime {
             }
             let send_gz = gz.clone().filter(|_| req.accepts_gzip());
             out.extend_from_slice(&head);
-            self.cache.insert(req.target_bytes().into(), Cached { head, body: body.clone(), gz });
+            self.cache.insert(req.target_bytes().into(), Cached { head, body: body.clone(), gz, own_policy });
+            self.own_policy = own_policy;
             return self.finish(req, 200, &body, send_gz.as_deref(), started, out);
         }
         self.answer(req, &resp, started, out)

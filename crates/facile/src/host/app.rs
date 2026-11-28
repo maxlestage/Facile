@@ -341,6 +341,11 @@ fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
             "`client_ip` says where the client's address is read: :direct (the connection), :forwarded or :heroku (the last address of X-Forwarded-For), :cloudflare, :fly, or the name of a header holding one address (\"x-real-ip\")",
             "`client_ip` dit où lire l'adresse du client : :direct (la connexion), :forwarded ou :heroku (la dernière adresse de X-Forwarded-For), :cloudflare, :fly, ou le nom d'un en-tête qui porte une adresse (\"x-real-ip\")",
         ),
+        ("theme", Value::Bool(_) | Value::Symbol(_) | Value::Text(_)) => Ok(()),
+        ("theme", _) => wrong(
+            "`theme` is `true` (the built-in theme on every page), :light, :dark or `false`: `{theme: true}`",
+            "`theme` vaut `true` (le thème intégré sur chaque page), :light, :dark ou `false` : `{theme: true}`",
+        ),
         _ => Ok(()),
     }
 }
@@ -419,8 +424,8 @@ pub static APP: &[Builtin] = &[
         "A function called once when the server starts (to fill a database, say).",
         "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple)."),
     host!("settings", "settings(app settings)", 2, 2, settings,
-        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`.",
-        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`."),
+        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page).",
+        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page)."),
     host!("database", "database(app url)", 2, 2, database,
         "The database: `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` wins when it is set.",
         "La base de données : `memory://`, `sqlite://app.db`, `postgres://...`. `DATABASE_URL` l'emporte s'il est défini."),
