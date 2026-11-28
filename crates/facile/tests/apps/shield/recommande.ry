@@ -1,0 +1,5 @@
+# `mw.shield({preset: :recommended})`: the default one, by its name.
+
+fn ok(req) = "ok"
+
+app("Recommandé") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({preset: :recommended}))

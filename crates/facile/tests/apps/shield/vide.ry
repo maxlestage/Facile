@@ -2,4 +2,4 @@
 
 fn ok(req) = "ok"
 
-app("Vide") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({preset: :recommended}))
+app("Vide") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({}))

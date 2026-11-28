@@ -70,7 +70,7 @@ const DEFAULT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-ev
 
 #[test]
 fn the_shield_without_options_is_the_one_it_was() {
-    for app in ["shield/defaut.ry", "shield/vide.ry"] {
+    for app in ["shield/defaut.ry", "shield/vide.ry", "shield/recommande.ry"] {
         with_app(app, |rt| {
             let a = get(rt, "/");
             assert_eq!((a.status, a.body.as_str()), (200, "ok"));
