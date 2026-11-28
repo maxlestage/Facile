@@ -729,3 +729,23 @@ fn facile_env(env: &str, url: &str) -> String {
     env.lines().map(|l| if l.starts_with("NUAGE_URL=") { format!("NUAGE_URL={url}") } else { l.to_string() }).collect::<Vec<_>>().join("\n")
         + "\n"
 }
+
+/// `facile db:seed` makes the table of the accounts too: a seed may write the first users.
+#[test]
+fn a_seed_may_create_the_first_accounts() {
+    let dir = std::env::temp_dir().join(format!("facile-store-seed-accounts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = "fn first() = auth.create_user({email: \"ada@example.com\" name: \"Ada\" password: \"long enough\"})\n\n\
+               fn twice() = match auth.create_user({email: \"ada@example.com\" name: \"Ada\" password: \"long enough\"})\n  Ok(_) -> Ok(\"made twice\")\n  Err(e) -> Err(\"already there\")\nend\n\n\
+               app(\"Comptes\")\n  |> auth.accounts({secret: \"a key of at least thirty-two bytes, for the tests\" hasher: :fast_for_tests})\n  |> seed(first)\n";
+    std::fs::write(dir.join("app.ry"), app).unwrap();
+    let url = format!("sqlite://{}", dir.join("base.db").display());
+    let (ok, out) = run(facile(&["db:seed", dir.to_str().unwrap()]).env("DATABASE_URL", &url));
+    assert!(ok && out.contains("1 seed ran"), "{out}");
+    // A seed that returns `Err(...)` stops the command, with what it said.
+    std::fs::write(dir.join("app.ry"), app.replace("seed(first)", "seed(twice)")).unwrap();
+    let (ok, out) = run(facile(&["db:seed", dir.to_str().unwrap()]).env("DATABASE_URL", &url));
+    assert!(!ok && out.contains("seed 1 failed: already there"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
