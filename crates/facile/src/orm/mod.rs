@@ -240,10 +240,14 @@ fn with_db<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, String>) -> Result<R
 /// Creates the tables of the models, and adds the columns they lack.
 pub fn migrate(models: &[rythme::value::Value]) -> Result<(), String> {
     for v in models {
-        let m = model::model_of(v)?;
-        with_db(|db| db.migrate(&m))?;
+        migrate_model(&*model::model_of(v)?)?;
     }
     Ok(())
+}
+
+/// Creates the table of one model, or adds the columns it lacks.
+pub fn migrate_model(m: &Model) -> Result<(), String> {
+    with_db(|db| db.migrate(m))
 }
 
 pub fn select(m: &Model, q: &Query) -> Result<Vec<Row>, String> {

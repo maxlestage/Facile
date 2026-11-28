@@ -93,7 +93,9 @@ mod tests {
 
     #[test]
     fn base64_for_urls() {
-        for (bytes, text) in [(&b""[..], ""), (b"f", "Zg"), (b"fo", "Zm8"), (b"foo", "Zm9v"), (b"foob", "Zm9vYg"), (b"\xfb\xff\xfe", "-__-")] {
+        for (bytes, text) in
+            [(&b""[..], ""), (b"f", "Zg"), (b"fo", "Zm8"), (b"foo", "Zm9v"), (b"foob", "Zm9vYg"), (b"\xfb\xff\xfe", "-__-")]
+        {
             assert_eq!(b64url(bytes), text);
             assert_eq!(b64url_decode(text).as_deref(), Some(bytes));
         }

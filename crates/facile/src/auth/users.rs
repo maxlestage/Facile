@@ -153,13 +153,16 @@ fn table() -> Rc<Table> {
 /// Creates the table, or adds the columns it lacks. Called once when the
 /// server starts, before the workers.
 pub fn migrate() -> Result<(), String> {
-    // Models are known by their table, and the application may know
-    // `auth.users` already: forgotten before, so that the whole model is
-    // the one read, and after, so that `auth.users` is read from its own value.
-    orm::model::forget(TABLE);
-    let out = orm::migrate(&[whole_model_value()]);
-    orm::model::forget(TABLE);
-    out
+    orm::migrate_model(&table().model)
+}
+
+/// Makes `auth.users` the model known for the table `users` on this
+/// thread (relations find models by their table: `belongs_to("users")`),
+/// unless the application has a model of its own there.
+pub fn remember() {
+    if orm::model::model_named(TABLE).is_none() {
+        let _ = orm::model::model_of(&public_value());
+    }
 }
 
 fn text(c: &Cell) -> String {
@@ -205,7 +208,11 @@ fn user_of(t: &Table, row: &[Cell]) -> User {
 }
 
 fn equals(column: &str, value: Cell) -> Query {
-    Query { filters: vec![Filter::One(Cond { column: column.into(), op: Op::Eq, value, values: vec![] })], limit: Some(1), ..Query::default() }
+    Query {
+        filters: vec![Filter::One(Cond { column: column.into(), op: Op::Eq, value, values: vec![] })],
+        limit: Some(1),
+        ..Query::default()
+    }
 }
 
 /// The user of an id.
@@ -236,7 +243,8 @@ pub fn create(email: &str, name: &str, password_hash: &str, admin: bool) -> Resu
         return Err(CreateError::Taken);
     }
     let now = orm::now_iso();
-    let columns = ["email", "name", "admin", "two_factor", "password_hash", "session_version", "created_at", "updated_at"].map(String::from);
+    let columns =
+        ["email", "name", "admin", "two_factor", "password_hash", "session_version", "created_at", "updated_at"].map(String::from);
     let cells = vec![
         Cell::Text(email),
         Cell::Text(name.trim().to_string()),
@@ -354,7 +362,10 @@ mod tests {
         assert!(!debug.contains("argon2") && !debug.contains("JBSWY3DP"), "{debug}");
         // The record given to applications: seven fields, none of them secret.
         let shown = facile_core::json::to_json_text(&value(&user));
-        assert!(shown.starts_with("{\"id\":1,\"email\":\"ada@example.com\",\"name\":\"Ada\",\"admin\":false,\"two_factor\":true,"), "{shown}");
+        assert!(
+            shown.starts_with("{\"id\":1,\"email\":\"ada@example.com\",\"name\":\"Ada\",\"admin\":false,\"two_factor\":true,"),
+            "{shown}"
+        );
         assert!(!shown.contains("argon2") && !shown.contains("JBSWY3DP") && !shown.contains("session_version"), "{shown}");
     }
 }

@@ -65,7 +65,9 @@ fn check(options: &Record, span: Span) -> Fallible<()> {
                 if !local_path(v) {
                     return wrong(
                         format!("`home` is the page shown after logging in, a path of the site (`{{home: \"/dashboard\"}}`), not {short}"),
-                        format!("`home` est la page montrée après la connexion, un chemin du site (`{{home: \"/dashboard\"}}`), pas {short}"),
+                        format!(
+                            "`home` est la page montrée après la connexion, un chemin du site (`{{home: \"/dashboard\"}}`), pas {short}"
+                        ),
                     );
                 }
                 true
@@ -92,7 +94,11 @@ fn check(options: &Record, span: Span) -> Fallible<()> {
                     one => vec![one],
                 };
                 if !keys.iter().all(|k| matches!(k, Value::Text(s) if s.len() >= MIN_KEY_BYTES)) {
-                    return Err(error("auth.accounts", crate::session::too_short(&tr("each key of `previous_secret`", "chaque clé de `previous_secret`")), span));
+                    return Err(error(
+                        "auth.accounts",
+                        crate::session::too_short(&tr("each key of `previous_secret`", "chaque clé de `previous_secret`")),
+                        span,
+                    ));
                 }
                 true
             }
@@ -122,7 +128,9 @@ fn check(options: &Record, span: Span) -> Fallible<()> {
             }
             "throttle" => {
                 let ok = match v {
-                    Value::Record(t) => t.iter().all(|(k, n)| matches!(&**k, "attempts" | "minutes") && matches!(n, Value::Int(n) if *n > 0)),
+                    Value::Record(t) => {
+                        t.iter().all(|(k, n)| matches!(&**k, "attempts" | "minutes") && matches!(n, Value::Int(n) if *n > 0))
+                    }
                     _ => false,
                 };
                 if !ok {
@@ -184,7 +192,10 @@ fn accounts(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     if app.get("accounts").is_some() {
         return Err(error(
             "accounts",
-            tr("this application has accounts already: call `auth.accounts` once", "cette application a déjà des comptes : appelez `auth.accounts` une seule fois"),
+            tr(
+                "this application has accounts already: call `auth.accounts` once",
+                "cette application a déjà des comptes : appelez `auth.accounts` une seule fois",
+            ),
             span,
         ));
     }
@@ -221,7 +232,11 @@ fn accounts(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     };
     for (method, path, handler, summary) in pages {
         // Pages for people: left out of the API documentation.
-        let doc = util::record(vec![("summary", Value::text(summary)), ("tags", Value::list(vec![Value::text("auth")])), ("hidden", Value::Bool(true))]);
+        let doc = util::record(vec![
+            ("summary", Value::text(summary)),
+            ("tags", Value::list(vec![Value::text("auth")])),
+            ("hidden", Value::Bool(true)),
+        ]);
         routes = routes.push(util::record(vec![
             ("method", util::sym(method)),
             ("path", Value::text(&format!("{prefix}{path}"))),

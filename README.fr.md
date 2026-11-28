@@ -52,6 +52,7 @@ chaque requête.
 | 🏝️ **Front en WebAssembly** | Les composants s'écrivent en Rythme (`init`, `update`, `view`, effets) et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; seule la partie qui change est réécrite. |
 | 🔎 **Pages et SEO** | `page({...})` écrit tout le `<head>` : titre, description, canonique, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` rend la documentation, avec le code Rythme coloré. |
 | 📈 **Exploitation** | `health()`, `metrics()` (Prometheus) et `api_docs()` (OpenAPI 3.1 et Swagger UI, à partir de vos routes et de vos modèles) tiennent chacun en une ligne ; `pwa()` rend l'application installable et utilisable hors ligne ; les pages ont un thème intégré, des transitions et le préchargement, sous une Content-Security-Policy qui autorise exactement ce qu'elles écrivent. |
+| 🔑 **Sessions et comptes** | `req.session()` garde un enregistrement dans un cookie signé. `auth.accounts()` ajoute les pages d'inscription, de connexion, de mot de passe oublié et de codes à deux facteurs, `req.user()`, `auth.login_required` et `auth.admin_required` : Argon2id, échecs comptés, liens signés à usage unique, secrets chiffrés dans la base. |
 | 🛡️ **Sûr par défaut** | Requêtes SQL paramétrées, textes échappés, en-têtes vérifiés, contrebande de requêtes refusée, limites de taille et de temps, cookies `HttpOnly`/`SameSite`. |
 | 🚀 **Prêt à déployer** | `facile new` crée un Dockerfile, `heroku.yml`, `app.json` et une CI GitHub Actions. |
 
@@ -72,7 +73,7 @@ cd mon-app && facile dev
 | `facile routes` | liste les routes |
 | `facile reference` | toutes les fonctions de Facile, en Markdown |
 
-La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
+La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [authentification](site/docs/fr/authentication.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [référence](site/docs/fr/reference.md).
 
 ## Performances
 

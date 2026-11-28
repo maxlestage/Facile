@@ -526,6 +526,35 @@ fn guard(f: &str, span: Span) -> Fallible<(Arc<State>, Seen, Option<User>)> {
     Ok((state, s, user))
 }
 
+fn admins_only(state: &State, s: &Seen) -> Response {
+    if s.wants_html {
+        let t = pages::texts(&state.config.lang);
+        return page(403, pages::message(&state.config, t.admins_only, t.admins_only_text));
+    }
+    let mut r = respond::error_response(403, "administrators only", "réservé aux administrateurs");
+    r.set_header("cache-control", "no-store");
+    r
+}
+
+/// For a handler written in Rust: the user who is logged in, or the
+/// response to give instead (the login page, or `401` for a program).
+pub fn require_login(f: &str, span: Span) -> Fallible<Result<User, Value>> {
+    let (state, s, user) = guard(f, span)?;
+    Ok(user.ok_or_else(|| respond::to_value(&to_login(&state, &s))))
+}
+
+/// For a handler written in Rust: the administrator who is logged in, or
+/// the response to give instead (`403` for another user, the login page
+/// for a visitor).
+pub fn require_admin(f: &str, span: Span) -> Fallible<Result<User, Value>> {
+    let (state, s, user) = guard(f, span)?;
+    Ok(match user {
+        Some(user) if user.admin => Ok(user),
+        Some(_) => Err(respond::to_value(&admins_only(&state, &s))),
+        None => Err(respond::to_value(&to_login(&state, &s))),
+    })
+}
+
 /// `auth.login_required`: lets the users who are logged in through.
 pub fn login_required(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let (state, s, user) = guard("auth.login_required", span)?;
@@ -541,15 +570,7 @@ pub fn admin_required(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Valu
     let (state, s, user) = guard("auth.admin_required", span)?;
     match user {
         Some(user) if user.admin => next(it, a, span),
-        Some(_) if s.wants_html => {
-            let t = pages::texts(&state.config.lang);
-            done(page(403, pages::message(&state.config, t.admins_only, t.admins_only_text)))
-        }
-        Some(_) => {
-            let mut r = respond::error_response(403, "administrators only", "réservé aux administrateurs");
-            r.set_header("cache-control", "no-store");
-            done(r)
-        }
+        Some(_) => done(admins_only(&state, &s)),
         None if state.config.open_to_visitors(&s.path) => next(it, a, span),
         None => done(to_login(&state, &s)),
     }
@@ -580,7 +601,10 @@ mod tests {
     #[test]
     fn the_fields_of_a_form() {
         let f = fields_of(crate::http::parse_query("email=Ada%40Example.com&password=a+b%26c&next=%2Fx&other=1&code=123+456"));
-        assert_eq!((f.email.as_str(), f.password.as_str(), f.next.as_str(), f.code.as_str()), ("Ada@Example.com", "a b&c", "/x", "123 456"));
+        assert_eq!(
+            (f.email.as_str(), f.password.as_str(), f.next.as_str(), f.code.as_str()),
+            ("Ada@Example.com", "a b&c", "/x", "123 456")
+        );
         assert!(f.name.is_empty() && f.token.is_empty());
     }
 }

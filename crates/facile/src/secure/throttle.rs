@@ -22,8 +22,11 @@ struct Entry {
     until: Instant,
 }
 
-fn shards() -> &'static [Mutex<HashMap<[u8; 32], Entry>>] {
-    static S: OnceLock<Vec<Mutex<HashMap<[u8; 32], Entry>>>> = OnceLock::new();
+/// The failures of the keys whose digest starts with the same byte.
+type Shard = Mutex<HashMap<[u8; 32], Entry>>;
+
+fn shards() -> &'static [Shard] {
+    static S: OnceLock<Vec<Shard>> = OnceLock::new();
     S.get_or_init(|| (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect())
 }
 

@@ -33,6 +33,8 @@ end
 
 `req.body()` gives the body as text. JSON is read straight into Rythme values: objects become records, `null` becomes `None`.
 
+`req.session()` is the visitor's session, a record kept in a signed cookie, and `req.user()` the user who is logged in, once the application has accounts: see [Authentication](/en/docs/authentication).
+
 `req.ip()` is the address of the connection. Behind a proxy that is the proxy's address: name the proxy with `settings(app {client_ip: :heroku})` (or `:forwarded`, `:cloudflare`, `:fly`) and `req.ip()` is the visitor's, read from the header that proxy sets. On Heroku this is done for you. See [Security](/en/docs/security).
 
 ## What a handler returns
@@ -89,6 +91,7 @@ json(products)
 | a file | `send_file(path)` |
 | a download | `send_file(path {download: "name.pdf"})` |
 | a header, a cookie | `with_header(res name value)`, `with_cookie(res name value options)` |
+| a session | `with_session(res {cart: [1 2]})`, `clear_session(res)` (see [Authentication](/en/docs/authentication)) |
 
 | Redirection | Status | Use it |
 |---|---|---|
@@ -102,7 +105,7 @@ json(products)
 
 Rythme is **purely functional**: a function always gives the same result for the same arguments. Facile builds on it: when the response to a `GET` read nothing but its path and its query — no header, no cookie, no database, no clock, no file — it is kept and given again as it is to the next requests, in tens of nanoseconds.
 
-Nothing to declare: Facile watches what the handler reads. As soon as it calls `req.header`, `db.all`, `now()`, `random()`, `uuid()`, `read` (a file or a web address, as in REBOL), `read_file`, `http_get`..., its response is not kept. To do without it entirely:
+Nothing to declare: Facile watches what the handler reads. As soon as it calls `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (a file or a web address, as in REBOL), `read_file`, `http_get`..., its response is not kept. To do without it entirely:
 
 ```rythme
 app("Site") |> settings({cache: false})

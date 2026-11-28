@@ -22,10 +22,11 @@ The new application holds `heroku.yml` and `app.json`:
 ```sh
 heroku create my-app --stack container
 heroku addons:create heroku-postgresql:essential-0
+heroku config:set APP_KEY="$(openssl rand -base64 48)"    # for sessions and accounts
 git push heroku main
 ```
 
-Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS and creates the tables at startup. With another add-on, hand its URL to `DATABASE_URL`: `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` for MySQL (JawsDB), the same with `REDIS_URL` for Heroku Key-Value Store (its `rediss://` certificate is accepted as it is on Heroku). Behind Heroku's router, `req.ip()` and the rate limit read the address the router adds to `X-Forwarded-For` (Facile sees `DYNO`: nothing to set), and `mw.https()` redirects to HTTPS.
+Heroku gives `PORT` and `DATABASE_URL`; Facile connects to PostgreSQL over TLS and creates the tables at startup. With another add-on, hand its URL to `DATABASE_URL`: `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` for MySQL (JawsDB), the same with `REDIS_URL` for Heroku Key-Value Store (its `rediss://` certificate is accepted as it is on Heroku). `APP_KEY` is the key that signs sessions and logins (see [Authentication](/en/docs/authentication)); a Heroku button or a review app, which read `app.json`, get one made for them. Behind Heroku's router, `req.ip()` and the rate limit read the address the router adds to `X-Forwarded-For` (Facile sees `DYNO`: nothing to set), and `mw.https()` redirects to HTTPS.
 
 Behind another proxy (Render, Fly.io, Cloudflare, Nginx), say where the visitor's address is: `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (see [Security](/en/docs/security)). Without it, every visitor has the proxy's address and shares one rate limit.
 
@@ -67,6 +68,9 @@ A file database (`sqlite://`, `memory://file`) belongs to one server process: on
 | `FACILE_ENV` | `development` for detailed errors with `facile serve` |
 | `DYNO` | set by Heroku: the client's address is then read from its router |
 | `METRICS_TOKEN` | with `metrics(app)`: the token that reads `/metrics` (`Authorization: Bearer ...`) |
+| `APP_KEY` | the key that signs sessions and logins, 32 bytes or more (`openssl rand -base64 48`); without it a random key is drawn at each start |
+| `APP_KEY_PREVIOUS` | the keys `APP_KEY` replaces, separated by commas: what they signed is still read |
+| `APP_URL` | with `auth.accounts`: the public address of the site (`https://example.com`), written in e-mailed links |
 | `SITE_URL` | read by your application with `env("SITE_URL")` |
 
 A `.env` file next to `app.ry` gives these variables while you develop (`KEY=value` lines); a variable the environment already has wins over the file (see [Routes](/en/docs/routes)).

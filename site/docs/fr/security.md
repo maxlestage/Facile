@@ -10,7 +10,7 @@ Facile est sûr par défaut là où il le peut, et donne le reste en une ligne :
 - **Pas de contrebande de requêtes** : une requête avec `Content-Length` et `Transfer-Encoding: chunked` est refusée ; les têtes de plus de 16 Ko (431) et les corps trop gros (413) aussi.
 - **Pas de remontée de dossiers** : `assets` et `send_file` refusent `..`.
 - **Des clients lents** n'immobilisent rien : une requête doit arriver entière en 30 secondes, une connexion inactive se ferme après 75.
-- **Des cookies sûrs** : `HttpOnly`, `SameSite=Lax`, et `Secure` en production.
+- **Des cookies sûrs** : `HttpOnly`, `SameSite=Lax`, et `Secure` en production. Les sessions et les connexions sont signées : un cookie modifié est ignoré.
 - **Des erreurs discrètes** en production : le détail reste dans les journaux.
 
 ## `mw.shield()`
@@ -130,4 +130,28 @@ app("Site")
 
 Tout chemin sous `/admin` demande maintenant le nom et le mot de passe (le navigateur affiche sa boîte), tout chemin sous `/api` le jeton ; `/stats` seul les demande aussi, et le reste du site reste public. Lisez les secrets dans l'environnement (`env("ADMIN_MDP")`, fixé par l'hébergeur ou dans le fichier `.env` pendant le développement) plutôt que de les écrire dans le code.
 
-Les secrets sont comparés en temps constant. Pour des sessions, un middleware Rythme lit un cookie et ajoute l'utilisateur à la requête (voir [Middlewares](/docs/middlewares)).
+Les secrets sont comparés en temps constant.
+
+### Sessions et comptes
+
+Pour des personnes plutôt que des programmes, `auth.accounts` donne ses comptes à l'application : les pages pour s'inscrire, se connecter et choisir un nouveau mot de passe, `req.user()` dans les handlers, et deux middlewares, `auth.login_required` et `auth.admin_required`.
+
+```rythme
+app("Site")
+  |> auth.accounts({admins: ["moi@example.com"]})
+  |> on_get("/tableau" tableau [auth.login_required])
+  |> mount("/admin" admin |> middleware(auth.admin_required))
+```
+
+| | Ce qui le protège |
+|---|---|
+| Les mots de passe | hachés avec Argon2id (les paramètres de l'OWASP) ; une adresse sans compte met autant de temps à être refusée qu'un mauvais mot de passe |
+| Les essais | 5 échecs par compte et par adresse (connexions, demandes de réinitialisation, codes à deux facteurs), puis `429` avec `Retry-After` pendant 15 minutes, comptés par tous les workers ensemble |
+| Les sessions et les connexions | des cookies signés avec HMAC-SHA256 et `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` en production ; changer de mot de passe met fin à toutes les connexions |
+| Les liens de réinitialisation | signés, une heure, un seul usage ; la page répond de la même façon que l'adresse ait un compte ou non |
+| Les codes à deux facteurs | TOTP (RFC 6238), avec toute application d'authentification ; le secret est chiffré dans la base (XChaCha20-Poly1305), pour la ligne de son utilisateur |
+| Les formulaires | ceux qu'envoie un autre site sont refusés, comme le fait `mw.csrf`, avec ou sans le bouclier ; `?next=` ne prend qu'un chemin du site |
+| Les pages | `noindex`, aucun script, leur propre Content-Security-Policy |
+| La table | `auth.users` ne contient jamais l'empreinte du mot de passe ni le secret à deux facteurs |
+
+Posez `APP_KEY` en production (`openssl rand -base64 48`) : sans elle, une clé est tirée au hasard à chaque démarrage, un avertissement le dit, et les sessions prennent fin quand le serveur redémarre. Tout est dans [Authentification](/docs/authentication).

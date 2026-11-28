@@ -33,6 +33,8 @@ end
 
 `req.body()` donne le corps en texte. Le JSON est lu directement en valeurs Rythme : les objets deviennent des enregistrements, `null` devient `None`.
 
+`req.session()` est la session du visiteur, un enregistrement gardé dans un cookie signé, et `req.user()` l'utilisateur connecté, quand l'application a des comptes : voir [Authentification](/docs/authentication).
+
 `req.ip()` est l'adresse de la connexion. Derrière un proxy, c'est celle du proxy : nommez le proxy avec `settings(app {client_ip: :heroku})` (ou `:forwarded`, `:cloudflare`, `:fly`) et `req.ip()` est celle du visiteur, lue dans l'en-tête que ce proxy pose. Sur Heroku, c'est fait pour vous. Voir [Sécurité](/docs/security).
 
 ## Ce que renvoie un handler
@@ -89,6 +91,7 @@ json(produits)
 | un fichier | `send_file(chemin)` |
 | un téléchargement | `send_file(chemin {download: "nom.pdf"})` |
 | un en-tête, un cookie | `with_header(res nom valeur)`, `with_cookie(res nom valeur options)` |
+| une session | `with_session(res {panier: [1 2]})`, `clear_session(res)` (voir [Authentification](/docs/authentication)) |
 
 | Redirection | Statut | Quand |
 |---|---|---|
@@ -102,7 +105,7 @@ json(produits)
 
 Rythme est **purement fonctionnel** : une fonction donne toujours le même résultat pour les mêmes arguments. Facile s'en sert : quand une réponse à un `GET` n'a lu que son chemin et sa requête — ni en-tête, ni cookie, ni base de données, ni horloge, ni fichier — elle est gardée et redonnée telle quelle aux requêtes suivantes, en quelques dizaines de nanosecondes.
 
-Rien à déclarer : Facile observe ce que le handler lit. Dès qu'il appelle `req.header`, `db.all`, `now()`, `random()`, `uuid()`, `read` (un fichier ou une adresse web, comme en REBOL), `read_file`, `http_get`..., sa réponse n'est pas gardée. Pour s'en passer complètement :
+Rien à déclarer : Facile observe ce que le handler lit. Dès qu'il appelle `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (un fichier ou une adresse web, comme en REBOL), `read_file`, `http_get`..., sa réponse n'est pas gardée. Pour s'en passer complètement :
 
 ```rythme
 app("Site") |> settings({cache: false})

@@ -121,8 +121,13 @@ mod tests {
     #[test]
     fn what_is_not_a_hash_never_matches() {
         let h = PasswordHasher::insecure_fast_for_tests();
-        for bad in ["", "secret", "$argon2id$", "$2b$12$abcdefghijklmnopqrstuuJ5oM1yq1sG4vRkq1Yx5dVbCkQnY0b2e", "$argon2id$v=19$m=8,t=1,p=1$AAAAAAAAAAA$AAAA"]
-        {
+        for bad in [
+            "",
+            "secret",
+            "$argon2id$",
+            "$2b$12$abcdefghijklmnopqrstuuJ5oM1yq1sG4vRkq1Yx5dVbCkQnY0b2e",
+            "$argon2id$v=19$m=8,t=1,p=1$AAAAAAAAAAA$AAAA",
+        ] {
             assert!(!h.verify("secret", bad), "{bad}");
         }
         // A row changed to ask for 4 GiB of memory is refused without doing the work.

@@ -183,12 +183,14 @@ pub fn prepare(app: &Value, seed: u64, production: bool) -> Result<(), String> {
         session_ttl: number(given(options, "session_ttl")).unwrap_or(default.session_ttl),
         throttle: Throttle {
             max: number(throttle.and_then(|t| given(t, "attempts"))).map_or(default.throttle.max, |n| n.min(u32::MAX as u64) as u32),
-            window: number(throttle.and_then(|t| given(t, "minutes"))).map_or(default.throttle.window, |m| Duration::from_secs(m.saturating_mul(60))),
+            window: number(throttle.and_then(|t| given(t, "minutes")))
+                .map_or(default.throttle.window, |m| Duration::from_secs(m.saturating_mul(60))),
         },
         fast_hasher,
         lang: settings.and_then(|s| field(s, "lang")).map(|l| l.display()).unwrap_or_else(crate::runtime::default_lang),
         seed,
     };
+    users::remember();
     MAILER.with(|m| *m.borrow_mut() = given(options, "mailer").filter(|f| f.is_callable()).cloned());
     CONFIG.with(|c| *c.borrow_mut() = Some(Arc::new(config)));
     Ok(())
@@ -300,7 +302,8 @@ fn secret_context(id: i64) -> String {
 /// read); marks the response as one that cannot be kept.
 pub fn current_user(f: &str, span: Span) -> Fallible<Option<User>> {
     let state = state_for(f, span)?;
-    let (serial, token) = crate::host::request::current(f, span, |r| (crate::host::request::serial(), r.cookie_text(USER_COOKIE).map(|c| c.into_owned())))?;
+    let (serial, token) =
+        crate::host::request::current(f, span, |r| (crate::host::request::serial(), r.cookie_text(USER_COOKIE).map(|c| c.into_owned())))?;
     if let Some(known) = SEEN.with(|s| {
         let s = s.borrow();
         (s.0 == serial).then(|| s.1.clone())
@@ -413,7 +416,18 @@ mod tests {
         for ok in ["ada@example.com", "a.b+c@sub.example.co.uk", "é@exemple.fr"] {
             assert!(valid_email(ok), "{ok}");
         }
-        for bad in ["", "ada", "@example.com", "ada@", "ada@example", "ada@.com", "ada@example.", "a da@example.com", "ada@@example.com", "ada@exa\nmple.com"] {
+        for bad in [
+            "",
+            "ada",
+            "@example.com",
+            "ada@",
+            "ada@example",
+            "ada@.com",
+            "ada@example.",
+            "a da@example.com",
+            "ada@@example.com",
+            "ada@exa\nmple.com",
+        ] {
             assert!(!valid_email(bad), "{bad}");
         }
     }

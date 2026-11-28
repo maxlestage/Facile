@@ -32,6 +32,27 @@ fn change(req) = match auth.users |> where(:email req.query.email) |> db.first
   None -> None
 end
 
+# Rows of the application that belong to a user.
+notes = model("accounts_notes" {text: field(:text {required: true}) author: belongs_to("users")})
+
+fn write_note(req) = match req.user()
+  Some(u) -> db.insert(notes {text: req.query.text author: u.id})
+  None -> Err(:unauthorized)
+end
+
+fn read_notes(req) = match req.user()
+  Some(u) -> notes |> where(:author_id u.id) |> include(:author) |> db.all
+  None -> Err(:unauthorized)
+end
+
+# What an administrator does with the model: any field it has.
+fn alter(req) = match auth.users |> where(:email req.query.email) |> db.first
+  Some(u) -> db.update(auth.users u.id {admin: req.query.admin == "true" two_factor: false})
+  None -> None
+end
+
+fn invite(req) = db.insert(auth.users {email: req.query.email name: "Invited"})
+
 # A session of the application, next to the login.
 fn visits(req)
   session = req.session()
@@ -49,7 +70,9 @@ app("Accounts")
     hasher: :fast_for_tests
     mailer: send
   })
-  |> models([mails])
+  |> models([mails notes])
+  |> on_get("/note" write_note)
+  |> on_get("/notes" read_notes)
   |> on_get("/" home)
   |> on_get("/dashboard" dashboard [auth.login_required])
   |> on_get("/admin" admin [auth.admin_required])
@@ -57,6 +80,8 @@ app("Accounts")
   |> on_get("/mail" mail)
   |> on_get("/make" make)
   |> on_get("/change" change)
+  |> on_get("/alter" alter)
+  |> on_get("/invite" invite)
   |> on_get("/visits" visits)
   |> on_get("/forget" forget)
   |> resource("/api/users" auth.users [:list :show])

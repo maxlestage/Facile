@@ -4,6 +4,7 @@
   "stack": "container",
   "addons": ["heroku-postgresql:essential-0"],
   "env": {
-    "FACILE_ENV": { "value": "production" }
+    "FACILE_ENV": { "value": "production" },
+    "APP_KEY": { "description": "The key that signs sessions and logins.", "generator": "secret" }
   }
 }

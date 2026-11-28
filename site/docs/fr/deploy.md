@@ -22,10 +22,11 @@ L'application créée contient `heroku.yml` et `app.json` :
 ```sh
 heroku create mon-app --stack container
 heroku addons:create heroku-postgresql:essential-0
+heroku config:set APP_KEY="$(openssl rand -base64 48)"    # pour les sessions et les comptes
 git push heroku main
 ```
 
-Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage. Avec un autre module, donnez son URL à `DATABASE_URL` : `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` pour MySQL (JawsDB), de même avec `REDIS_URL` pour Heroku Key-Value Store (son certificat `rediss://` est accepté tel quel sur Heroku). Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
+Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage. Avec un autre module, donnez son URL à `DATABASE_URL` : `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` pour MySQL (JawsDB), de même avec `REDIS_URL` pour Heroku Key-Value Store (son certificat `rediss://` est accepté tel quel sur Heroku). `APP_KEY` est la clé qui signe les sessions et les connexions (voir [Authentification](/docs/authentication)) ; un bouton Heroku ou une application de revue, qui lisent `app.json`, en reçoivent une toute faite. Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
 
 Derrière un autre proxy (Render, Fly.io, Cloudflare, Nginx), dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (voir [Sécurité](/docs/security)). Sans cela, tous les visiteurs ont l'adresse du proxy et partagent une seule limite de débit.
 
@@ -67,6 +68,9 @@ Une base dans un fichier (`sqlite://`, `memory://fichier`) appartient à un seul
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |
 | `DYNO` | posée par Heroku : l'adresse du client est alors lue auprès de son routeur |
 | `METRICS_TOKEN` | avec `metrics(app)` : le jeton qui lit `/metrics` (`Authorization: Bearer ...`) |
+| `APP_KEY` | la clé qui signe les sessions et les connexions, 32 octets ou plus (`openssl rand -base64 48`) ; sans elle, une clé est tirée au hasard à chaque démarrage |
+| `APP_KEY_PREVIOUS` | les clés qu'`APP_KEY` remplace, séparées par des virgules : ce qu'elles ont signé est encore lu |
+| `APP_URL` | avec `auth.accounts` : l'adresse publique du site (`https://example.com`), écrite dans les liens envoyés par e-mail |
 | `SITE_URL` | lu par votre application avec `env("SITE_URL")` |
 
 Un fichier `.env` à côté de `app.ry` donne ces variables pendant le développement (des lignes `CLE=valeur`) ; une variable que l'environnement a déjà l'emporte sur le fichier (voir [Routes](/docs/routes)).

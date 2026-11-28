@@ -153,23 +153,42 @@ fn signing_up(rt: &mut Runtime) -> (Browser, String) {
     let mut b = Browser::default();
     let email = address("ada");
     // Each field is checked, and says what is wrong under itself.
-    let a = b.post(rt, "/register", &form(&[("name", " "), ("email", "not an address"), ("password", "short"), ("password_confirmation", "short")]));
+    let a = b.post(
+        rt,
+        "/register",
+        &form(&[("name", " "), ("email", "not an address"), ("password", "short"), ("password_confirmation", "short")]),
+    );
     assert_eq!(a.status, 422, "{}", a.body);
-    for (field, message) in [("name", "Enter your name"), ("email", "This is not an e-mail address"), ("password", "At least 8 characters")] {
+    for (field, message) in [("name", "Enter your name"), ("email", "This is not an e-mail address"), ("password", "At least 8 characters")]
+    {
         let label = between(&a.body, &format!("<label for=\"{field}\">"), "</label>");
         assert!(label.contains(&format!("<p class=\"error\" role=\"alert\">{message}</p>")), "{field}: {label}");
     }
     assert!(a.body.contains("value=\"not an address\""), "what was typed comes back: {}", a.body);
     assert!(!a.body.contains("short\""), "but never a password: {}", a.body);
-    let a = b.post(rt, "/register", &form(&[("name", "Ada"), ("email", &email), ("password", "long enough"), ("password_confirmation", "different")]));
+    let a = b.post(
+        rt,
+        "/register",
+        &form(&[("name", "Ada"), ("email", &email), ("password", "long enough"), ("password_confirmation", "different")]),
+    );
     assert_eq!(a.status, 422);
-    assert!(between(&a.body, "<label for=\"password_confirmation\">", "</label>").contains("The two passwords are different"), "{}", a.body);
+    assert!(
+        between(&a.body, "<label for=\"password_confirmation\">", "</label>").contains("The two passwords are different"),
+        "{}",
+        a.body
+    );
     assert!(b.cookies.is_empty());
     // A new account is logged in, and goes to the page it asked for.
     let a = b.post(
         rt,
         "/register",
-        &form(&[("name", " Ada "), ("email", &email.to_uppercase()), ("password", "long enough"), ("password_confirmation", "long enough"), ("next", "/dashboard")]),
+        &form(&[
+            ("name", " Ada "),
+            ("email", &email.to_uppercase()),
+            ("password", "long enough"),
+            ("password_confirmation", "long enough"),
+            ("next", "/dashboard"),
+        ]),
     );
     assert_eq!((a.status, a.header("location")), (303, Some("/dashboard")), "{}", a.body);
     let cookie = a.all("set-cookie").into_iter().find(|c| c.starts_with("facile_user=")).expect("the cookie of the login").to_string();
@@ -223,8 +242,11 @@ fn what_is_kept_in_the_database(rt: &mut Runtime, email: &str, two_factor_secret
     if facile::orm::kind() == "memory" {
         return;
     }
-    let (columns, rows) =
-        facile::orm::raw(&format!("SELECT password_hash, two_factor_secret, session_version FROM users WHERE email = '{email}'"), Vec::new()).unwrap();
+    let (columns, rows) = facile::orm::raw(
+        &format!("SELECT password_hash, two_factor_secret, session_version FROM users WHERE email = '{email}'"),
+        Vec::new(),
+    )
+    .unwrap();
     assert_eq!(columns, ["password_hash", "two_factor_secret", "session_version"]);
     assert_eq!(rows.len(), 1);
     let hash = rows[0][0].as_text();
@@ -257,7 +279,11 @@ fn logging_out_and_in(rt: &mut Runtime, b: &mut Browser, email: &str) {
         assert!(a.all("set-cookie").is_empty());
     }
     // The right one logs in, and goes back to the page asked: a path of the site only.
-    let a = b.post(rt, "/login", &form(&[("email", &format!("  {} ", email.to_uppercase())), ("password", "long enough"), ("next", "/dashboard?tab=1")]));
+    let a = b.post(
+        rt,
+        "/login",
+        &form(&[("email", &format!("  {} ", email.to_uppercase())), ("password", "long enough"), ("next", "/dashboard?tab=1")]),
+    );
     assert_eq!((a.status, a.header("location")), (303, Some("/dashboard?tab=1")), "{}", a.body);
     assert_eq!(b.get(rt, "/dashboard").status, 200);
     for elsewhere in ["https://evil.example/", "//evil.example", "/\\evil.example", "javascript:alert(1)"] {
@@ -379,23 +405,39 @@ fn a_forgotten_password(rt: &mut Runtime) {
         let a = Browser::default().get(rt, &format!("/reset-password?token={bad}"));
         assert_eq!(a.status, 400, "{bad}");
         assert!(a.body.contains("This link is invalid, expired or already used."), "{}", a.body);
-        let a = Browser::default().post(rt, "/reset-password", &form(&[("token", bad), ("password", "a new password"), ("password_confirmation", "a new password")]));
+        let a = Browser::default().post(
+            rt,
+            "/reset-password",
+            &form(&[("token", bad), ("password", "a new password"), ("password_confirmation", "a new password")]),
+        );
         assert_eq!(a.status, 400, "{bad}");
     }
     let a = Browser::default().get(rt, path);
     assert_eq!(a.status, 200, "{}", a.body);
     assert!(a.body.contains(&format!("<input type=\"hidden\" name=\"token\" value=\"{token}\">")), "{}", a.body);
-    let a = Browser::default().post(rt, "/reset-password", &form(&[("token", &token), ("password", "tiny"), ("password_confirmation", "tiny")]));
+    let a = Browser::default().post(
+        rt,
+        "/reset-password",
+        &form(&[("token", &token), ("password", "tiny"), ("password_confirmation", "tiny")]),
+    );
     assert_eq!(a.status, 422);
     assert!(a.body.contains("At least 8 characters"), "{}", a.body);
     // The new password: every session ends, the link too.
-    let a = Browser::default().post(rt, "/reset-password", &form(&[("token", &token), ("password", "a new password"), ("password_confirmation", "a new password")]));
+    let a = Browser::default().post(
+        rt,
+        "/reset-password",
+        &form(&[("token", &token), ("password", "a new password"), ("password_confirmation", "a new password")]),
+    );
     assert_eq!((a.status, a.header("location")), (303, Some("/login?reset=1")), "{}", a.body);
     assert!(Browser::default().get(rt, "/login?reset=1").body.contains("Your password was changed: log in with the new one."));
     assert_eq!(b.get(rt, "/dashboard").status, 303);
     assert_eq!(elsewhere.get(rt, "/dashboard").status, 303);
     assert_eq!(Browser::default().get(rt, path).status, 400, "a link works once");
-    let a = Browser::default().post(rt, "/reset-password", &form(&[("token", &token), ("password", "yet another one"), ("password_confirmation", "yet another one")]));
+    let a = Browser::default().post(
+        rt,
+        "/reset-password",
+        &form(&[("token", &token), ("password", "yet another one"), ("password_confirmation", "yet another one")]),
+    );
     assert_eq!(a.status, 400);
     assert_eq!(log_in(&mut b, rt, &email, "the first password").status, 422);
     assert_eq!(log_in(&mut b, rt, &email, "a new password").status, 303);
@@ -419,7 +461,11 @@ fn two_factor_codes(rt: &mut Runtime) {
     assert!(a.body.contains(&format!("<li>E-mail: {email}</li>")) && a.body.contains("<li>Role: user</li>"), "{}", a.body);
     let secret = between(&a.body, "<code>", "</code>").to_string();
     assert_eq!(secret.len(), 32);
-    assert!(a.body.contains(&format!("href=\"otpauth://totp/My%20app:{}?secret={secret}&amp;issuer=My%20app\"", email.replace('@', "%40"))), "{}", a.body);
+    assert!(
+        a.body.contains(&format!("href=\"otpauth://totp/My%20app:{}?secret={secret}&amp;issuer=My%20app\"", email.replace('@', "%40"))),
+        "{}",
+        a.body
+    );
     let signed = between(&a.body, "name=\"secret\" value=\"", "\"").to_string();
     let app = Totp::from_base32(&secret).unwrap();
     let wrong = |code: String| if code == "000000" { "000001".to_string() } else { "000000".to_string() };
@@ -442,7 +488,8 @@ fn two_factor_codes(rt: &mut Runtime) {
     assert_eq!(Browser::default().get(rt, "/two-factor").header("location"), Some("/login"), "nobody typed a password");
     let a = b.post(rt, "/login", &form(&[("email", &email), ("password", "long enough"), ("next", "/dashboard?tab=2")]));
     assert_eq!((a.status, a.header("location")), (303, Some("/two-factor?next=/dashboard%3Ftab%3D2")), "{}", a.body);
-    let pending = a.all("set-cookie").into_iter().find(|c| c.starts_with("facile_two_factor=")).expect("the cookie of the code").to_string();
+    let pending =
+        a.all("set-cookie").into_iter().find(|c| c.starts_with("facile_two_factor=")).expect("the cookie of the code").to_string();
     assert!(pending.ends_with("; Path=/; Max-Age=300; HttpOnly; SameSite=Lax"), "{pending}");
     assert_eq!(b.cookie("facile_user"), None);
     assert_eq!(b.get(rt, "/dashboard").status, 303, "not logged in yet");
@@ -453,7 +500,8 @@ fn two_factor_codes(rt: &mut Runtime) {
     assert_eq!(a.status, 422);
     assert!(a.body.contains("This code is not right."), "{}", a.body);
     // The cookie of the code is not a login.
-    let mut cheat = Browser { cookies: vec![("facile_user".into(), b.cookie("facile_two_factor").unwrap().to_string())], ..Browser::default() };
+    let mut cheat =
+        Browser { cookies: vec![("facile_user".into(), b.cookie("facile_two_factor").unwrap().to_string())], ..Browser::default() };
     assert_eq!(cheat.get(rt, "/dashboard").status, 303);
     let code = app.current_code();
     let spaced = format!("{} {}", &code[..3], &code[3..]);
@@ -498,10 +546,75 @@ fn two_factor_codes_are_counted(rt: &mut Runtime) {
     assert_eq!(thief.cookie("facile_user"), None);
 }
 
+fn rows_that_belong_to_a_user(rt: &mut Runtime, b: &mut Browser, email: &str) {
+    assert_eq!(Browser::default().api(rt, "/notes").status, 401);
+    assert_eq!(b.api(rt, "/note?text=Milk").status, 200);
+    // `include(:author)` brings the user of each row, as `auth.users` shows it.
+    let a = b.api(rt, "/notes");
+    assert_eq!(a.status, 200, "{}", a.body);
+    let notes = json(&a);
+    assert_eq!(notes.as_array().unwrap().len(), 1, "{}", a.body);
+    assert_eq!((notes[0]["text"].as_str(), notes[0]["author"]["email"].as_str()), (Some("Milk"), Some(email)), "{}", a.body);
+    let author: Vec<&String> = notes[0]["author"].as_object().unwrap().keys().collect();
+    assert_eq!(author, ["id", "email", "name", "admin", "two_factor", "created_at", "updated_at"]);
+    assert!(!a.body.contains("argon2") && !a.body.contains("password"), "{}", a.body);
+}
+
+fn what_the_model_changes(rt: &mut Runtime) {
+    let email = address("managed");
+    let mut b = Browser::default();
+    assert_eq!(sign_up(&mut b, rt, "Managed", &email, "long enough").status, 303);
+    let a = b.get(rt, "/account");
+    let app = Totp::from_base32(between(&a.body, "<code>", "</code>")).unwrap();
+    let signed = between(&a.body, "name=\"secret\" value=\"", "\"").to_string();
+    assert_eq!(b.post(rt, "/two-factor/enable", &form(&[("secret", &signed), ("code", &app.current_code())])).status, 200);
+    assert_eq!(b.get(rt, "/admin").status, 403);
+    // `db.update(auth.users id {admin: true two_factor: false})`: an administrator, whose codes are off.
+    let a = Browser::default().api(rt, &format!("/alter?email={}&admin=true", encode(&email)));
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!((&json(&a)["admin"], &json(&a)["two_factor"]), (&serde_json::json!(true), &serde_json::json!(false)), "{}", a.body);
+    assert!(!a.body.contains("argon2") && !a.body.contains("password"), "{}", a.body);
+    assert_eq!(b.get(rt, "/admin").body, "Administration", "the login is still good: the password did not change");
+    b.post(rt, "/logout", "");
+    assert_eq!(log_in(&mut b, rt, &email, "long enough").header("location"), Some("/"), "no code is asked any more");
+    // The account page offers to turn the codes on again, with a new secret.
+    let a = b.get(rt, "/account");
+    assert!(a.body.contains("<li>Role: administrator</li>") && a.body.contains("otpauth://"), "{}", a.body);
+    // A row made with the model has no password: nothing logs in with it until one is chosen.
+    let invited = address("invited");
+    let a = Browser::default().api(rt, &format!("/invite?email={}", encode(&invited)));
+    assert_eq!(a.status, 200, "{}", a.body);
+    for password in ["", "long enough", "$argon2id$"] {
+        assert_eq!(log_in(&mut Browser::default(), rt, &invited, password).status, 422, "{password}");
+    }
+    assert_eq!(Browser::default().post(rt, "/forgot-password", &form(&[("email", &invited)])).status, 200);
+    let link = link_for(rt, &invited).expect("a link");
+    let token = link.split_once("token=").unwrap().1;
+    let a = Browser::default().post(
+        rt,
+        "/reset-password",
+        &form(&[("token", token), ("password", "chosen at last"), ("password_confirmation", "chosen at last")]),
+    );
+    assert_eq!(a.status, 303, "{}", a.body);
+    assert_eq!(log_in(&mut Browser::default(), rt, &invited, "chosen at last").status, 303);
+    // The model checks what it is given, as for any table: an address twice is refused.
+    let a = Browser::default().api(rt, &format!("/invite?email={}", encode(&invited)));
+    assert_eq!(a.status, 409, "{}", a.body);
+}
+
 fn forms_of_another_site_are_refused(rt: &mut Runtime, email: &str) {
     let fields = form(&[("email", email), ("password", "long enough")]);
     for headers in [&[("sec-fetch-site", "cross-site")][..], &[("origin", "https://evil.example")], &[("origin", "null")]] {
-        for path in ["/login", "/register", "/logout", "/forgot-password", "/reset-password", "/two-factor", "/two-factor/enable", "/two-factor/disable"] {
+        for path in [
+            "/login",
+            "/register",
+            "/logout",
+            "/forgot-password",
+            "/reset-password",
+            "/two-factor",
+            "/two-factor/enable",
+            "/two-factor/disable",
+        ] {
             let mut b = Browser::default();
             let a = b.send_with(rt, "POST", path, headers, &fields);
             assert_eq!(a.status, 403, "{path} {headers:?}: {}", a.body);
@@ -550,12 +663,14 @@ fn scenario(database: Option<String>) {
         the_model_never_shows_a_secret(rt, &email);
         what_is_kept_in_the_database(rt, &email, None);
         logging_out_and_in(rt, &mut b, &email);
+        rows_that_belong_to_a_user(rt, &mut b, &email);
         only_administrators_pass(rt, &mut b);
         users_made_by_code(rt);
         failures_are_counted(rt);
         a_forgotten_password(rt);
         two_factor_codes(rt);
         two_factor_codes_are_counted(rt);
+        what_the_model_changes(rt);
         forms_of_another_site_are_refused(rt, &email);
         sessions(rt);
     });
@@ -652,7 +767,9 @@ fn the_options_of_the_accounts() {
     with_app("accounts-options", &[("app.ry", &app)], |rt| {
         let mut b = Browser::default();
         // The pages are under the prefix; without registration nor two-factor codes, theirs do not exist.
-        for (path, status) in [("/auth/login", 200), ("/auth/forgot-password", 200), ("/login", 404), ("/auth/register", 404), ("/auth/two-factor", 404)] {
+        for (path, status) in
+            [("/auth/login", 200), ("/auth/forgot-password", 200), ("/login", 404), ("/auth/register", 404), ("/auth/two-factor", 404)]
+        {
             assert_eq!(b.get(rt, path).status, status, "{path}");
         }
         let a = b.get(rt, "/auth/login");
@@ -665,7 +782,11 @@ fn the_options_of_the_accounts() {
         assert_eq!(b.api(rt, &format!("/new?email={}", encode(&email))).status, 200);
         let a = b.post(rt, "/auth/login", &form(&[("email", &email), ("password", "long enough")]));
         assert_eq!((a.status, a.header("location")), (303, Some("/inside")), "{}", a.body);
-        assert!(a.all("set-cookie").iter().any(|c| c.starts_with("facile_user=") && c.contains("; Max-Age=3600;")), "{:?}", a.all("set-cookie"));
+        assert!(
+            a.all("set-cookie").iter().any(|c| c.starts_with("facile_user=") && c.contains("; Max-Age=3600;")),
+            "{:?}",
+            a.all("set-cookie")
+        );
         let account = b.get(rt, "/auth/account");
         assert!(account.status == 200 && !account.body.contains("two-factor") && !account.body.contains("otpauth"), "{}", account.body);
         assert_eq!(b.post(rt, "/auth/logout", "").header("location"), Some("/auth/login"));
@@ -688,7 +809,8 @@ fn the_pages_follow_the_language_of_the_application() {
         let a = b.get(rt, "/login");
         assert!(a.body.starts_with("<!doctype html>\n<html lang=\"fr\""), "{}", a.body);
         assert!(a.body.contains("<title>Connexion · Essai</title>") && a.body.contains("Mot de passe oublié ?"), "{}", a.body);
-        let a = b.post(rt, "/register", &form(&[("name", "Ada"), ("email", "ada"), ("password", "court"), ("password_confirmation", "court")]));
+        let a =
+            b.post(rt, "/register", &form(&[("name", "Ada"), ("email", "ada"), ("password", "court"), ("password_confirmation", "court")]));
         assert!(a.body.contains("Ce n&#39;est pas une adresse e-mail") && a.body.contains("Au moins 8 caractères"), "{}", a.body);
         let a = b.post(rt, "/login", &form(&[("email", "personne@example.com"), ("password", "rien du tout")]));
         assert!(a.body.contains("Ces identifiants ne correspondent à aucun compte."), "{}", a.body);
@@ -753,7 +875,8 @@ fn the_pages_of_the_accounts_are_not_in_the_api_documentation() {
 
 #[test]
 fn what_is_refused_when_the_application_is_written() {
-    let wrong = |options: &str| support::load_error("accounts-wrong", &[("app.ry", &format!("app(\"Essai\") |> auth.accounts({options})\n"))]);
+    let wrong =
+        |options: &str| support::load_error("accounts-wrong", &[("app.ry", &format!("app(\"Essai\") |> auth.accounts({options})\n"))]);
     for (options, said) in [
         ("{color: \"red\"}", "`color` is not one of its options: prefix, home, name"),
         ("{prefix: \"auth\"}", "`prefix` is where the pages go"),
@@ -903,7 +1026,8 @@ fn the_host_of_the_request_is_in_the_link_only_when_nothing_else_says() {
             json(&b.api(rt, "/last"))["url"].as_str().unwrap().to_string()
         };
         assert!(ask(&[]).starts_with("http://localhost/reset-password?token="));
-        assert!(ask(&[("host", "shop.example:8443"), ("x-forwarded-proto", "https")]).starts_with("https://shop.example:8443/reset-password?token="));
+        assert!(ask(&[("host", "shop.example:8443"), ("x-forwarded-proto", "https")])
+            .starts_with("https://shop.example:8443/reset-password?token="));
         // A `Host` that is not a host is not written in a link.
         assert!(ask(&[("host", "evil.example/path?x=")]).starts_with("http://localhost/reset-password?token="));
     });
@@ -911,7 +1035,8 @@ fn the_host_of_the_request_is_in_the_link_only_when_nothing_else_says() {
 
 #[test]
 fn under_the_strict_shield_the_cookies_are_strict() {
-    let app = app_with("", "  |> on_get(\"/visit\" fn(req) = \"ok\" |> with_session({n: 1}))\n  |> middleware(mw.shield({preset: :strict}))\n");
+    let app =
+        app_with("", "  |> on_get(\"/visit\" fn(req) = \"ok\" |> with_session({n: 1}))\n  |> middleware(mw.shield({preset: :strict}))\n");
     with_app("accounts-strict", &[("app.ry", &app)], |rt| {
         let mut b = Browser::default();
         let a = b.get(rt, "/visit");

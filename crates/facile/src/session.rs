@@ -267,7 +267,10 @@ mod tests {
         // The old key named: it is read again.
         with_settings(vec![("secret", Value::text(KEY)), ("previous_secret", Value::text(old))]);
         assert_eq!(read(&req).unwrap().as_deref(), Some("{\"n\":1}"));
-        with_settings(vec![("secret", Value::text(KEY)), ("previous_secret", Value::list(vec![Value::text("another old key, as long as the others"), Value::text(old)]))]);
+        with_settings(vec![
+            ("secret", Value::text(KEY)),
+            ("previous_secret", Value::list(vec![Value::text("another old key, as long as the others"), Value::text(old)])),
+        ]);
         assert_eq!(read(&req).unwrap().as_deref(), Some("{\"n\":1}"));
         with_settings(vec![("secret", Value::text("too short"))]);
         assert!(write("{}").unwrap_err().contains("32"));

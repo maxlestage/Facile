@@ -146,6 +146,60 @@ Operations and pages, to do what Paquets does:
 - A new page of documentation, Operations (English and French), and new
   sections in Views and SEO, Security and Deploying.
 
+Sessions and accounts, to do what Paquets does:
+
+- **Sessions**: `req.session()` is a record kept for the visitor in a
+  signed cookie (or `{}`), `with_session(response {cart: [1 2]})` writes
+  it, `clear_session(response)` ends it. The cookie (`facile_session`)
+  holds the record as JSON, signed with HMAC-SHA256: `HttpOnly`,
+  `SameSite=Lax`, `Secure` in production, 30 days
+  (`settings(app {session_ttl: seconds})`), 3,800 bytes at most. A response
+  that reads or writes the session is never kept by the cache.
+- **The key** is `APP_KEY`, 32 bytes or more (or `settings(app {secret})`).
+  Without one a random key is drawn at startup, and a warning says so in
+  every mode; `facile dev` keeps it from one reload to the next. After a
+  change, the old keys are still accepted: `APP_KEY_PREVIOUS` (separated by
+  commas) or `{previous_secret: [...]}`. `facile new` asks Heroku for an
+  `APP_KEY` in `app.json`.
+- **Accounts**: `auth.accounts(app options)` adds `GET/POST /register`,
+  `/login` (then `?next=`, a path of the site only, or the home),
+  `POST /logout`, `GET/POST /forgot-password`, `/reset-password?token=`,
+  `GET /account` and `GET/POST /two-factor`, rendered with the built-in
+  theme, in English or French (`settings(app {lang})`), `noindex`, with a
+  Content-Security-Policy of their own, their fields checked with an error
+  under each. Options: `{prefix home name url secret previous_secret
+  registration two_factor admins session_ttl throttle mailer hasher}`;
+  `mailer` is a function that receives `{url user}` (without one the link
+  is printed in the terminal outside production).
+- **In handlers**: `req.user()` is `Some({id email name admin two_factor
+  created_at updated_at})` or `None`. `auth.login_required` sends visitors
+  to the login page and brings them back (`401` for the clients that do not
+  ask for a page), `auth.admin_required` answers `403` to the users who are
+  not administrators: for the whole application, a group (`mount`) or one
+  route (`on_get(app "/dashboard" dashboard [auth.login_required])`).
+- **The users** are rows of a table `users` created at startup, on every
+  database. `auth.users` is its model, for queries, `resource` and
+  relations: it does not know the columns of the password hash, of the
+  two-factor secret and of the session version, so nothing made from it
+  shows them. `auth.create_user({email name password admin})` and
+  `auth.set_password(id password)` make and change accounts from code.
+- **What protects them**: Argon2id with OWASP's parameters, and an address
+  without an account that takes as long to refuse as a wrong password; 5
+  failures per account and address (logins, reset requests, two-factor
+  codes), then `429` with `Retry-After` for 15 minutes, counted by all the
+  workers together; reset links signed, valid one hour and once; a change
+  of password that ends every login; TOTP two-factor codes (RFC 6238) whose
+  secret is encrypted in the database with XChaCha20-Poly1305, with a key
+  derived from `APP_KEY` and bound to the user's row; forms of another site
+  refused as `mw.csrf` does; a forgotten-password page that answers the
+  same whether the address has an account or not. `{hasher:
+  :fast_for_tests}` hashes without work for tests, and is refused in
+  production.
+- `auth` is now a name of Facile, like `mw` and `db`: an application that
+  defined its own `auth` at the top of a file must rename it.
+- A new page of documentation, Authentication (English and French), and a
+  section in Security.
+
 In step with Rythme, which takes the simplicity of REBOL (`read` for a file
 or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
 

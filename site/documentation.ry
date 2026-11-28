@@ -13,6 +13,7 @@ sujets = [
   ["orm" "ORM et bases de données" "ORM and databases"]
   ["views" "Vues et SEO" "Views and SEO"]
   ["islands" "Îlots WebAssembly" "WebAssembly islands"]
+  ["authentication" "Authentification" "Authentication"]
   ["security" "Sécurité" "Security"]
   ["operations" "Exploitation" "Operations"]
   ["deploy" "Déployer" "Deploying"]

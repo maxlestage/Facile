@@ -70,6 +70,15 @@ fn clear_session(_: &mut Interp, a: &[Value], _: Span) -> Fallible<Value> {
     Ok(with_cookie_line(&a[0], crate::session::clear()))
 }
 
+/// `req.session()` and `req.user()` are fields of the request record. In
+/// Rythme `value.name()` is also `name(value)`: these two functions make
+/// that form true, and tell the checker of the language that the names
+/// exist (it does not know the fields of the record a handler is given).
+pub static BY_NAME: &[Builtin] = &[
+    host!("session", "session(req)", 1, 1, session, "`req.session()`.", "`req.session()`."),
+    host!("user", "user(req)", 1, 1, user, "`req.user()`.", "`req.user()`."),
+];
+
 pub static SESSION: &[Builtin] = &[
     host!("with_session", "with_session(response session)", 2, 2, with_session,
         "The response with the session written in its cookie: a record, read again by `req.session()` at the next requests. The cookie is signed with `APP_KEY` (the visitor can read it, not change it), `HttpOnly`, `SameSite=Lax`, `Secure` in production, and lasts 30 days (`settings(app {session_ttl: seconds})`).",

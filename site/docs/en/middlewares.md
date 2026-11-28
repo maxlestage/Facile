@@ -11,18 +11,18 @@ fn signature(req next)
   with_header(res "x-served-by" "Facile")
 end
 
-## Turns away those who are not signed in.
-fn signed_in(req next) = match req.cookie("session")
+## Turns away those whose cart is empty.
+fn with_a_cart(req next) = match get(req.session() "cart")
   Some(_) -> next(req)
-  None -> redirect("/login")
+  None -> redirect("/shop")
 end
 
 ## Gives the handlers something more.
-fn user(req next) = next({..req user: read_session(req)})
+fn locale(req next) = next({..req locale: unwrap_or(req.cookie("locale") "en")})
 
 app("Site")
   |> middleware(signature)
-  |> middleware(signed_in)
+  |> middleware(locale)
 ```
 
 `next(req)` runs the rest of the chain (the next middlewares, then the handler) and returns its response as a record `{status headers body}`, which the middleware may read and change. A middleware may also answer without calling `next`.
@@ -30,14 +30,15 @@ app("Site")
 The middlewares of an application apply to **all its routes**, in the order they were added. To guard only part of a site:
 
 ```rythme
-admin = app("Admin") |> on_get("/" dashboard) |> middleware(signed_in)
+admin = app("Admin") |> on_get("/" dashboard) |> middleware(auth.admin_required)
 
 app("Site")
-  |> on_get("/stats" stats [signed_in])      # one route: a last argument
-  |> mount("/admin" admin)                    # a group: an application under a prefix
+  |> auth.accounts()
+  |> on_get("/checkout" checkout [with_a_cart])   # one route: a last argument
+  |> mount("/admin" admin)                         # a group: an application under a prefix
 ```
 
-A route's own middlewares run after those of the application, in their order (see [Routes](/en/docs/routes)).
+A route's own middlewares run after those of the application, in their order (see [Routes](/en/docs/routes)). `auth.login_required` and `auth.admin_required` are two such middlewares, ready to use: they let through the users who are logged in, and the administrators (see [Authentication](/en/docs/authentication)).
 
 ## In Rust: `mw`
 
@@ -103,4 +104,4 @@ For each request, Facile does, in this order:
 4. the router, then **your Rythme middlewares** (the application's, the group's, the route's), then the handler;
 5. the headers of `mw` (security, CORS, ids), compression, the log.
 
-A response is only kept by the cache when nothing it read can change: a Rythme middleware that reads a header or a cookie makes its route computed at each request, and the middlewares of `mw` run before the cache, so a kept page still asks the next visitor for its password.
+A response is only kept by the cache when nothing it read can change: a Rythme middleware that reads a header, a cookie, the session or the user makes its route computed at each request, and the middlewares of `mw` run before the cache, so a kept page still asks the next visitor for its password.

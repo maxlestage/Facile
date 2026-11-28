@@ -22,7 +22,11 @@ fn post(rt: &mut Runtime, target: &str, cookie: &str, body: &str) -> Answer {
 }
 
 fn cookie_of(a: &Answer, name: &str) -> String {
-    let line = a.all("set-cookie").into_iter().find(|c| c.starts_with(&format!("{name}="))).unwrap_or_else(|| panic!("{name} in {:?}", a.all("set-cookie")));
+    let line = a
+        .all("set-cookie")
+        .into_iter()
+        .find(|c| c.starts_with(&format!("{name}=")))
+        .unwrap_or_else(|| panic!("{name} in {:?}", a.all("set-cookie")));
     line.split(';').next().unwrap().to_string()
 }
 
@@ -37,7 +41,11 @@ fn the_hasher_of_tests_is_refused() {
 #[test]
 fn cookies_are_secure_and_passwords_cost_their_real_price() {
     in_production();
-    let email = format!("prod-{}-{}@example.com", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    let email = format!(
+        "prod-{}-{}@example.com",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    );
     with_app("production-real", &[("app.ry", &app(""))], move |rt| {
         let fields = format!("name=Ada&email={email}&password=long+enough&password_confirmation=long+enough");
         let a = post(rt, "/register", "", &fields);

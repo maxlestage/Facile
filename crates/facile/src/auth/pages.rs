@@ -17,7 +17,8 @@ use super::users::User;
 use super::Config;
 
 /// What the pages need besides the theme.
-const STYLE: &str = ".auth{max-width:28rem;margin:3rem auto}.auth h1{font-size:1.8rem}.auth .error{color:#d33;margin:.3em 0 0;font-weight:400}\
+const STYLE: &str =
+    ".auth{max-width:28rem;margin:3rem auto}.auth h1{font-size:1.8rem}.auth .error{color:#d33;margin:.3em 0 0;font-weight:400}\
 .auth .notice{border-left:3px solid currentColor;padding-left:.75rem}.auth .links{display:flex;gap:1rem;flex-wrap:wrap}\
 .auth code{word-break:break-all}.auth button{margin-top:.4em}";
 
@@ -89,7 +90,6 @@ pub struct Texts {
     pub admins_only: &'static str,
     pub admins_only_text: &'static str,
     pub other_site: &'static str,
-    pub log_in_first: &'static str,
 }
 
 static EN: Texts = Texts {
@@ -148,7 +148,6 @@ static EN: Texts = Texts {
     admins_only: "Administrators only",
     admins_only_text: "This page is for administrators.",
     other_site: "This form was sent from another site: go back and try again.",
-    log_in_first: "log in first",
 };
 
 static FR: Texts = Texts {
@@ -207,7 +206,6 @@ static FR: Texts = Texts {
     admins_only: "Réservé aux administrateurs",
     admins_only_text: "Cette page est réservée aux administrateurs.",
     other_site: "Ce formulaire a été envoyé depuis un autre site : revenez en arrière et réessayez.",
-    log_in_first: "connectez-vous d'abord",
 };
 
 /// The texts in a language: French for `fr`, `fr-CA`..., English otherwise.
@@ -243,7 +241,8 @@ pub fn notice(message: &str) -> Value {
 /// password being chosen; it is sent as `password`.
 fn input(title: &str, name: &'static str, kind: &str, value: &str, errors: &Errors) -> Value {
     let sent = if name == "new_password" { "password" } else { name };
-    let mut attrs = vec![("type", Value::text(kind)), ("name", Value::text(sent)), ("id", Value::text(sent)), ("required", Value::Bool(true))];
+    let mut attrs =
+        vec![("type", Value::text(kind)), ("name", Value::text(sent)), ("id", Value::text(sent)), ("required", Value::Bool(true))];
     match (kind, name) {
         ("password", "password") => attrs.push(("autocomplete", Value::text("current-password"))),
         // A password being chosen: password managers offer a new one.
@@ -301,7 +300,11 @@ pub fn document(config: &Config, title: &str, content: Vec<Value>) -> String {
         ("noindex", Value::Bool(true)),
         // No script on these pages: not even the one that registers a service worker.
         ("pwa", Value::Bool(false)),
-        ("head", Value::list(vec![style])),
+        // The address of a reset page holds its link: it is told to no other page.
+        (
+            "head",
+            Value::list(vec![el("meta", vec![("name", Value::text("referrer")), ("content", Value::text("no-referrer"))], vec![]), style]),
+        ),
     ]);
     let mut card = vec![el("h1", vec![], vec![Value::text(title)])];
     card.extend(content);
@@ -373,7 +376,10 @@ pub fn forgot(config: &Config, fields: &Fields, message: Option<Value>) -> Strin
     let t = texts(&config.lang);
     let mut content = vec![text_el("p", "muted", t.forgot_intro)];
     content.extend(message);
-    content.push(form(&config.path("/forgot-password"), vec![input(t.email, "email", "email", &fields.email, &vec![]), submit(t.send_link, false)]));
+    content.push(form(
+        &config.path("/forgot-password"),
+        vec![input(t.email, "email", "email", &fields.email, &vec![]), submit(t.send_link, false)],
+    ));
     content.push(links(vec![(config.path("/login"), t.back_to_login)]));
     document(config, t.forgot, content)
 }
@@ -447,7 +453,10 @@ pub fn challenge(config: &Config, next: &str, error_text: Option<&str>) -> Strin
     let t = texts(&config.lang);
     let mut content = vec![text_el("p", "muted", t.challenge_intro)];
     content.extend(error_text.map(error));
-    content.push(form(&config.path("/two-factor"), vec![input(t.code, "code", "text", "", &vec![]), hidden("next", next), submit(t.go_on, false)]));
+    content.push(form(
+        &config.path("/two-factor"),
+        vec![input(t.code, "code", "text", "", &vec![]), hidden("next", next), submit(t.go_on, false)],
+    ));
     document(config, t.challenge, content)
 }
 
@@ -471,6 +480,7 @@ mod tests {
         assert!(html.starts_with("<!doctype html>\n<html lang=\"en\""), "{html}");
         assert!(html.contains("<title>Log in · My &lt;app&gt;</title>"), "{html}");
         assert!(html.contains("<meta name=\"robots\" content=\"noindex\">"), "{html}");
+        assert!(html.contains("<meta name=\"referrer\" content=\"no-referrer\">"), "{html}");
         assert!(html.contains(crate::assets::theme_url()), "{html}");
         assert!(html.contains(&format!("<style>{STYLE}</style>")), "{html}");
         assert!(html.contains("<form method=\"post\" action=\"/auth/login\">"), "{html}");
@@ -495,7 +505,12 @@ mod tests {
 
     #[test]
     fn a_password_is_never_written_back() {
-        let fields = Fields { name: "Ada".into(), password: "hunter2hunter2".into(), password_confirmation: "hunter2hunter2".into(), ..Fields::default() };
+        let fields = Fields {
+            name: "Ada".into(),
+            password: "hunter2hunter2".into(),
+            password_confirmation: "hunter2hunter2".into(),
+            ..Fields::default()
+        };
         let html = register(&config("en"), &fields, &vec![]);
         assert!(!html.contains("hunter2"), "{html}");
         assert!(html.contains("name=\"name\" id=\"name\" required value=\"Ada\""), "{html}");

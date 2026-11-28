@@ -11,18 +11,18 @@ fn signature(req next)
   with_header(res "x-servi-par" "Facile")
 end
 
-## Refuse ceux qui ne sont pas connectés.
-fn connecte(req next) = match req.cookie("session")
+## Refuse ceux dont le panier est vide.
+fn avec_un_panier(req next) = match get(req.session() "panier")
   Some(_) -> next(req)
-  None -> redirect("/connexion")
+  None -> redirect("/boutique")
 end
 
 ## Donne une information aux handlers.
-fn utilisateur(req next) = next({..req utilisateur: lire_session(req)})
+fn langue(req next) = next({..req langue: unwrap_or(req.cookie("langue") "fr")})
 
 app("Site")
   |> middleware(signature)
-  |> middleware(connecte)
+  |> middleware(langue)
 ```
 
 `next(req)` exécute la suite de la chaîne (les middlewares suivants, puis le handler) et renvoie sa réponse sous forme d'enregistrement `{status headers body}`, que le middleware peut lire et changer. Un middleware peut aussi répondre sans appeler `next`.
@@ -30,14 +30,15 @@ app("Site")
 Les middlewares d'une application s'appliquent à **toutes ses routes**, dans l'ordre où ils ont été ajoutés. Pour ne protéger qu'une partie du site :
 
 ```rythme
-admin = app("Admin") |> on_get("/" tableau) |> middleware(connecte)
+admin = app("Admin") |> on_get("/" tableau) |> middleware(auth.admin_required)
 
 app("Site")
-  |> on_get("/stats" stats [connecte])       # une route : un dernier argument
-  |> mount("/admin" admin)                    # un groupe : une application sous un préfixe
+  |> auth.accounts()
+  |> on_get("/commande" commande [avec_un_panier])   # une route : un dernier argument
+  |> mount("/admin" admin)                            # un groupe : une application sous un préfixe
 ```
 
-Les middlewares d'une route passent après ceux de l'application, dans leur ordre (voir [Routes](/docs/routes)).
+Les middlewares d'une route passent après ceux de l'application, dans leur ordre (voir [Routes](/docs/routes)). `auth.login_required` et `auth.admin_required` sont deux middlewares de cette sorte, prêts à servir : ils laissent passer les utilisateurs connectés, et les administrateurs (voir [Authentification](/docs/authentication)).
 
 ## En Rust : `mw`
 
@@ -103,4 +104,4 @@ Pour chaque requête, Facile fait dans cet ordre :
 4. le routeur, puis **vos middlewares Rythme** (ceux de l'application, du groupe, de la route), puis le handler ;
 5. les en-têtes de `mw` (sécurité, CORS, identifiants), la compression, le journal.
 
-Une réponse n'est gardée par le cache que si rien de ce qu'elle a lu ne peut changer : un middleware Rythme qui lit un en-tête ou un cookie fait calculer sa route à chaque requête, et les middlewares de `mw` passent avant le cache : une page gardée demande toujours son mot de passe au visiteur suivant.
+Une réponse n'est gardée par le cache que si rien de ce qu'elle a lu ne peut changer : un middleware Rythme qui lit un en-tête, un cookie, la session ou l'utilisateur fait calculer sa route à chaque requête, et les middlewares de `mw` passent avant le cache : une page gardée demande toujours son mot de passe au visiteur suivant.

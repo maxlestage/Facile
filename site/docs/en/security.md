@@ -10,7 +10,7 @@ Facile is safe by default where it can be, and gives the rest in one line: `midd
 - **No request smuggling**: a request with both `Content-Length` and `Transfer-Encoding: chunked` is refused; so are heads above 16 KB (431) and bodies that are too large (413).
 - **No path traversal**: `assets` and `send_file` refuse `..`.
 - **Slow clients** block nothing: a request must arrive whole within 30 seconds, an idle connection closes after 75.
-- **Safe cookies**: `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
+- **Safe cookies**: `HttpOnly`, `SameSite=Lax`, and `Secure` in production. Sessions and logins are signed: a cookie that was changed is ignored.
 - **Quiet errors** in production: the details stay in the logs.
 
 ## `mw.shield()`
@@ -130,4 +130,28 @@ app("Site")
 
 Every path under `/admin` now asks for the user name and the password (the browser shows its box), every path under `/api` for the token; `/stats` alone asks too, and the rest of the site stays public. Read secrets from the environment (`env("ADMIN_PASSWORD")`, set by the host or in the `.env` file while you develop) rather than writing them in the code.
 
-Secrets are compared in constant time. For sessions, a Rythme middleware reads a cookie and adds the user to the request (see [Middlewares](/en/docs/middlewares)).
+Secrets are compared in constant time.
+
+### Sessions and accounts
+
+For people rather than programs, `auth.accounts` gives the application its accounts: the pages to sign up, log in and choose a new password, `req.user()` in the handlers, and two middlewares, `auth.login_required` and `auth.admin_required`.
+
+```rythme
+app("Site")
+  |> auth.accounts({admins: ["me@example.com"]})
+  |> on_get("/dashboard" dashboard [auth.login_required])
+  |> mount("/admin" admin |> middleware(auth.admin_required))
+```
+
+| | What protects it |
+|---|---|
+| Passwords | hashed with Argon2id (OWASP's parameters); an address without an account takes as long to refuse as a wrong password |
+| Guessing | 5 failures per account and address (logins, reset requests, two-factor codes), then `429` with `Retry-After` for 15 minutes, counted by all the workers together |
+| Sessions and logins | cookies signed with HMAC-SHA256 and `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` in production; a change of password ends every login |
+| Reset links | signed, one hour, one use; the page answers the same whether the address has an account or not |
+| Two-factor codes | TOTP (RFC 6238), with any authenticator app; the secret is encrypted in the database (XChaCha20-Poly1305), for the row of its user |
+| Forms | those sent by another site are refused, as `mw.csrf` does, with or without the shield; `?next=` only takes a path of the site |
+| The pages | `noindex`, no script, a Content-Security-Policy of their own |
+| The table | `auth.users` never holds the hash of the password nor the two-factor secret |
+
+Set `APP_KEY` in production (`openssl rand -base64 48`): without it a random key is drawn at each start, a warning says so, and sessions end when the server restarts. The whole of it is in [Authentication](/en/docs/authentication).

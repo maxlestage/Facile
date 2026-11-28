@@ -80,7 +80,11 @@ fn the_key_of_the_environment() {
     std::env::set_var("APP_KEY", "too short");
     with_app("key-short", &[("app.ry", APP)], |rt| {
         let a = send(rt, "GET", "/write?n=1", &[], "");
-        assert!(a.status == 500 && a.body.contains("APP_KEY must be at least 32 bytes long: make one with `openssl rand -base64 48`"), "{}", a.body);
+        assert!(
+            a.status == 500 && a.body.contains("APP_KEY must be at least 32 bytes long: make one with `openssl rand -base64 48`"),
+            "{}",
+            a.body
+        );
         // An application that reads no session is not concerned.
         assert_eq!(send(rt, "GET", "/nowhere", &[], "").status, 404);
     });
