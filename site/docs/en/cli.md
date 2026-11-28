@@ -6,7 +6,7 @@
 | `facile dev [APP]` | serves, reloading at each change of a `.ry` file, with detailed errors |
 | `facile serve [APP]` | serves for production |
 | `facile check [APP]` | checks the whole application (Rythme's checker) without serving it |
-| `facile routes [APP]` | lists the routes |
+| `facile routes [APP]` | lists the routes (a WebSocket route is shown as `WS`) |
 | `facile db:migrate [APP]` | runs the migrations that have not run yet, then makes or completes the tables of the models |
 | `facile db:status [APP]` | lists the migrations: applied (and when) or pending |
 | `facile db:seed [APP]` | runs the functions given to `seed(app ...)` (after the migrations and the tables) |

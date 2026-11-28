@@ -39,11 +39,11 @@ const PONG: u8 = 10;
 const MAX_HEAD: usize = 14;
 
 /// Frames are not read while this much waits to be written to the client.
-const PAUSE: usize = 4 << 20;
+const PAUSE: usize = 1 << 20;
 
 /// A socket that lets this much of the rooms' messages wait is closed: its
 /// client does not read.
-pub const MAX_WAITING: usize = 8 << 20;
+pub const MAX_WAITING: usize = 4 << 20;
 
 /// How long a socket waits for the client's answer to a close.
 const LINGER: Duration = Duration::from_secs(3);
@@ -167,13 +167,12 @@ fn parse_head(buf: &[u8]) -> Parsed {
 /// Takes the client's mask off a payload, eight bytes at a time.
 fn unmask(payload: &mut [u8], mask: [u8; 4]) {
     let wide = u64::from_ne_bytes([mask[0], mask[1], mask[2], mask[3], mask[0], mask[1], mask[2], mask[3]]);
-    let mut chunks = payload.chunks_exact_mut(8);
-    for c in &mut chunks {
-        let mut eight = [0u8; 8];
-        eight.copy_from_slice(c);
-        c.copy_from_slice(&(u64::from_ne_bytes(eight) ^ wide).to_ne_bytes());
+    let (eights, rest) = payload.as_chunks_mut::<8>();
+    for eight in eights {
+        *eight = (u64::from_ne_bytes(*eight) ^ wide).to_ne_bytes();
     }
-    for (i, b) in chunks.into_remainder().iter_mut().enumerate() {
+    // Whole groups of eight bytes were unmasked: the mask starts again at its first byte.
+    for (i, b) in rest.iter_mut().enumerate() {
         *b ^= mask[i & 3];
     }
 }
@@ -243,6 +242,8 @@ pub(super) struct Socket {
     lost: bool,
     /// In the list of the sockets to flush after the events.
     dirty: bool,
+    /// Frames were left unread because too much waited to be written.
+    paused: bool,
 }
 
 impl Drop for Socket {
@@ -277,6 +278,7 @@ impl Socket {
             closed: false,
             lost: false,
             dirty: false,
+            paused: false,
         })
     }
 
@@ -664,7 +666,8 @@ fn dispatch(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut
 pub(super) fn opened(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut dyn Service) -> bool {
     local.open += 1;
     dispatch(conns, key, local, service, Event::Open);
-    frames(conns, key, local, service)
+    // What its handler sent leaves, then its first frames are read.
+    turn(conns, key, local, service)
 }
 
 enum Got {
@@ -703,24 +706,39 @@ fn read(conn: &mut Conn) -> Got {
 }
 
 /// Something happened on a socket: reads what arrived and answers it.
-/// False when the connection is over.
+/// False when the connection is over. When it stops because too much waits
+/// to be written to the client, the socket is `paused`: [`drive`] comes
+/// back here once that has left.
 pub(super) fn turn(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut dyn Service) -> bool {
     loop {
         let Some(conn) = conns.get_mut(key) else { return false };
         // The client does not read what it is sent: it is not read either.
         if conn.wbuf.len() - conn.wpos > PAUSE {
-            return true;
+            if !flush(conn) {
+                return false;
+            }
+            if conn.wbuf.len() - conn.wpos > PAUSE {
+                if let Some(ws) = conn.ws.as_mut() {
+                    ws.paused = true;
+                }
+                return true;
+            }
         }
         let got = read(conn);
         let before = conn.rlen;
-        if !frames(conns, key, local, service) {
-            return false;
-        }
-        match got {
-            Got::Empty => return true,
-            Got::Closed => return false,
-            Got::Full => {
-                if conns.get(key).is_none_or(|c| c.rlen == before && c.wbuf.len() - c.wpos <= PAUSE) {
+        match (frames(conns, key, local, service), got) {
+            (Frames::Over, _) | (_, Got::Closed) => return false,
+            // Frames are left in the buffer: they are answered once there is room to write.
+            (Frames::Paused, _) => {}
+            (Frames::Read, Got::Empty) => {
+                if let Some(ws) = conns.get_mut(key).and_then(|c| c.ws.as_mut()) {
+                    ws.paused = false;
+                }
+                return true;
+            }
+            (Frames::Read, Got::Full) => {
+                // A full buffer in which no frame ends: nothing more could ever be read.
+                if conns.get(key).is_none_or(|c| c.rlen == before) {
                     return false;
                 }
             }
@@ -728,16 +746,46 @@ pub(super) fn turn(conns: &mut Slab<Conn>, key: usize, local: &mut Local, servic
     }
 }
 
-/// Answers every whole frame in the buffer. False when the connection is over.
-fn frames(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut dyn Service) -> bool {
-    let Some(conn) = conns.get_mut(key) else { return false };
+/// Writes what waits on a socket's connection; when that makes room for a
+/// paused socket, reads its frames again, until writing or reading must
+/// wait for the client. False when the connection is over.
+pub(super) fn drive(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut dyn Service) -> bool {
+    loop {
+        let Some(conn) = conns.get_mut(key) else { return false };
+        if !flush(conn) {
+            return false;
+        }
+        let paused = conn.ws.as_ref().is_some_and(|w| w.paused);
+        // Still too much to write: a write event brings the turn back.
+        if !paused || conn.wbuf.len() - conn.wpos > PAUSE {
+            return true;
+        }
+        if !turn(conns, key, local, service) {
+            return false;
+        }
+    }
+}
+
+/// How the frames of a buffer were answered.
+enum Frames {
+    /// All the whole ones.
+    Read,
+    /// Not all: too much waits to be written to the client.
+    Paused,
+    /// The connection is gone.
+    Over,
+}
+
+/// Answers the whole frames in the buffer.
+fn frames(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut dyn Service) -> Frames {
+    let Some(conn) = conns.get_mut(key) else { return Frames::Over };
     // The buffer is taken out while the handlers run: they may write to any connection.
     let mut buf = std::mem::take(&mut conn.rbuf);
     let len = conn.rlen;
     let mut start = 0;
     let mut seen = false;
-    loop {
-        let Some(conn) = conns.get_mut(key) else { break };
+    let mut paused = false;
+    while let Some(conn) = conns.get_mut(key) {
         let Some(ws) = conn.ws.as_mut() else { break };
         if ws.lost_track {
             start = len;
@@ -748,7 +796,11 @@ fn frames(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut d
             ws.skip -= n;
             start += n;
         }
-        if start >= len || conn.wbuf.len() - conn.wpos > PAUSE {
+        if start >= len {
+            break;
+        }
+        if conn.wbuf.len() - conn.wpos > PAUSE {
+            paused = true;
             break;
         }
         let head = match parse_head(&buf[start..len]) {
@@ -850,7 +902,7 @@ fn frames(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut d
             }
         }
     }
-    let Some(conn) = conns.get_mut(key) else { return false };
+    let Some(conn) = conns.get_mut(key) else { return Frames::Over };
     buf.copy_within(start..len, 0);
     conn.rlen = len - start;
     if conn.rlen == 0 && buf.len() > 64 * 1024 {
@@ -872,7 +924,11 @@ fn frames(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut d
             finish(conns, key, local, service);
         }
     }
-    true
+    if paused {
+        Frames::Paused
+    } else {
+        Frames::Read
+    }
 }
 
 /// The socket at `key` is over, though its connection may last until the
@@ -892,7 +948,7 @@ fn finish(conns: &mut Slab<Conn>, key: usize, local: &mut Local, service: &mut d
 
 /// A socket's connection was removed: its `Close` event if it was not
 /// given yet, and its rooms.
-pub(super) fn closed(conns: &mut Slab<Conn>, key: usize, mut socket: Box<Socket>, local: &mut Local, service: &mut dyn Service) {
+pub(super) fn closed(conns: &mut Slab<Conn>, key: usize, socket: &mut Socket, local: &mut Local, service: &mut dyn Service) {
     local.open = local.open.saturating_sub(1);
     if !socket.closed {
         socket.closed = true;
@@ -909,7 +965,12 @@ pub(super) fn closed(conns: &mut Slab<Conn>, key: usize, mut socket: Box<Socket>
 fn settle(poll: &Poll, conns: &mut Slab<Conn>, key: usize, sockets: &mut Option<Local>, service: &mut dyn Service) {
     let Some(conn) = conns.get_mut(key) else { return };
     let lost = conn.ws.as_ref().is_some_and(|w| w.lost);
-    let mut alive = !lost && flush(conn);
+    let mut alive = !lost
+        && match (conn.ws.is_some(), sockets.as_mut()) {
+            (true, Some(local)) => drive(conns, key, local, service),
+            _ => flush(conn),
+        };
+    let Some(conn) = conns.get_mut(key) else { return };
     if alive {
         // What was written is given back when it is most of the buffer.
         if conn.wpos > 64 * 1024 && conn.wpos * 2 > conn.wbuf.len() {
@@ -1047,9 +1108,17 @@ mod tests {
         for n in [0usize, 5, 125, 126, 300, 65536] {
             let payload: Vec<u8> = (0..n).map(|i| i as u8).collect();
             let mut frame = client_frame(0x82, &payload, [1, 2, 3, 250]);
-            for cut in 0..frame.len().min(MAX_HEAD) {
-                if let Parsed::Frame(h) = parse_head(&frame[..cut]) {
-                    assert_eq!(cut, h.size, "a head is known once all of it arrived");
+            // A head is known once all of it arrived, and not before.
+            let size = match n {
+                0..=125 => 6,
+                126..=0xffff => 8,
+                _ => 14,
+            };
+            for cut in 0..frame.len().min(MAX_HEAD + 1) {
+                match parse_head(&frame[..cut]) {
+                    Parsed::Frame(h) => assert!(cut >= size && h.size == size, "{n} {cut}"),
+                    Parsed::Partial => assert!(cut < size, "{n} {cut}"),
+                    Parsed::Bad(code) => panic!("{n} {cut}: {code}"),
                 }
             }
             let Parsed::Frame(h) = parse_head(&frame) else { panic!("{n}") };

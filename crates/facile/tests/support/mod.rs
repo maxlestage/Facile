@@ -5,6 +5,8 @@
 use std::path::PathBuf;
 use std::sync::Once;
 
+pub mod sockets;
+
 use facile::runtime::{self, Global, Runtime};
 use facile::testing::{parse_response, request};
 

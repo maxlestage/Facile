@@ -293,7 +293,7 @@ app("Cours")
 Et aussi :
 
 - Un socket est dans 256 salons au plus, chacun nommé par 200 octets au plus.
-- **Un client qui ne lit pas** n'est pas lu non plus : ses messages attendent dans sa propre connexion, pas dans la mémoire du serveur. Celui qui laisse attendre plus de 8 Mio des messages d'un salon est fermé.
+- **Un client qui ne lit pas** n'est pas lu non plus : ses messages attendent dans sa propre connexion, pas dans la mémoire du serveur. Celui qui laisse attendre plus de 4 Mio des messages d'un salon est fermé.
 - Ce qu'un client n'a pas le droit d'envoyer (des trames non masquées, des textes qui ne sont pas de l'UTF-8, des trames inconnues) ferme son socket avec le code que donne le protocole (`1002`, `1007`).
 
 ## En production

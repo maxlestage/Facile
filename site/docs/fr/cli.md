@@ -6,7 +6,7 @@
 | `facile dev [APP]` | sert avec rechargement à chaque modification d'un `.ry`, et erreurs détaillées |
 | `facile serve [APP]` | sert pour la production |
 | `facile check [APP]` | vérifie toute l'application (le vérificateur de Rythme) sans la servir |
-| `facile routes [APP]` | liste les routes |
+| `facile routes [APP]` | liste les routes (une route WebSocket est notée `WS`) |
 | `facile db:migrate [APP]` | exécute les migrations qui ne sont pas encore passées, puis crée ou complète les tables des modèles |
 | `facile db:status [APP]` | liste les migrations : passée (et quand) ou en attente |
 | `facile db:seed [APP]` | exécute les fonctions données à `seed(app ...)` (après les migrations et les tables) |

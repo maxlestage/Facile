@@ -36,7 +36,7 @@ WebSocket, in the engine and in Rythme, to do what Paquets does:
   options of `on_ws`: `max_message` (1 MiB), `idle` (a socket silent for 90
   seconds is closed), `ping` (a silent socket is pinged every 30 seconds:
   Heroku's router keeps it open), `max_connections` (10,000), `protocols`.
-  A client that does not read is not read, and is closed once 8 MiB of a
+  A client that does not read is not read, and is closed once 4 MiB of a
   room's messages wait for it.
 - **Islands live on a socket**: the effects `ws_open(url to_message)`,
   `ws_send(message)` and `ws_close()`. Events arrive in `update` as

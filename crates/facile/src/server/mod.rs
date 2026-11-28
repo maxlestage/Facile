@@ -179,8 +179,8 @@ struct Conn {
 fn remove(poll: &Poll, conns: &mut Slab<Conn>, key: usize, sockets: &mut Option<ws::Local>, service: &mut dyn Service) {
     let Some(mut c) = conns.try_remove(key) else { return };
     let _ = poll.registry().deregister(&mut c.stream);
-    if let (Some(socket), Some(local)) = (c.ws.take(), sockets.as_mut()) {
-        ws::closed(conns, key, socket, local, service);
+    if let (Some(mut socket), Some(local)) = (c.ws.take(), sockets.as_mut()) {
+        ws::closed(conns, key, &mut socket, local, service);
     }
 }
 
@@ -277,8 +277,13 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
             }
             let Some(conn) = conns.get_mut(key) else { continue };
             if alive {
-                alive = flush(conn);
+                alive = match (conn.ws.is_some(), sockets.as_mut()) {
+                    // A socket: what it is sent leaves, and the frames that waited for that are read.
+                    (true, Some(local)) => ws::drive(&mut conns, key, local, service.as_mut()),
+                    _ => flush(conn),
+                };
             }
+            let Some(conn) = conns.get_mut(key) else { continue };
             if alive {
                 alive = interest(&poll, key, conn);
             }

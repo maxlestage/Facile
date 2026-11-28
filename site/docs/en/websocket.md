@@ -293,7 +293,7 @@ app("Prices")
 Also:
 
 - A socket is in at most 256 rooms, each named by at most 200 bytes.
-- **A client that does not read** is not read either: its messages wait in its own connection, not in the server's memory. One that lets more than 8 MiB of a room's messages wait is closed.
+- **A client that does not read** is not read either: its messages wait in its own connection, not in the server's memory. One that lets more than 4 MiB of a room's messages wait is closed.
 - What a client may not send (frames that are not masked, texts that are not UTF-8, unknown frames) closes its socket with the code the protocol gives (`1002`, `1007`).
 
 ## In production
