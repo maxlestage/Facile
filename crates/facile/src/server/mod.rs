@@ -256,34 +256,36 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                 continue;
             }
             let key = event.token().0;
-            let Some(conn) = conns.get_mut(key) else { continue };
+            let Some(mut conn) = conns.get_mut(key) else { continue };
             let mut alive = true;
             if event.is_writable() || conn.writable {
                 alive = flush(conn);
             }
-            if conn.ws.is_none() {
+            let was_socket = conn.ws.is_some();
+            if !was_socket {
                 if alive && (event.is_readable() || event.is_read_closed()) {
                     alive = read(conn, config);
                 }
                 if alive {
                     alive = process(conn, config, &mut req, service.as_mut(), upgrades);
                 }
-                // The request was a handshake the service accepted: a socket opens.
-                if alive && conn.ws.is_some() {
-                    alive = sockets.as_mut().is_some_and(|local| ws::opened(&mut conns, key, local, service.as_mut()));
+                if alive {
+                    alive = flush(conn);
                 }
-            } else if alive {
-                alive = sockets.as_mut().is_some_and(|local| ws::turn(&mut conns, key, local, service.as_mut()));
             }
-            let Some(conn) = conns.get_mut(key) else { continue };
-            if alive {
-                alive = match (conn.ws.is_some(), sockets.as_mut()) {
-                    // A socket: what it is sent leaves, and the frames that waited for that are read.
-                    (true, Some(local)) => ws::drive(&mut conns, key, local, service.as_mut()),
-                    _ => flush(conn),
-                };
+            // A socket (opened, perhaps, by the handshake just answered): its
+            // frames are read, what it is sent leaves, and the frames that
+            // waited for that are read in turn.
+            if conn.ws.is_some() {
+                if let Some(local) = sockets.as_mut() {
+                    let service = service.as_mut();
+                    alive = alive
+                        && if was_socket { ws::turn(&mut conns, key, local, service) } else { ws::opened(&mut conns, key, local, service) }
+                        && ws::drive(&mut conns, key, local, service);
+                }
+                let Some(again) = conns.get_mut(key) else { continue };
+                conn = again;
             }
-            let Some(conn) = conns.get_mut(key) else { continue };
             if alive {
                 alive = interest(&poll, key, conn);
             }
