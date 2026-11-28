@@ -5,7 +5,9 @@ use crate::http::Request;
 /// A request as the engine would read it: `request("POST", "/api/taches",
 /// &[("content-type", "application/json")], "{...}")`.
 pub fn request(method: &str, target: &str, headers: &[(&str, &str)], body: &str) -> Request {
-    let mut head = format!("{method} {target} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n", body.len());
+    // `Host: localhost`, unless the headers give another.
+    let host = if headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) { "" } else { "host: localhost\r\n" };
+    let mut head = format!("{method} {target} HTTP/1.1\r\n{host}content-length: {}\r\n", body.len());
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }

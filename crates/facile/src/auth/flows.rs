@@ -331,23 +331,23 @@ fn send_link(it: &mut Interp, user: &User, url: &str, span: Span) {
         Some(mailer) => {
             let link = util::record(vec![("url", Value::text(url)), ("user", users::value(user))]);
             if let Err(d) = it.call(mailer, vec![link], span) {
-                eprintln!(
+                rythme::io::err_line(&format!(
                     "facile: {}\n{}",
                     tr("the mailer of `auth.accounts` failed: the reset link was not sent", "le `mailer` de `auth.accounts` a échoué : le lien n'a pas été envoyé"),
                     d.render(false)
-                );
+                ));
             }
         }
         None if !crate::runtime::production() => {
-            println!("{}", tr(&format!("Password reset for {}: {url}", user.email), &format!("Nouveau mot de passe pour {} : {url}", user.email)));
+            rythme::io::out_line(&tr(&format!("Password reset for {}: {url}", user.email), &format!("Nouveau mot de passe pour {} : {url}", user.email)));
         }
-        None => eprintln!(
+        None => rythme::io::err_line(&format!(
             "facile: {}",
             tr(
                 "a password reset was asked, but nothing sends the link: give `auth.accounts(app {mailer: fn(link) ...})` a function that sends `link.url` to `link.user.email`",
                 "un nouveau mot de passe a été demandé, mais rien n'envoie le lien : donnez à `auth.accounts(app {mailer: fn(lien) ...})` une fonction qui envoie `lien.url` à `lien.user.email`",
             )
-        ),
+        )),
     }
 }
 

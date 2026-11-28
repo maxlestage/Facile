@@ -12,11 +12,23 @@ pub fn apps() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/apps")
 }
 
-fn global() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        runtime::set_global(Global { root: apps(), entry: apps().join("operations/app.ry"), production: false, lang: "en".into() });
+static GLOBAL: Once = Once::new();
+
+fn set_global(production: bool) {
+    GLOBAL.call_once(|| {
+        runtime::set_global(Global { root: apps(), entry: apps().join("operations/app.ry"), production, lang: "en".into() });
     });
+}
+
+fn global() {
+    set_global(false);
+}
+
+/// Makes this test program run its applications as in production: called
+/// first by each of its tests (the first call decides for the program).
+pub fn in_production() {
+    set_global(true);
+    assert!(runtime::production(), "another test of this program started first, in development");
 }
 
 /// Runs `f` on a thread with a worker's stack.

@@ -172,7 +172,7 @@ fn main() -> ExitCode {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{app, chain, mw, ops, page, request, respond};
+    use facile::host::{app, auth, chain, mw, ops, page, request, respond, session};
     use facile_core::{effects, evaluate, markdown, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -199,6 +199,13 @@ fn reference() -> String {
     section(&mut out, if fr { "Exploitation" } else { "Operations" }, &all(ops::OPS), "");
     section(&mut out, if fr { "Requête" } else { "Request" }, &request::ACCESSORS.iter().collect::<Vec<_>>(), "");
     section(&mut out, if fr { "Réponses" } else { "Responses" }, &all(respond::RESPOND), "");
+    section(&mut out, "Sessions", &all(session::SESSION), "");
+    section(
+        &mut out,
+        "auth",
+        &[vec![&auth::ACCOUNTS, &auth::LOGIN_REQUIRED, &auth::ADMIN_REQUIRED, &auth::USERS], all(auth::AUTH)].concat(),
+        "",
+    );
     section(&mut out, "Middlewares", &[&chain::NEXT], "");
     section(&mut out, "mw", &all(mw::MW), "");
     section(
@@ -329,9 +336,12 @@ fn dev(o: &Options) -> Result<(), String> {
     let file = entry(o.target.as_deref())?;
     let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // The key of an application that has none (see `facile::session`): the
+    // same for each server started here, so that a reload logs nobody out.
+    let key = facile::secure::random_key();
     loop {
         let mut cmd = std::process::Command::new(&exe);
-        cmd.arg("run-dev").arg(&file).env("FACILE_ENV", "development");
+        cmd.arg("run-dev").arg(&file).env("FACILE_ENV", "development").env("FACILE_DEV_KEY", &key);
         if let Some(p) = o.port {
             cmd.arg("--port").arg(p.to_string());
         }

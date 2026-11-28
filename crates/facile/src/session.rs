@@ -115,13 +115,13 @@ pub fn too_short(name: &str) -> String {
 fn random_key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| {
-        eprintln!(
+        rythme::io::err_line(&format!(
             "facile: {}",
             tr(
                 "no APP_KEY: a random key signs the sessions, which stop working when the server restarts (set APP_KEY to 32 random bytes or more: `openssl rand -base64 48`)",
                 "pas d'APP_KEY : une clé tirée au hasard signe les sessions, qui cessent de marcher quand le serveur redémarre (donnez à APP_KEY 32 octets aléatoires ou plus : `openssl rand -base64 48`)",
             )
-        );
+        ));
         std::env::var("FACILE_DEV_KEY").ok().filter(|k| k.len() >= MIN_KEY_BYTES).unwrap_or_else(crate::secure::random_key)
     })
 }
@@ -148,8 +148,8 @@ pub fn keys() -> Result<Rc<Keys>, String> {
         }
         previous.push(old.clone().into_bytes());
     }
-    // Several old keys: separated by commas or spaces.
-    for old in variable("APP_KEY_PREVIOUS").unwrap_or_default().split([',', ' ', '\n']).filter(|k| !k.is_empty()) {
+    // Several old keys: separated by commas.
+    for old in variable("APP_KEY_PREVIOUS").unwrap_or_default().split([',', '\n']).map(str::trim).filter(|k| !k.is_empty()) {
         if old.len() < MIN_KEY_BYTES {
             return Err(too_short(&tr("each key of APP_KEY_PREVIOUS", "chaque clé d'APP_KEY_PREVIOUS")));
         }

@@ -814,3 +814,144 @@ fn a_session_too_large_or_not_a_record_is_refused() {
         assert_eq!(b.api(rt, "/read").body, "{\"user\":42,\"roles\":[\"admin\",\"editor\"],\"since\":null}");
     });
 }
+
+#[test]
+fn the_workers_count_failures_together() {
+    let app = app_with("", "");
+    let email = address("shared");
+    let files = [("app.ry", app.as_str())];
+    // One worker sees five failures...
+    let first = email.clone();
+    with_app("accounts-workers", &files, move |rt| {
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Shared", &first, "long enough").status, 303);
+        let mut b = Browser::from("203.0.113.30");
+        for _ in 0..5 {
+            assert_eq!(log_in(&mut b, rt, &first, "a guess").status, 422);
+        }
+    });
+    // ... another one, on its own thread with its own copy of the application, refuses the sixth.
+    with_app("accounts-workers", &files, move |rt| {
+        let mut b = Browser::from("203.0.113.30");
+        assert_eq!(log_in(&mut b, rt, &email, "long enough").status, 429);
+        assert_eq!(log_in(&mut Browser::from("203.0.113.31"), rt, &email, "long enough").status, 303);
+    });
+}
+
+#[test]
+fn a_login_is_read_by_every_worker() {
+    let app = app_with("", "");
+    let files = [("app.ry", app.as_str())];
+    let email = address("everywhere");
+    let (send, receive) = std::sync::mpsc::channel();
+    with_app("accounts-everywhere", &files, move |rt| {
+        let mut b = Browser::default();
+        assert_eq!(sign_up(&mut b, rt, "Everywhere", &email, "long enough").status, 303);
+        send.send(b.cookies).unwrap();
+    });
+    let cookies = receive.recv().unwrap();
+    with_app("accounts-everywhere", &files, move |rt| {
+        let mut b = Browser { cookies, ..Browser::default() };
+        assert_eq!(b.get(rt, "/").body, "Hello Everywhere");
+    });
+}
+
+#[test]
+fn without_a_mailer_the_link_is_printed_while_developing() {
+    let app = app_with("url: \"https://shop.example/\"", "");
+    with_app("accounts-printed", &[("app.ry", &app)], |rt| {
+        let email = address("printed");
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Printed", &email, "long enough").status, 303);
+        facile::rythme::io::capture();
+        let known = Browser::default().post(rt, "/forgot-password", &form(&[("email", &email)]));
+        let unknown = Browser::default().post(rt, "/forgot-password", &form(&[("email", &address("nobody"))]));
+        let shown = facile::rythme::io::take_captured();
+        assert_eq!((known.status, &known.body), (200, &unknown.body));
+        // One line, for the account only, with the address the application gave.
+        assert_eq!(shown.lines().count(), 1, "{shown}");
+        let link = shown.trim().strip_prefix(&format!("Password reset for {email}: ")).unwrap_or_else(|| panic!("{shown}"));
+        let path = link.strip_prefix("https://shop.example").unwrap_or_else(|| panic!("{link}"));
+        assert_eq!(Browser::default().get(rt, path).status, 200);
+    });
+}
+
+#[test]
+fn a_mailer_that_fails_tells_nothing_to_the_visitor() {
+    let app = app_with("mailer: fn(link) = fail(\"the mail server is down\")", "");
+    with_app("accounts-mailer-down", &[("app.ry", &app)], |rt| {
+        let email = address("unlucky");
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Unlucky", &email, "long enough").status, 303);
+        facile::rythme::io::capture();
+        let known = Browser::default().post(rt, "/forgot-password", &form(&[("email", &email)]));
+        let unknown = Browser::default().post(rt, "/forgot-password", &form(&[("email", &address("nobody"))]));
+        let shown = facile::rythme::io::take_captured();
+        assert_eq!((known.status, &known.body), (200, &unknown.body));
+        assert!(shown.contains("the mailer of `auth.accounts` failed") && shown.contains("the mail server is down"), "{shown}");
+    });
+}
+
+#[test]
+fn the_host_of_the_request_is_in_the_link_only_when_nothing_else_says() {
+    let app = "links = model(\"accounts_links\" {url: :text})\n\nfn last(req) = links |> order_by(:id :desc) |> db.first\n\n\
+               app(\"Essai\")\n  |> auth.accounts({secret: \"a key of at least thirty-two bytes, for the tests\" hasher: :fast_for_tests mailer: fn(link) = db.insert(links {url: link.url})})\n\
+               \x20 |> models([links])\n  |> on_get(\"/last\" last)\n";
+    with_app("accounts-host", &[("app.ry", app)], |rt| {
+        let email = address("hosted");
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Hosted", &email, "long enough").status, 303);
+        let mut ask = |headers: &[(&str, &str)]| {
+            let mut b = Browser::default();
+            assert_eq!(b.send_with(rt, "POST", "/forgot-password", headers, &form(&[("email", &email)])).status, 200);
+            json(&b.api(rt, "/last"))["url"].as_str().unwrap().to_string()
+        };
+        assert!(ask(&[]).starts_with("http://localhost/reset-password?token="));
+        assert!(ask(&[("host", "shop.example:8443"), ("x-forwarded-proto", "https")]).starts_with("https://shop.example:8443/reset-password?token="));
+        // A `Host` that is not a host is not written in a link.
+        assert!(ask(&[("host", "evil.example/path?x=")]).starts_with("http://localhost/reset-password?token="));
+    });
+}
+
+#[test]
+fn under_the_strict_shield_the_cookies_are_strict() {
+    let app = app_with("", "  |> on_get(\"/visit\" fn(req) = \"ok\" |> with_session({n: 1}))\n  |> middleware(mw.shield({preset: :strict}))\n");
+    with_app("accounts-strict", &[("app.ry", &app)], |rt| {
+        let mut b = Browser::default();
+        let a = b.get(rt, "/visit");
+        assert!(a.header("set-cookie").unwrap().ends_with("; HttpOnly; SameSite=Strict"), "{:?}", a.header("set-cookie"));
+        let a = sign_up(&mut b, rt, "Strict", &address("strict"), "long enough");
+        assert_eq!(a.status, 303, "{}", a.body);
+        assert!(a.all("set-cookie").iter().all(|c| c.contains("; SameSite=Strict")), "{:?}", a.all("set-cookie"));
+        // The pages keep their own policy under the shield: one header, theirs.
+        let a = b.get(rt, "/login");
+        assert_eq!(a.all("content-security-policy").len(), 1);
+        assert!(a.header("content-security-policy").unwrap().starts_with("default-src 'none'; style-src 'self' 'sha256-"));
+        assert!(a.header("x-frame-options").is_some(), "the other headers of the shield are there");
+        // The shield refuses the forms of another site before the pages do.
+        let a = b.send_with(rt, "POST", "/login", &[("sec-fetch-site", "cross-site")], "email=a%40b.c&password=x");
+        assert_eq!(a.status, 403);
+    });
+}
+
+#[test]
+fn only_what_reads_the_visitor_is_computed_again() {
+    let app = app_with(
+        "",
+        "  |> on_get(\"/plain\" fn(req) = \"plain {random(1 1000000000)}\")\n  |> on_get(\"/pure\" fn(req) = \"the same for everyone\")\n\
+         \x20 |> on_get(\"/session\" fn(req) = \"{random(1 1000000000)} {req.session()}\")\n  |> on_get(\"/guarded\" inside [auth.login_required])\n",
+    );
+    with_app("accounts-cache", &[("app.ry", &app)], |rt| {
+        let mut b = Browser::default();
+        // A page that reads the session, the user, or is behind `auth.login_required`: computed for each request.
+        assert_ne!(b.get(rt, "/session").body, b.get(rt, "/session").body);
+        assert_eq!(b.get(rt, "/").body, "Hello stranger");
+        assert_eq!(b.get(rt, "/guarded").status, 303);
+        let email = address("cached");
+        assert_eq!(sign_up(&mut b, rt, "Cached", &email, "long enough").status, 303);
+        assert_eq!(b.get(rt, "/").body, "Hello Cached");
+        assert_eq!(b.get(rt, "/guarded").body, "inside");
+        assert_eq!(b.get(rt, "/guarded").body, "inside");
+        // The answer given to a user is never given to a visitor.
+        assert_eq!(Browser::default().get(rt, "/").body, "Hello stranger");
+        assert_eq!(Browser::default().get(rt, "/guarded").status, 303);
+        // The login page, which reads nothing of the visitor, is the same for all.
+        assert_eq!(b.get(rt, "/login").body, Browser::default().get(rt, "/login").body);
+    });
+}
