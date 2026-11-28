@@ -17,11 +17,13 @@ use crate::http::Request;
 use crate::runtime::Runtime;
 
 /// The database of every test: in memory, whatever the project uses.
-const DATABASE: &str = "memory://";
+const MEMORY: &str = "memory://";
 
 pub(crate) struct Session {
     /// The `app.ry` of the project.
     entry: PathBuf,
+    /// The database each test starts on, empty: `memory://`, or SQLite in memory.
+    database: String,
     /// The application of the project, in its own interpreter.
     project: Option<Runtime>,
     /// The application a test gave to `client`, and its runtime: its
@@ -30,6 +32,10 @@ pub(crate) struct Session {
     /// The thread's settings (accounts, sessions, admin panel, pages) are
     /// those of `given`, or were: the project must be loaded again.
     project_stale: bool,
+    /// The applications given that started during this test: asked again
+    /// after another one, they are loaded again but not started a second
+    /// time (their migrations and `on_start` ran).
+    started: Vec<Value>,
     /// The cookies the responses set, sent back with the next requests.
     pub jar: Vec<(String, String)>,
 }
@@ -67,8 +73,17 @@ fn forget_everything() {
 }
 
 impl Session {
-    pub fn new(entry: &Path) -> Session {
-        Session { entry: entry.to_path_buf(), project: None, given: None, project_stale: false, jar: Vec::new() }
+    pub fn new(entry: &Path, sqlite: bool) -> Session {
+        let database = if sqlite { format!("sqlite://{}", super::SQLITE_IN_MEMORY) } else { MEMORY.to_string() };
+        Session {
+            entry: entry.to_path_buf(),
+            database,
+            project: None,
+            given: None,
+            project_stale: false,
+            started: Vec::new(),
+            jar: Vec::new(),
+        }
     }
 
     /// Loads the application of the project; `quiet` keeps the checker's
@@ -76,7 +91,7 @@ impl Session {
     fn load_project(&mut self, quiet: bool) -> Result<(), String> {
         self.given = None;
         let mut rt = Runtime::load(&self.entry, quiet).map_err(|e| e.0)?;
-        rt.force_database(DATABASE);
+        rt.force_database(&self.database);
         self.project = Some(rt);
         self.project_stale = false;
         Ok(())
@@ -87,21 +102,25 @@ impl Session {
     pub fn begin_test(&mut self, quiet: bool) -> Result<(), String> {
         self.jar.clear();
         self.given = None;
+        self.started.clear();
         forget_everything();
         if self.project.is_none() || self.project_stale {
             self.load_project(quiet)?;
         }
+        // One database for the test: every application it asks starts on it.
+        crate::orm::open(&self.database)?;
         let rt = self.project.as_mut().expect("the project");
         rt.forget();
-        rt.start(true)
+        rt.start_opened(true)
     }
 
     /// Makes the application of the project the one that answers.
     fn use_project(&mut self) -> Result<&mut Runtime, String> {
         if self.project.is_none() || self.project_stale {
-            // The database keeps what the test wrote: only the application changes.
+            // The database keeps what the test wrote, and the application
+            // started on it when the test began: as a worker, it only opens it.
             self.load_project(true)?;
-            self.project.as_mut().expect("the project").start(true)?;
+            self.project.as_mut().expect("the project").start_opened(false)?;
         }
         Ok(self.project.as_mut().expect("the project"))
     }
@@ -128,8 +147,12 @@ impl Session {
             self.project_stale = true;
             self.given = None;
             let mut rt = Runtime::of_value(app, &self.entry, migrations).map_err(|e| e.0)?;
-            rt.force_database(DATABASE);
-            rt.with_interp(it, |rt| rt.start(true))?;
+            rt.force_database(&self.database);
+            let again = self.started.iter().any(|a| matches!((a, app), (Value::Record(a), Value::Record(b)) if std::rc::Rc::ptr_eq(a, b)));
+            rt.with_interp(it, |rt| rt.start_opened(!again))?;
+            if !again {
+                self.started.push(app.clone());
+            }
             self.given = Some((app.clone(), rt));
         }
         Ok(&mut self.given.as_mut().expect("the application").1)

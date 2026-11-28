@@ -1,0 +1,69 @@
+# What `client` sends, and what it gives back.
+
+test "a page: its status, its headers, its body"
+  response = client.get("/")
+  assert_eq(response.status 200)
+  assert(response.headers["content-type"].starts_with("text/html") "a page is HTML")
+  assert(response.body.contains("<h1>Notes</h1>") "the heading")
+  assert(response.body.contains("3 notes") "the migration and on_start ran")
+  assert_eq(response.json None)
+  # The shield of the application answers too.
+  assert(response.headers["content-security-policy"].contains("default-src 'self'") "the policy of the shield")
+end
+
+test "a JSON body, and the JSON of the response"
+  created = client.post("/api/notes" {json: {title: "Milk" pinned: true}})
+  assert_eq(created.status 201)
+  assert_eq(created.json.title "Milk")
+  assert_eq(created.json.pinned true)
+  assert_eq(client.get("/api/notes/{created.json.id}").json.title "Milk")
+  assert_eq(client.put("/api/notes/{created.json.id}" {json: {title: "Bread" pinned: false}}).json.pinned false)
+  assert_eq(client.patch("/api/notes/{created.json.id}" {json: {pinned: true}}).json.title "Bread")
+  assert_eq(client.delete("/api/notes/{created.json.id}").status 204)
+  assert_eq(client.get("/api/notes/{created.json.id}").status 404)
+  assert_eq(client.post("/api/notes" {json: {}}).status 422)
+  assert_eq(client.post("/api/notes" {body: "\{oops"}).status 400)
+end
+
+test "a form, a raw body, headers and a query"
+  sent = client.post("/echo" {form: {name: "Ada Lovelace" tags: ["a" "b&c"]} headers: {"x-token": "abc"} query: {q: "café crème" page: 2}}).json
+  assert_eq(sent.method "post")
+  assert_eq(sent.kind "application/x-www-form-urlencoded")
+  assert_eq(sent.form.name "Ada Lovelace")
+  assert_eq(sent.body "name=Ada%20Lovelace&tags=a&tags=b%26c")
+  assert_eq(sent.token "abc")
+  assert_eq(sent.query.q "café crème")
+  assert_eq(sent.query.page "2")
+  assert_eq(sent.ip "127.0.0.1")
+  raw = client.put("/echo?a=1" {body: "plain text" headers: {"content-type": "text/plain"} query: {b: 2}}).json
+  assert_eq(raw.method "put")
+  assert_eq(raw.body "plain text")
+  assert_eq(raw.kind "text/plain")
+  assert_eq(raw.query {a: "1" b: "2"})
+  # The header written by hand replaces the one of `json`.
+  assert_eq(client.post("/echo" {json: {a: 1} headers: {"Content-Type": "application/vnd.api+json"}}).json.kind "application/vnd.api+json")
+end
+
+test "any method"
+  assert_eq(client.request(:delete "/echo").json.method "delete")
+  options = client.request(:options "/api/notes")
+  assert_eq(options.status 204)
+  assert(options.headers.allow.contains("POST") "the methods of the path")
+  head = client.request(:head "/")
+  assert_eq(head.status 200)
+  assert_eq(head.body "")
+end
+
+test "errors are responses"
+  assert_eq(client.get("/nowhere").status 404)
+  assert_eq(client.post("/").status 405)
+  failed = client.get("/broken")
+  assert_eq(failed.status 500)
+  assert(failed.json.error.contains("this handler fails") "the message, while developing")
+  # A redirection is given as it is, not followed.
+  left = client.get("/leave")
+  assert_eq(left.status 303)
+  assert_eq(left.headers.location "/")
+  # The firewall of the shield refuses an attack.
+  assert_eq(client.get("/" {query: {q: "1' OR '1'='1"}}).status 403)
+end

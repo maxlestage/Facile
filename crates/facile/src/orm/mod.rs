@@ -199,7 +199,12 @@ pub fn connect(url: &str) -> Result<Db, String> {
             #[cfg(feature = "sqlite")]
             {
                 let path = url.strip_prefix("sqlite://").or_else(|| url.strip_prefix("sqlite:")).unwrap_or("");
-                Box::new(sql::Sqlite::open(&crate::runtime::resolve(path))?)
+                if path == crate::testing::SQLITE_IN_MEMORY && crate::testing::active() {
+                    // A database of its own for each test of `facile test --sqlite`, gone with it.
+                    Box::new(sql::Sqlite::open(std::path::Path::new(path))?)
+                } else {
+                    Box::new(sql::Sqlite::open(&crate::runtime::resolve(path))?)
+                }
             }
             #[cfg(not(feature = "sqlite"))]
             return Err(not_compiled("SQLite", "sqlite"));

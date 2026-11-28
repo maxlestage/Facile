@@ -606,6 +606,13 @@ impl Runtime {
     /// completes the tables of the models, then runs `on_start`.
     pub fn start(&mut self, first: bool) -> Result<(), String> {
         crate::orm::open(&self.database_url())?;
+        self.start_opened(first)
+    }
+
+    /// What `start` does once the database of this thread is open: the
+    /// tests of `facile test` open one per test, and start on it every
+    /// application the test asks.
+    pub fn start_opened(&mut self, first: bool) -> Result<(), String> {
         if first {
             self.migrate()?;
         }

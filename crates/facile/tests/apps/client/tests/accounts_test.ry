@@ -1,0 +1,54 @@
+# Logging in, in a test.
+
+test "a visitor is asked to log in"
+  assert_eq(client.get("/hello").status 401)
+  to_login = client.get("/hello" {headers: {accept: "text/html"}})
+  assert_eq(to_login.status 303)
+  assert_eq(to_login.headers.location "/login?next=/hello")
+end
+
+test "client.login makes the user and logs it in"
+  user = client.login({email: "Ada@Example.com" name: "Ada"})
+  assert_eq(user.email "ada@example.com")
+  assert_eq(user.admin false)
+  assert_eq(client.get("/hello").body "Hello Ada")
+  assert_eq(client.get("/back").status 403)
+  assert_eq(db.count(auth.users) 1)
+  # Again: the same user, not another one.
+  assert_eq(client.login({email: "ada@example.com"}).id user.id)
+  assert_eq(db.count(auth.users) 1)
+  client.logout()
+  assert_eq(client.get("/hello").status 401)
+end
+
+test "an address alone, an administrator, a user made before"
+  assert_eq(client.login("grace@example.com").name "grace")
+  assert_eq(client.get("/hello").body "Hello grace")
+  assert_eq(client.login({email: "root@example.com" admin: true}).admin true)
+  assert_eq(client.get("/back").body "Back office")
+  # The addresses of `admins` are administrators as soon as they exist.
+  assert_eq(client.login("boss@example.com").admin true)
+  made = auth.create_user({email: "linus@example.com" name: "Linus" password: "a long password"})?
+  assert_eq(client.login(made).id made.id)
+  assert_eq(client.get("/hello").body "Hello Linus")
+end
+
+test "the pages of the accounts work, with passwords hashed fast"
+  sent = client.post("/login" {form: {email: "nobody@example.com" password: "wrong password"}})
+  assert_eq(sent.status 422)
+  auth.create_user({email: "ada@example.com" name: "Ada" password: "correct horse battery"})?
+  logged = client.post("/login" {form: {email: "ada@example.com" password: "correct horse battery"}})
+  assert_eq(logged.status 303)
+  assert_eq(client.get("/hello").body "Hello Ada")
+  client.post("/logout")
+  assert_eq(client.get("/hello").status 401)
+end
+
+test "failed logins are forgotten by the next test"
+  each(0..5 fn(i) = client.post("/login" {form: {email: "ada@example.com" password: "wrong password"}}))
+  assert_eq(client.post("/login" {form: {email: "ada@example.com" password: "wrong password"}}).status 429)
+end
+
+test "the next test can log in"
+  assert_eq(client.post("/login" {form: {email: "ada@example.com" password: "wrong password"}}).status 422)
+end

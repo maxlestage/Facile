@@ -1,0 +1,58 @@
+# What a test starts from, and what it keeps between its requests.
+
+use "../models/note.ry" as note
+
+test "each test starts on an empty database, where the application started"
+  assert_eq(db.count(note.notes) 3)
+  db.insert(note.notes {title: "Mine"})?
+  assert_eq(len(client.get("/api/notes").json) 4)
+  # In memory: Facile's own database, or SQLite with `facile test --sqlite`.
+  assert(contains(["memory" "sqlite"] client.get("/health").json.database.kind) "never the database of the project")
+end
+
+test "what the test before wrote is gone"
+  assert_eq(db.count(note.notes) 3)
+  assert_eq(db.all(note.notes).map { |n| n.title } ["From a migration" "First" "Second"])
+end
+
+test "the key-value store starts empty too"
+  assert_eq(client.get("/counted").body "1")
+  assert_eq(client.get("/counted").body "2")
+  assert_eq(kv.get("counted") Some(2))
+end
+
+test "and so does the next test"
+  assert_eq(kv.get("counted") None)
+  assert_eq(client.get("/counted").body "1")
+end
+
+test "cookies are kept between the requests of a test"
+  assert_eq(client.cookies() {})
+  assert_eq(client.get("/visits").json.n 1)
+  assert_eq(client.get("/visits").json.n 2)
+  assert(client.cookies().facile_session.len() > 20 "the signed session")
+  # A cookie header written by hand is sent instead of the cookies kept;
+  # the session its response sets is kept like any other.
+  assert_eq(client.get("/visits" {headers: {cookie: "other=1"}}).json.n 1)
+  assert_eq(client.get("/visits").json.n 2)
+  # A response that ends the session removes its cookie.
+  client.get("/leave")
+  assert_eq(client.cookies() {})
+  assert_eq(client.get("/visits").json.n 1)
+  client.forget()
+  assert_eq(client.get("/visits").json.n 1)
+end
+
+test "no cookie is left from the test before"
+  assert_eq(client.cookies() {})
+end
+
+test "a rate limit counts the requests of one test"
+  assert_eq(client.get("/limited").status 200)
+  assert_eq(client.get("/limited").status 200)
+  assert_eq(client.get("/limited").status 429)
+end
+
+test "and starts again with the next one"
+  assert_eq(client.get("/limited").status 200)
+end

@@ -1,0 +1,71 @@
+# Applications built in a test, next to the one of the project.
+
+use "../models/note.ry" as note
+
+fn only_with_token(req next) = match req.header("x-token")
+  Some("secret") -> next(req)
+  _ -> problem(403 "a token is needed")
+end
+
+small = app("Small")
+  |> on_get("/ping" fn(req) = "pong")
+  |> on_get("/guarded" fn(req) = "in" [only_with_token])
+  |> on_get("/count" fn(req) = "{db.count(note.notes)}")
+
+members = app("Members")
+  |> auth.accounts({prefix: "/auth"})
+  |> on_get("/me" fn(req) = unwrap(req.user()).email [auth.login_required])
+  |> on_start(fn() = auth.create_user({email: "first@example.com" name: "First" password: "a long password"}))
+
+## Counts its starts: `on_start` runs once per test, however often the application is asked.
+counting = app("Counting")
+  |> on_get("/starts" fn(req) = "{unwrap_or(kv.get("starts") 0)}")
+  |> on_start(fn() = kv.incr("starts"))
+
+test "an application of the test answers"
+  assert_eq(client.get(small "/ping").body "pong")
+  assert_eq(client.get(small "/").status 404)
+  assert_eq(client.get(small "/guarded").status 403)
+  assert_eq(client.get(small "/guarded" {headers: {"x-token": "secret"}}).body "in")
+  assert_eq(client.request(small :head "/ping").status 200)
+end
+
+test "it runs on the database of the test, which keeps its rows"
+  db.insert(note.notes {title: "Mine"})?
+  assert_eq(client.get(small "/count").body "4")
+  # Back to the application of the project, and to the other one again:
+  # neither starts a second time (`on_start` would add its rows again).
+  assert_eq(len(client.get("/api/notes").json) 4)
+  assert_eq(client.get(small "/count").body "4")
+  assert_eq(len(client.get("/api/notes").json) 4)
+end
+
+test "on_start runs once per test for each application"
+  assert_eq(client.get(counting "/starts").body "1")
+  assert_eq(client.get("/").status 200)
+  assert_eq(client.get(counting "/starts").body "1")
+  assert_eq(client.get(small "/ping").body "pong")
+  assert_eq(client.get(counting "/starts").body "1")
+end
+
+test "and once again in the next test"
+  assert_eq(client.get(counting "/starts").body "1")
+end
+
+test "its accounts are its own"
+  assert_eq(client.get(members "/me").status 401)
+  assert_eq(client.login(members "first@example.com").name "First")
+  assert_eq(client.get(members "/me").body "first@example.com")
+  assert_eq(client.get(members "/auth/login").status 200)
+  # The application of the project has its pages at the root.
+  assert_eq(client.get("/login").status 200)
+  assert_eq(client.get("/auth/login").status 404)
+end
+
+test "a list of migrations runs when it starts"
+  with_migration = app("Migrated")
+    |> models([note.notes])
+    |> migrations([migration(7 "one_more" fn() = db.insert(note.notes {title: "Seventh"}))])
+    |> on_get("/titles" fn(req) = db.all(note.notes).map { |n| n.title })
+  assert(contains(client.get(with_migration "/titles").json "Seventh") "the migration of this application ran")
+end

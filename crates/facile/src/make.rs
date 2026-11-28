@@ -436,6 +436,9 @@ struct Plan {
     app: AppFile,
     /// What to tell once it is done.
     next: Vec<String>,
+    /// A route the application must have once the lines are added: the
+    /// proof that they reached the application the file ends with.
+    route: Option<(&'static str, String)>,
 }
 
 /// Formats Rythme as `rythme fmt` does; as it is when it cannot be read.
@@ -443,9 +446,12 @@ fn formatted(code: &str) -> String {
     rythme::format::format(code).unwrap_or_else(|_| code.to_string())
 }
 
-fn load(file: &Path) -> Result<Vec<i64>, String> {
+/// Loads the application: the versions of its migrations, and its routes.
+fn load(file: &Path) -> Result<(Vec<i64>, Vec<(String, String)>), String> {
     let f = file.to_path_buf();
-    crate::on_big_stack(move || facile::runtime::Runtime::load(&f, true).map(|r| r.migration_versions()).map_err(|e| e.0))
+    crate::on_big_stack(move || {
+        facile::runtime::Runtime::load(&f, true).map(|r| (r.migration_versions(), r.routes.clone())).map_err(|e| e.0)
+    })
 }
 
 /// The variable of the model a file of `models/` defines (`posts = model("posts" {`).
@@ -521,6 +527,7 @@ fn model(plan: &mut Plan, args: &[String], api: bool, admin: bool) -> Result<(),
     if api {
         let path = format!("/api/{table}");
         plan.app.add_step(&format!("resource(\"{path}\" {value})"), &["resource", "models"]);
+        plan.route = Some(("GET", path.clone()));
         let sent: Vec<String> = fields.iter().filter_map(|f| f.sample().map(|v| format!("{}: {v}", f.name))).collect();
         let mut test = format!(
             "# The REST API of the {table} (`resource(\"{path}\" {value})` in app.ry), tested\n# by `facile test`: in memory, on an empty database.\n\ntest \"the API of {table} creates a row, then lists it\"\n  created = client.post(\"{path}\" {{json: {{{}}}}})\n  assert_eq(created.status 201)\n",
@@ -630,6 +637,7 @@ fn page(plan: &mut Plan, args: &[String]) -> Result<(), String> {
     ));
     plan.app.add_use("pages", &name)?;
     plan.app.add_step(&format!("on_get(\"{path}\" {name}.show)"), &["on_get", "resource", "models"]);
+    plan.route = Some(("GET", path.clone()));
     plan.next.push(tr(&format!("the page: http://localhost:3000{path}"), &format!("la page : http://localhost:3000{path}")));
     Ok(())
 }
@@ -691,6 +699,7 @@ fn auth(plan: &mut Plan) -> Result<(), String> {
         ));
     }
     plan.app.add_step("auth.accounts()", &["resource", "models", "database", "nuage"]);
+    plan.route = Some(("GET", "/login".to_string()));
     plan.files.push((
         PathBuf::from("tests/accounts_test.ry"),
         "# The accounts (`auth.accounts()` in app.ry), tested by `facile test`:\n# passwords are hashed with almost no work there, and `client.login` logs a\n# user in without the login page.\n\ntest \"the account page is for users who logged in\"\n  assert_eq(client.get(\"/account\").status 401)\n  user = client.login({email: \"ada@example.com\" name: \"Ada\"})\n  assert_eq(user.email \"ada@example.com\")\n  assert_eq(client.get(\"/account\").status 200)\n  client.logout()\n  assert_eq(client.get(\"/account\").status 401)\nend\n\ntest \"a visitor who asks for a page is sent to the login page\"\n  response = client.get(\"/account\" {headers: {accept: \"text/html\"}})\n  assert_eq(response.status 303)\n  assert(response.headers.location.starts_with(\"/login\") \"to the login page\")\nend\n"
@@ -721,8 +730,8 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
     crate::set_global(&file, false);
     // The application as it is: whether it loads, and its migrations.
     let before = load(&file);
-    let versions = before.clone().unwrap_or_default();
-    let mut plan = Plan { files: Vec::new(), app: AppFile::new(&original), next: Vec::new() };
+    let versions = before.clone().map(|(versions, _)| versions).unwrap_or_default();
+    let mut plan = Plan { files: Vec::new(), app: AppFile::new(&original), next: Vec::new(), route: None };
     match command {
         "make:model" => model(&mut plan, args, api, admin_too)?,
         "make:api" => model(&mut plan, args, true, admin_too)?,
@@ -764,8 +773,13 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
         }
         std::fs::write(&app_path, &new).map_err(|e| format!("app.ry: {e}"))?;
         let lines = plan.app.added.iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n");
-        match (load(&file), &before) {
-            (Ok(_), _) => println!("✓ app.ry\n{lines}"),
+        // Loaded again: the lines are read, and the route they add is there.
+        let after = load(&file).and_then(|(_, routes)| match &plan.route {
+            Some((method, path)) if !routes.iter().any(|(m, p)| m == method && p == path) => Err(String::new()),
+            _ => Ok(()),
+        });
+        match (after, &before) {
+            (Ok(()), _) => println!("✓ app.ry\n{lines}"),
             (Err(_), Err(_)) => println!(
                 "{}",
                 tr(

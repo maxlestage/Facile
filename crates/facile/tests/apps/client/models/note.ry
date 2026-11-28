@@ -1,0 +1,5 @@
+## The notes of the application `client`, which the tests of `facile test` fill and read.
+notes = model("notes" {
+  title: field(:text {required: true max: 80})
+  pinned: field(:bool {default: false})
+})

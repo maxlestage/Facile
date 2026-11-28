@@ -48,6 +48,9 @@ mod session;
 pub use runner::{run, Options, Summary};
 pub(crate) use session::{with_session, Session};
 
+/// The path of an SQLite database in memory (`facile test --sqlite`).
+pub(crate) const SQLITE_IN_MEMORY: &str = ":memory:";
+
 thread_local! {
     static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

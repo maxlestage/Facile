@@ -32,7 +32,7 @@ Usage:
   facile dev [APP]         serve with live reload and detailed errors
   facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL)
   facile check [APP]       check the application without serving it
-  facile test [APP]        run the tests written in Rythme, in memory (--filter NAME)
+  facile test [APP]        run the tests written in Rythme, in memory (--filter NAME, --sqlite)
   facile routes [APP]      list the routes, with what each one does
   facile doctor [APP]      check what the project needs: the application, the database,
                            APP_KEY, the port...
@@ -58,7 +58,7 @@ Utilisation :
   facile dev [APP]         sert avec rechargement et erreurs détaillées
   facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL)
   facile check [APP]       vérifie l'application sans la servir
-  facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM)
+  facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM, --sqlite)
   facile routes [APP]      liste les routes, avec ce que fait chacune
   facile doctor [APP]      vérifie ce dont le projet a besoin : l'application, la base,
                            APP_KEY, le port...
@@ -97,6 +97,8 @@ struct Options {
     admin: bool,
     /// `--filter NAME`: the tests `facile test` runs.
     filters: Vec<String>,
+    /// `--sqlite`: `facile test` on SQLite in memory.
+    sqlite: bool,
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -124,6 +126,7 @@ fn parse_args() -> Result<Options, String> {
             "--minimal" => o.minimal = true,
             "--api" => o.api = true,
             "--admin" => o.admin = true,
+            "--sqlite" => o.sqlite = true,
             "--filter" | "--filtre" | "-f" => o.filters.push(
                 args.next()
                     .ok_or_else(|| tr("--filter needs a part of the name of a test", "--filter attend une partie du nom d'un test"))?,
@@ -386,7 +389,7 @@ fn test(o: &Options) -> ExitCode {
     if paths.is_empty() {
         paths.push(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
     }
-    let options = facile::testing::Options { filters: o.filters.clone() };
+    let options = facile::testing::Options { filters: o.filters.clone(), sqlite: o.sqlite };
     let run = options.clone();
     match on_big_stack(move || facile::testing::run(&file, &paths, &run)) {
         Ok(summary) if summary.ok(&options) => ExitCode::SUCCESS,
@@ -483,7 +486,8 @@ fn watched(name: &str, in_public: bool) -> bool {
 }
 
 /// The newest change among the files `facile dev` watches (and `.env`).
-/// Hidden folders, `target`, `node_modules` and the database's `data` are not read.
+/// Hidden folders, `target` and `node_modules` are not read; the files of a
+/// database (`data/`, `app.db`) are of no watched kind.
 fn last_change(root: &Path) -> SystemTime {
     let mut newest = std::fs::metadata(root.join(".env")).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut stack = vec![(root.to_path_buf(), false)];
@@ -498,7 +502,7 @@ fn last_change(root: &Path) -> SystemTime {
         for e in entries.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name == "target" || name == "node_modules" || (name == "data" && dir == root) {
+            if name.starts_with('.') || name == "target" || name == "node_modules" {
                 continue;
             }
             if p.is_dir() {

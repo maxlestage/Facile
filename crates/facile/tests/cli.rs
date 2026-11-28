@@ -1,0 +1,533 @@
+//! The command line, run as a user runs it: `facile new`, the generators
+//! `facile make:*`, `facile test` and its tests written in Rythme,
+//! `facile routes`, `facile doctor`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+impl Ran {
+    fn ok(&self) -> &Ran {
+        assert_eq!(self.code, 0, "it failed:\n{}\n{}", self.out, self.err);
+        self
+    }
+
+    fn fails(&self) -> &Ran {
+        assert_ne!(self.code, 0, "it should have failed:\n{}\n{}", self.out, self.err);
+        self
+    }
+
+    fn says(&self, text: &str) -> &Ran {
+        assert!(self.out.contains(text) || self.err.contains(text), "`{text}` is not in:\n{}\n{}", self.out, self.err);
+        self
+    }
+
+    fn does_not_say(&self, text: &str) -> &Ran {
+        assert!(!self.out.contains(text) && !self.err.contains(text), "`{text}` is in:\n{}\n{}", self.out, self.err);
+        self
+    }
+}
+
+/// Runs `facile` in `dir`, in English, with nothing of this machine's settings.
+fn facile_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_facile"));
+    cmd.current_dir(dir).args(args).args(["--lang", "en"]);
+    for name in ["APP_KEY", "NUAGE_URL", "NUAGE_TOKEN", "DATABASE_URL", "PORT", "FACILE_ENV", "NO_COLOR"] {
+        cmd.env_remove(name);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("facile runs");
+    Ran {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn facile(dir: &Path, args: &[&str]) -> Ran {
+    facile_with(dir, args, &[])
+}
+
+/// A new, empty folder for one test.
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("facile-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn write(dir: &Path, files: &[(&str, &str)]) {
+    for (path, content) in files {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+}
+
+fn read(dir: &Path, path: &str) -> String {
+    std::fs::read_to_string(dir.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// Every `.ry` file of a folder, with its path from it.
+fn rythme_files(dir: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "ry") {
+                out.push((p.strip_prefix(dir).unwrap().display().to_string(), std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Every Rythme file of the folder is written as `rythme fmt` writes it.
+fn assert_formatted(dir: &Path) {
+    for (path, text) in rythme_files(dir) {
+        let formatted = facile::rythme::format::format(&text).unwrap_or_else(|_| panic!("{path} cannot be read by the formatter"));
+        assert_eq!(formatted, text, "{path} is not formatted as `rythme fmt` formats it");
+    }
+}
+
+fn client_app() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/apps/client")
+}
+
+// ----- facile test ----------------------------------------------------------
+
+#[test]
+fn the_tests_written_in_rythme_run_against_the_application_in_memory() {
+    let app = client_app();
+    let elsewhere = folder("elsewhere");
+    // The databases the environment names are never opened.
+    let sqlite = elsewhere.join("never.db");
+    let nuage = elsewhere.join("never-nuage");
+    let env = [("DATABASE_URL", format!("sqlite://{}", sqlite.display())), ("NUAGE_URL", nuage.display().to_string())];
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let ran = facile_with(&elsewhere, &["test", app.to_str().unwrap()], &env);
+    ran.ok()
+        .says("tests/requests_test.ry\n  ✓ a page: its status, its headers, its body\n")
+        .says("  ✓ client.login makes the user and logs it in\n")
+        .says("  ✓ on_start runs once per test for each application\n")
+        .says("4 file(s), 25 test(s): 25 passed, 0 failed")
+        // The key of the tests is made for them: nothing says one is missing.
+        .does_not_say("APP_KEY");
+    assert!(!sqlite.exists() && !nuage.exists(), "the tests opened a database of the environment");
+    assert!(!app.join("data").exists(), "the tests wrote in the project");
+    // In the folder of the application, without naming it; and on SQLite in memory.
+    facile(&app, &["test"]).ok().says("25 passed, 0 failed");
+    facile(&app, &["test", "--sqlite"]).ok().says("25 passed, 0 failed");
+    assert!(!app.join(":memory:").exists());
+    // Some tests only, by a part of their name, or by their file.
+    facile(&app, &["test", "--filter", "LOGIN"])
+        .ok()
+        .says("2 test(s): 2 passed, 0 failed, 23 left out by the filter")
+        .does_not_say("a page: its status");
+    facile(&app, &["test", "tests/state_test.ry"]).ok().says("1 file(s), 8 test(s): 8 passed, 0 failed");
+    facile(&elsewhere, &["test", app.to_str().unwrap(), app.join("tests/accounts_test.ry").to_str().unwrap()])
+        .ok()
+        .says("1 file(s), 6 test(s)");
+    facile(&app, &["test", "--filter", "no such test"]).fails().says("No test name contains `no such test`.");
+}
+
+const SMALL_APP: &str = "fn home(req) = \"Hello\"\n\napp(\"Small\")\n  |> on_get(\"/\" home)\n";
+
+#[test]
+fn a_failed_test_is_reported_and_the_command_fails() {
+    let dir = folder("failures");
+    write(
+        &dir,
+        &[
+            ("app.ry", SMALL_APP),
+            (
+                "tests/home_test.ry",
+                "test \"it answers\" = assert_eq(client.get(\"/\").body \"Hello\")\n\ntest \"it says goodbye\"\n  assert_eq(client.get(\"/\").body \"Goodbye\")\nend\n\ntest \"it has another page\"\n  assert_eq(client.get(\"/other\").status 200)\nend\n",
+            ),
+            ("tests/broken_test.ry", "test \"never runs\" = assert_eq(1 +\n"),
+        ],
+    );
+    let ran = facile(&dir, &["test"]);
+    ran.fails()
+        .says("  ✓ it answers\n")
+        .says("  ✗ it says goodbye\n")
+        .says("got:      \"Hello\"")
+        .says("expected: \"Goodbye\"")
+        .says("tests/home_test.ry:4:3")
+        .says("✗ tests/broken_test.ry: the file has errors, so its tests could not run")
+        .says("Failed tests:\n  ✗ it says goodbye (")
+        .says("2 file(s), 3 test(s): 1 passed, 2 failed, 1 file(s) with errors");
+    // One file with errors is enough to fail, even when every test passes.
+    facile(&dir, &["test", "--filter", "answers"])
+        .fails()
+        .says("1 test(s): 1 passed, 0 failed, 2 left out by the filter, 1 file(s) with errors");
+    std::fs::remove_file(dir.join("tests/broken_test.ry")).unwrap();
+    facile(&dir, &["test", "--filter", "answers"]).ok();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn what_client_refuses_says_what_to_write() {
+    let dir = folder("misuse");
+    write(
+        &dir,
+        &[
+            ("app.ry", SMALL_APP),
+            (
+                "tests/misuse_test.ry",
+                "inner = app(\"Inner\") |> on_get(\"/\" fn(req) = client.get(\"/\").body)\nfolder = app(\"Folder\") |> migrations(\"migrations\")\n\ntest \"an option\" = client.get(\"/\" {jsn: 1})\ntest \"a path\" = client.get(\"home page\")\ntest \"two bodies\" = client.post(\"/\" {json: 1 form: {a: 1}})\ntest \"a header\" = client.get(\"/\" {headers: {\"bad name\": \"x\"}})\ntest \"a method\" = client.request(\"\" \"/\")\ntest \"accounts\" = client.login(\"ada@example.com\")\ntest \"a user\" = client.login(42)\ntest \"from a handler\" = assert_eq(client.get(inner \"/\").status 500)\ntest \"migrations of a folder\" = client.get(folder \"/\")\ntest \"not an application\" = client.get({name: \"x\"} \"/\")\n",
+            ),
+        ],
+    );
+    let ran = facile(&dir, &["test"]);
+    ran.fails()
+        .says("client.get: `jsn` is not one of its options: {json: value}")
+        .says("client.get: the path starts with `/` and has no space")
+        .says("client.post: a request has one body: `json`, `form` or `body`, not several")
+        .says("client.get: the header `bad name` cannot be sent")
+        .says("client.request: the method comes first")
+        .says("client.login: this needs accounts: add them to the application that is served")
+        .says("client.login: give the user to log in: `client.login({email: \"ada@example.com\"})`")
+        .says("the functions of `client` send requests from a test")
+        .says("  ✓ from a handler\n")
+        .says("client.get: an application built in a test lists its migrations")
+        .says("10 test(s): 1 passed, 9 failed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn without_tests_or_without_an_application() {
+    let dir = folder("none");
+    write(&dir, &[("app.ry", SMALL_APP)]);
+    facile(&dir, &["test"]).ok().says("No tests yet. Write one in tests/home_test.ry (or `facile make:test home`)");
+    // An application that does not load, or does not start: no test runs, and the command fails.
+    write(&dir, &[("tests/home_test.ry", "test \"it answers\" = assert_eq(client.get(\"/\").status 200)\n")]);
+    facile(&dir, &["test"]).ok();
+    write(&dir, &[("app.ry", "app(\"Broken\") |> on_get(\"/\" nothing)\n")]);
+    facile(&dir, &["test"]).fails().says("unknown name `nothing`").says("the application does not start, so no test ran").does_not_say("✓");
+    write(&dir, &[("app.ry", "app(\"Stops\") |> on_get(\"/\" fn(req) = \"x\") |> on_start(fn() = fail(\"no way\"))\n")]);
+    facile(&dir, &["test"]).fails().says("no way").says("so no test ran");
+    let empty = folder("no-app");
+    facile(&empty, &["test"]).fails().says("no application here");
+    // `client` is for the tests: the application itself does not know it.
+    write(&dir, &[("app.ry", "app(\"Uses\") |> on_get(\"/\" fn(req) = client.get(\"/\"))\n")]);
+    facile(&dir, &["check"]).fails().says("unknown name `client`");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
+// ----- facile new -----------------------------------------------------------
+
+#[test]
+fn a_new_application_is_checked_tested_and_formatted() {
+    let dir = folder("new");
+    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (13 files).").says("Database: Nuage DB, in data/");
+    let app = dir.join("my-app");
+    for file in [
+        "app.ry",
+        "models/tache.ry",
+        "client/compteur.ry",
+        "tests/app_test.ry",
+        "public/style.css",
+        ".env.example",
+        ".gitignore",
+        ".dockerignore",
+        "README.md",
+        "Dockerfile",
+        "heroku.yml",
+        "app.json",
+        ".github/workflows/ci.yml",
+    ] {
+        assert!(app.join(file).is_file(), "{file} is missing");
+    }
+    assert_formatted(&app);
+    let main = read(&app, "app.ry");
+    assert!(main.contains("app(\"my-app\")\n  |> nuage(\"data\")\n"), "{main}");
+    assert!(main.contains("|> health()") && main.contains("theme: true"));
+    assert!(read(&app, ".gitignore").lines().any(|l| l == "/data") && read(&app, ".gitignore").lines().any(|l| l == ".env"));
+    assert!(read(&app, ".env.example").contains("# NUAGE_URL=") && read(&app, ".env.example").contains("# APP_KEY="));
+    assert!(read(&app, "app.json").contains("\"NUAGE_TOKEN\"") && read(&app, "app.json").contains("\"name\": \"my-app\""));
+    let ci = read(&app, ".github/workflows/ci.yml");
+    assert!(ci.contains("- run: facile check .") && ci.contains("- run: facile test ."));
+    assert!(!read(&app, "README.md").contains("{{"));
+    facile(&dir, &["check", "my-app"]).ok().says("✓ my-app: no problems found, 8 route(s)");
+    facile(&dir, &["test", "my-app"]).ok().says("1 file(s), 4 test(s): 4 passed, 0 failed");
+    // Neither the checker nor the tests make the folder of the database.
+    assert!(!app.join("data").exists());
+    facile(&app, &["routes"])
+        .ok()
+        .says("GET     /api/taches      List the taches rows\n")
+        .says("GET     /health          Health check\n")
+        .says("GET     /\n");
+    // Not over an application that exists, nor under a name that is none.
+    facile(&dir, &["new", "my-app"]).fails().says("`my-app` already exists and is not empty");
+    facile(&dir, &["new", "a\"b"]).fails().says("give a simple name");
+    facile(&dir, &["new"]).fails().says("give the name of the application");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_minimal_application_has_nothing_in_the_browser() {
+    let dir = folder("minimal");
+    facile(&dir, &["new", "petite", "--minimal"]).ok().says("✓ petite created (10 files).");
+    let app = dir.join("petite");
+    assert!(!app.join("client").exists() && !app.join("public").exists() && !app.join("models").exists());
+    assert!(app.join(".env.example").is_file() && app.join("Dockerfile").is_file() && app.join(".github/workflows/ci.yml").is_file());
+    assert_formatted(&app);
+    assert!(!read(&app, "README.md").contains("client/compteur.ry"));
+    facile(&app, &["check"]).ok().says("2 route(s)");
+    facile(&app, &["test"]).ok().says("2 test(s): 2 passed, 0 failed");
+    // The generators work there as in a whole application.
+    facile(&app, &["make:api", "Post", "title:string"]).ok();
+    facile(&app, &["make:page", "about"]).ok();
+    facile(&app, &["check"]).ok().says("9 route(s)");
+    facile(&app, &["test"]).ok().says("3 file(s), 5 test(s): 5 passed, 0 failed");
+    assert_formatted(&app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ----- facile make:* --------------------------------------------------------
+
+#[test]
+fn the_generators_write_rythme_and_add_it_to_the_application() {
+    let dir = folder("make");
+    facile(&dir, &["new", "blog"]).ok();
+    let app = dir.join("blog");
+    let make = |args: &[&str]| facile(&app, args);
+
+    make(&["make:api", "Post", "title:string", "body:text", "published:bool", "views:int?", "slug:string:unique", "--admin"])
+        .ok()
+        .says("✓ models/post.ry\n")
+        .says("✓ tests/posts_api_test.ry\n")
+        .says("✓ app.ry\n    use models/post\n    models: post.posts\n    |> resource(\"/api/posts\" post.posts)\n    |> admin_panel({models: [post.posts]})\n");
+    assert_eq!(
+        read(&app, "models/post.ry"),
+        "## The posts: a table of the database (`posts`), also sent and received as JSON.\nposts = model(\"posts\" {\n  title: field(:text {required: true max: 255})\n  body: field(:text {required: true})\n  published: field(:bool {default: false})\n  views: :int\n  slug: field(:text {required: true unique: true max: 255})\n})\n"
+    );
+    make(&["make:model", "BlogComment", "body:text", "post:belongs_to", "rating:float?:index"]).ok().says("✓ models/blog_comment.ry\n");
+    assert!(read(&app, "models/blog_comment.ry").contains("blog_comments = model(\"blog_comments\" {\n  body: field(:text {required: true})\n  post: belongs_to(\"posts\")\n  rating: field(:float {index: true})\n})\n"));
+    make(&["make:model", "Tag"]).ok().says("add its fields in models/tag.ry");
+    assert!(read(&app, "models/tag.ry").ends_with("tags = model(\"tags\" {})\n"));
+    make(&["make:page", "about"]).ok().says("✓ pages/about.ry\n").says("✓ tests/about_test.ry\n").says("|> on_get(\"/about\" about.show)");
+    make(&["make:page", "PricingPlans"]).ok().says("|> on_get(\"/pricing-plans\" pricing_plans.show)");
+    make(&["make:migration", "add_slug"]).ok().says("✓ migrations/0001_add_slug.ry\n").says("|> migrations(\"migrations\")");
+    make(&["make:migration", "fill views"]).ok().says("✓ migrations/0002_fill_views.ry\n").does_not_say("app.ry");
+    assert!(read(&app, "migrations/0002_fill_views.ry").ends_with("migration(2 \"fill_views\" migrate_fill_views)\n"));
+    make(&["make:test", "checkout"]).ok().says("✓ tests/checkout_test.ry\n");
+    make(&["make:auth"]).ok().says("✓ tests/accounts_test.ry\n").says("|> auth.accounts()").says("APP_KEY");
+    make(&["make:admin", "Tache", "BlogComment", "auth.users"])
+        .ok()
+        .says("admin_panel: tache.taches\n    admin_panel: blog_comment.blog_comments\n    admin_panel: auth.users\n");
+
+    let main = read(&app, "app.ry");
+    assert!(
+        main.contains("use client/compteur\nuse models/tache\nuse models/post\nuse models/blog_comment\nuse models/tag\nuse pages/about\nuse pages/pricing_plans\n"),
+        "{main}"
+    );
+    assert!(
+        main.ends_with(
+            "app(\"blog\")\n  |> nuage(\"data\")\n  |> models([tache.taches post.posts blog_comment.blog_comments tag.tags])\n  |> migrations(\"migrations\")\n  |> resource(\"/api/taches\" tache.taches)\n  |> resource(\"/api/posts\" post.posts)\n  |> auth.accounts()\n  |> admin_panel({models: [post.posts tache.taches blog_comment.blog_comments auth.users]})\n  |> on_get(\"/\" accueil)\n  |> on_get(\"/about\" about.show)\n  |> on_get(\"/pricing-plans\" pricing_plans.show)\n  |> assets(\"/static\" \"public\")\n  |> health()\n  |> middleware(mw.shield())\n  |> on_start(remplir)\n"
+        ),
+        "{main}"
+    );
+    // What they wrote is formatted, checked, and its tests pass.
+    assert_formatted(&app);
+    facile(&app, &["check"]).ok();
+    facile(&app, &["test"]).ok().says("6 file(s), 11 test(s): 11 passed, 0 failed");
+    facile(&app, &["db:status"]).ok().says("1  add_slug    pending\n  2  fill_views  pending\n");
+    facile(&app, &["routes"]).ok().says("GET     /about").says("GET     /admin/posts").says("POST    /login");
+    let _ = std::fs::remove_dir_all(app.join("data"));
+
+    // Never over a file that exists: nothing is written, the application stays as it was.
+    let before = read(&app, "app.ry");
+    make(&["make:page", "about"]).fails().says("`pages/about.ry` already exists: a generator never overwrites a file");
+    make(&["make:model", "Post", "title:string"]).fails().says("`models/post.ry` already exists");
+    make(&["make:api", "Tache"]).fails().says("`models/tache.ry` already exists");
+    make(&["make:migration", "add_slug"]).fails().says("the migration `add_slug` already exists (migrations/0001_add_slug.ry)");
+    make(&["make:test", "checkout"]).fails().says("`tests/checkout_test.ry` already exists");
+    make(&["make:auth"]).fails().says("the application already has accounts");
+    // A test that exists stops the page it would test, before anything is written.
+    make(&["make:test", "contact"]).ok();
+    make(&["make:page", "contact"]).fails().says("`tests/contact_test.ry` already exists");
+    assert!(!app.join("pages/contact.ry").exists());
+    // What cannot be a name, a field, a model.
+    make(&["make:model"]).fails().says("give a name: `facile make:model Post title:string`");
+    make(&["make:model", "123"]).fails().says("`123` is not a name");
+    make(&["make:model", "Thing", "title"]).fails().says("`title` is not a field: write `name:kind`");
+    make(&["make:model", "Thing", "title:varchar"]).fails().says("`varchar` is not a kind of field");
+    make(&["make:model", "Thing", "title:string:primary"]).fails().says("`primary` is not a rule");
+    make(&["make:model", "Thing", "id:int"]).fails().says("`id` is a field every model already has");
+    make(&["make:model", "Thing", "a:int", "a:text"]).fails().says("the field `a` is given twice");
+    make(&["make:model", "User", "name:string"]).fails().says("the table `users` is the one of the accounts");
+    make(&["make:model", "Model"]).fails().says("`models`, the name of the model, is already a function of Facile");
+    make(&["make:admin"]).fails().says("give the models to manage");
+    make(&["make:admin", "Nothing"]).fails().says("no model `nothing` (models/nothing.ry does not exist)");
+    make(&["make:page", "post"]).fails().says("app.ry already uses a file under the name `post` (`use models/post`)");
+    make(&["make:nothing"]).fails().says("unknown generator `make:nothing`");
+    assert!(!app.join("models/thing.ry").exists() && !app.join("pages/post.ry").exists());
+    assert_eq!(read(&app, "app.ry"), before);
+    facile(&dir, &["make:page", "about"]).fails().says("no app.ry here");
+    // The list of the generators.
+    facile(&dir, &["make"]).ok().says("facile make:model Post title:string").says("facile make:admin Post Comment");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_application_written_by_hand_gets_the_lines_or_is_told_them() {
+    let dir = folder("by-hand");
+    // On one line, without `use`, with its own layout: the lines are added, and nothing else changes.
+    let by_hand = "# Mine.\n\nfn home(req)   =   \"Hello\"\n\napp(\"Mine\") |> on_get(\"/\" home)\n";
+    write(&dir, &[("app.ry", by_hand)]);
+    facile(&dir, &["make:page", "about"]).ok();
+    assert_eq!(
+        read(&dir, "app.ry"),
+        "# Mine.\n\nuse pages/about\n\nfn home(req)   =   \"Hello\"\n\napp(\"Mine\") |> on_get(\"/\" home)\n  |> on_get(\"/about\" about.show)\n"
+    );
+    facile(&dir, &["make:api", "Post", "title:string"]).ok();
+    facile(&dir, &["make:admin", "Post"]).ok();
+    facile(&dir, &["test"]).ok().says("2 file(s), 3 test(s): 3 passed, 0 failed");
+    assert!(read(&dir, "app.ry").contains("fn home(req)   =   \"Hello\"\n"), "the layout of a file that was not formatted is kept");
+
+    // Built by a function, or chosen by a `match`: the lines follow the expression the file ends with.
+    let wrapped = "fn home(req) = \"Hello\"\n\nfn build()\n  app(\"Wrapped\") |> on_get(\"/\" home)\nend\n\nbuild()\n";
+    let other = folder("wrapped");
+    write(&other, &[("app.ry", wrapped)]);
+    facile(&other, &["make:page", "about"]).ok();
+    facile(&other, &["check"]).ok().says("2 route(s)");
+    let chosen = "fn home(req) = \"Hello\"\n\nmatch env(\"NOTHING\")\n  Some(_) -> app(\"A\") |> on_get(\"/\" home)\n  None -> app(\"B\") |> on_get(\"/\" home)\nend\n";
+    let second = folder("chosen");
+    write(&second, &[("app.ry", chosen)]);
+    facile(&second, &["make:page", "contact"]).ok();
+    facile(&second, &["test"]).ok().says("1 test(s): 1 passed, 0 failed");
+    // An application whose end the lines do not reach: it is left as it was, and the lines are told.
+    let closed = "fn home(req) = \"Hello\"\n\nfirst = app(\"A\") |> on_get(\"/\" home)\n\nif true then first else first\n";
+    let third = folder("closed");
+    write(&third, &[("app.ry", closed)]);
+    facile(&third, &["make:page", "about"])
+        .fails()
+        .says("✓ pages/about.ry")
+        .says("app.ry could not take their lines (it is left as it was)")
+        .says("    use pages/about\n    |> on_get(\"/about\" about.show)");
+    assert_eq!(read(&third, "app.ry"), closed);
+    assert!(third.join("pages/about.ry").is_file());
+    // An application that already has errors gets the lines, and is told to check.
+    let broken = "app(\"Broken\")\n  |> on_get(\"/\" nothing)\n";
+    let fourth = folder("had-errors");
+    write(&fourth, &[("app.ry", broken)]);
+    facile(&fourth, &["make:page", "about"]).ok().says("app.ry had errors before (see `facile check`)");
+    assert_eq!(
+        read(&fourth, "app.ry"),
+        "use pages/about\n\napp(\"Broken\")\n  |> on_get(\"/\" nothing)\n  |> on_get(\"/about\" about.show)\n"
+    );
+    for d in [dir, other, second, third, fourth] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+// ----- facile routes, doctor, build -----------------------------------------
+
+#[test]
+fn routes_say_what_they_do() {
+    let dir = folder("routes");
+    write(
+        &dir,
+        &[(
+            "app.ry",
+            "notes = model(\"notes\" {title: :text})\n\napp(\"Routes\")\n  |> resource(\"/api/notes\" notes [:list :create])\n  |> on_get(\"/stats\" fn(req) = \"x\")\n  |> on_post(\"/a/rather/long/path/:id\" fn(req) = \"x\")\n  |> describe(:get \"/stats\" {summary: \"Statistics\" tags: [\"stats\"]})\n  |> health(\"/healthz\")\n  |> metrics()\n  |> api_docs(\"Notes\")\n",
+        )],
+    );
+    let ran = facile(&dir, &["routes"]);
+    ran.ok();
+    assert_eq!(
+        ran.out,
+        "GET     /api/notes               List the notes rows\nPOST    /api/notes               Create a row of notes\nGET     /stats                   Statistics\nPOST    /a/rather/long/path/:id\nGET     /healthz                 Health check\nGET     /metrics                 Prometheus metrics\nGET     /openapi.json            The OpenAPI document\nGET     /docs                    The API documentation\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_doctor_checks_what_a_project_needs() {
+    let dir = folder("doctor");
+    facile(&dir, &["new", "shop"]).ok();
+    let app = dir.join("shop");
+    // A port nobody listens on (taken, then given back).
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let ran = facile(&app, &["doctor", "--port", &free]);
+    ran.ok()
+        .says("facile ")
+        .says("  ✓ the application loads: shop, 8 route(s)\n")
+        .says("  ✓ the database answers: nuage, local (data)\n")
+        .says("  ! APP_KEY is not set: needed by sessions and accounts only\n      → in production, set it on your host")
+        .says("  ✓ islands: 1 component(s) in client/, the WebAssembly runtime is inside facile")
+        .says("  ✓ 1 file(s) of tests in tests/: `facile test` runs them\n")
+        .says(&format!("  ✓ the port {free} is free\n"))
+        .says("Ready: `facile dev` to develop")
+        .does_not_say("✗");
+    // A port that is taken is something to know, not a problem.
+    let taken = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    facile(&app, &["doctor", "--port", &port]).ok().says(&format!("  ! the port {port} is taken"));
+    facile_with(&app, &["doctor"], &[("PORT", &port)]).ok().says(&format!("  ! the port {port} is taken"));
+    drop(taken);
+    // A key: long enough, too short, missing in production.
+    let key = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    facile_with(&app, &["doctor", "--port", &free], &[("APP_KEY", key)]).ok().says("  ✓ APP_KEY is set");
+    facile_with(&app, &["doctor", "--port", &free], &[("APP_KEY", "short")])
+        .fails()
+        .says("  ✗ APP_KEY is too short")
+        .says("1 problem(s) to fix.");
+    facile_with(&app, &["doctor", "--port", &free], &[("FACILE_ENV", "production")]).fails().says("  ✗ APP_KEY is not set, in production");
+    facile_with(&app, &["doctor", "--port", &free], &[("FACILE_ENV", "production"), ("APP_KEY", key)]).ok();
+    // `.env` is read; it holds secrets.
+    write(&app, &[(".env", &format!("APP_KEY={key}\n"))]);
+    facile(&app, &["doctor", "--port", &free])
+        .ok()
+        .says("  ✓ APP_KEY is set")
+        .says("  ✓ `.env` is read, and kept out of Git by .gitignore");
+    write(&app, &[(".gitignore", "/data\n")]);
+    facile(&app, &["doctor", "--port", &free]).ok().says("  ! `.env` is read, but .gitignore does not list it");
+    std::fs::remove_file(app.join(".env")).unwrap();
+    // Migrations that have not run, accounts, no tests.
+    facile(&app, &["make:migration", "first"]).ok();
+    facile(&app, &["make:auth"]).ok();
+    std::fs::remove_dir_all(app.join("tests")).unwrap();
+    facile(&app, &["doctor", "--port", &free])
+        .ok()
+        .says("  ! 1 migration(s) have not run yet\n      → `facile db:migrate` runs them")
+        .says("  ! APP_KEY is not set: fine while you develop")
+        .says("  ! no tests in tests/\n      → `facile make:test home` writes a first one");
+    // A database that does not answer, an application that does not load: problems.
+    facile_with(&app, &["doctor", "--port", &free], &[("DATABASE_URL", "postgres://nobody:nothing@127.0.0.1:1/none")])
+        .fails()
+        .says("  ✗ the database does not answer (postgres)")
+        .does_not_say("nothing@");
+    write(&app, &[("app.ry", "app(\"Broken\") |> on_get(\"/\" nothing)\n")]);
+    facile(&app, &["doctor", "--port", &free]).fails().says("  ✗ the application does not load").says("`facile check` shows where and why");
+    // Outside a project: nothing to check, nothing wrong.
+    facile(&dir, &["doctor"]).ok().says("no application here (no app.ry)");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn there_is_nothing_to_build() {
+    let dir = folder("build");
+    facile(&dir, &["build"]).fails().says("there is nothing to build").says("`facile check`").says("`facile test`");
+    facile(&dir, &["help"])
+        .ok()
+        .says("facile test [APP]")
+        .says("facile doctor [APP]")
+        .says("facile make:model")
+        .does_not_say("facile build");
+    let _ = std::fs::remove_dir_all(&dir);
+}

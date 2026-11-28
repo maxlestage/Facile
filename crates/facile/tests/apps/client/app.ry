@@ -1,0 +1,57 @@
+# The application the tests written in Rythme (tests/*.ry, run by
+# `facile test`) ask: tests/cli.rs runs them.
+
+use models/note
+
+fn home(req) = page({title: "Notes" theme: true} main([
+  h1("Notes")
+  p("{db.count(note.notes)} notes")
+]))
+
+## What the request looked like, to check what `client` sent.
+fn echo(req) = {
+  method: req.method
+  query: req.query
+  agent: req.header("user-agent")
+  kind: req.header("content-type")
+  token: req.header("x-token")
+  body: req.body()
+  form: req.form()
+  ip: req.ip()
+}
+
+fn visits(req)
+  session = req.session()
+  n = unwrap_or(get(session "n") 0) + 1
+  json({n: n}) |> with_session({..session n: n})
+end
+
+fn leave(req) = redirect("/") |> clear_session()
+
+fn hello(req) = "Hello {unwrap(req.user()).name}"
+
+fn back_office(req) = "Back office"
+
+fn counted(req) = "{kv.incr("counted")}"
+
+fn broken(req) = fail("this handler fails")
+
+fn first_notes() = db.insert_all(note.notes [{title: "First"} {title: "Second" pinned: true}])
+
+app("Client")
+  |> models([note.notes])
+  |> migrations([migration(1 "third_note" [note.notes fn() = db.insert(note.notes {title: "From a migration"})])])
+  |> resource("/api/notes" note.notes)
+  |> auth.accounts({admins: ["boss@example.com"]})
+  |> on_get("/" home)
+  |> on_any("/echo" echo)
+  |> on_get("/visits" visits)
+  |> on_get("/leave" leave)
+  |> on_get("/hello" hello [auth.login_required])
+  |> on_get("/back" back_office [auth.admin_required])
+  |> on_get("/limited" fn(req) = "ok" [mw.rate_limit(2)])
+  |> on_get("/counted" counted)
+  |> on_get("/broken" broken)
+  |> health()
+  |> middleware(mw.shield())
+  |> on_start(first_notes)

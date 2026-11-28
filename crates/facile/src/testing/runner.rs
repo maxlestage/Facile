@@ -24,6 +24,10 @@ pub struct Options {
     /// Only the tests whose name contains one of these texts (ignoring
     /// case); all the tests when empty.
     pub filters: Vec<String>,
+    /// Each test starts on an empty SQLite database in memory, not on
+    /// Facile's own database in memory: for the applications that write SQL
+    /// by hand (`db.sql`, migrations in SQL).
+    pub sqlite: bool,
 }
 
 /// What the tests did.
@@ -72,7 +76,7 @@ pub fn run(entry: &Path, paths: &[PathBuf], options: &Options) -> Result<Summary
     let started = Instant::now();
     let root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
     super::set_active(true);
-    let mut first = Session::new(entry);
+    let mut first = Session::new(entry, options.sqlite);
     // Loaded and started once before any test: its problems are shown once,
     // and what a test file computes when it is read has a database.
     first.begin_test(false).map_err(|e| {
