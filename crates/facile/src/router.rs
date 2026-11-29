@@ -47,6 +47,24 @@ impl Pattern {
         Ok(Pattern { text: path.to_string(), segments })
     }
 
+    /// The paths this pattern answers, without the names of its parameters:
+    /// `/users/:id` and `/users/:name` are both `/users/:`.
+    pub fn shape(&self) -> String {
+        let mut out = String::new();
+        for s in &self.segments {
+            out.push('/');
+            match s {
+                Segment::Fixed(f) => out.push_str(f),
+                Segment::Param(_) => out.push(':'),
+                Segment::Rest(_) => out.push('*'),
+            }
+        }
+        if out.is_empty() {
+            out.push('/');
+        }
+        out
+    }
+
     pub fn is_static(&self) -> bool {
         self.segments.iter().all(|s| matches!(s, Segment::Fixed(_)))
     }
@@ -93,6 +111,11 @@ impl Pattern {
                 return rest.is_empty();
             }
             if rest.is_empty() && !path.ends_with('/') {
+                // `/files` matches `/files/*path`, with an empty `path`.
+                if let [Segment::Rest(_)] = &self.segments[i + 1..] {
+                    out.push("");
+                    return true;
+                }
                 return false;
             }
         }
@@ -242,5 +265,12 @@ mod tests {
         assert!(r.find("GET", "/u/1/p").is_none());
         assert!(r.find("DELETE", "/taches").is_none());
         assert_eq!(r.methods_for("/taches"), vec!["GET", "POST"]);
+        // The rest of the path may be empty, with or without the last `/`.
+        for path in ["/fichiers", "/fichiers/"] {
+            let f = r.find("GET", path).unwrap();
+            assert_eq!((f.route.target, f.values.clone()), (4, vec![""]), "{path}");
+        }
+        assert!(r.find("GET", "/fichiersx").is_none());
+        assert_eq!(r.methods_for("/fichiers"), vec!["GET"]);
     }
 }
