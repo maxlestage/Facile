@@ -266,10 +266,11 @@ fn the_tests_written_in_rythme_of_the_islands_pass_and_the_application_is_format
         .expect("facile runs");
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("no problems found"), "{said}");
-    // The names Facile adds hide nothing of Rythme (`update` is the components' own, known).
-    for name in ["query", "mutate", "invalidate", "set_query", "drop_query", "watch", "scene3d", "push3d"] {
+    // The names Facile adds hide nothing of Rythme, and the `update` each component defines is its own: not one warning.
+    for name in ["query", "mutate", "invalidate", "set_query", "drop_query", "watch", "scene3d", "push3d", "update"] {
         assert!(!said.contains(&format!("`{name}` hides")), "{said}");
     }
+    assert!(!said.contains("warning"), "{said}");
 
     // Every Rythme file of the application is written as `rythme fmt` writes it.
     let mut stack = vec![islands_app()];
@@ -285,5 +286,41 @@ fn the_tests_written_in_rythme_of_the_islands_pass_and_the_application_is_format
                 assert_eq!(formatted, text, "{} is not formatted as `rythme fmt` formats it", path.display());
             }
         }
+    }
+}
+
+/// The size the documentation gives for the modules the browser downloads is
+/// the size of the files this build serves, compressed as the server sends them.
+#[test]
+fn the_documentation_says_what_the_modules_weigh() {
+    use std::io::Write;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let megabytes = |bytes: usize| bytes as f64 / 1_000_000.0;
+    let compressed = |file: &str| {
+        let bytes = std::fs::read(root.join("assets").join(file)).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&bytes).unwrap();
+        (megabytes(bytes.len()), megabytes(gz.finish().unwrap().len()))
+    };
+    // The number written just before `after`, with a point or a comma.
+    let number_before = |text: &str, after: &str| -> f64 {
+        let end = text.find(after).unwrap_or_else(|| panic!("`{after}` is not in the page"));
+        let start = text[..end].rfind(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).map_or(0, |i| i + 1);
+        text[start..end].replace(',', ".").parse().unwrap_or_else(|_| panic!("no number before `{after}`"))
+    };
+    let (raw, gz) = compressed("facile.wasm");
+    let (_, scene) = compressed("scene.wasm");
+    for (page, unit, squeezed, before) in
+        [("en/islands.md", " MB", " compressed", " before compression"), ("fr/islands.md", " Mo", " compressé", " avant compression")]
+    {
+        let text = std::fs::read_to_string(root.join("../../site/docs").join(page)).unwrap();
+        let said = number_before(&text, &format!("{unit}{squeezed}"));
+        assert!((said - gz).abs() <= 0.1, "{page} says {said}{unit}{squeezed}, facile.wasm is {gz:.2}");
+        let said = number_before(&text, &format!("{unit}{before}"));
+        assert!((said - raw).abs() <= 0.1, "{page} says {said}{unit}{before}, facile.wasm is {raw:.2}");
+        // The 3D module, named after the first one in the same paragraph.
+        let rest = &text[text.find(&format!("{unit}{squeezed}")).unwrap() + 1..];
+        let said = number_before(rest, &format!("{unit}{squeezed}"));
+        assert!((said - scene).abs() <= 0.1, "{page} says {said}{unit}{squeezed} for the 3D, scene.wasm is {scene:.2}");
     }
 }
