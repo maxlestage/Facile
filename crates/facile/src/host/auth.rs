@@ -349,6 +349,24 @@ fn set_password(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     })
 }
 
+/// `auth.logout_everywhere(user)`, or with its id.
+fn logout_everywhere(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    util::mark_impure();
+    let id = match a.first() {
+        Some(u @ Value::Record(_)) => match field(u, "id") {
+            Some(Value::Int(id)) => *id,
+            _ => int_arg(a, 0, "auth.logout_everywhere", span)?,
+        },
+        _ => int_arg(a, 0, "auth.logout_everywhere", span)?,
+    };
+    // The accounts must be there: called outside a request too (a task, `on_start`).
+    crate::auth::state().map_err(|e| error("auth.logout_everywhere", e, span))?;
+    Ok(match crate::auth::end_logins(id) {
+        Ok(user) => it.ok(users::value(&user)),
+        Err(errors) => invalid(it, errors),
+    })
+}
+
 /// `auth.accounts`.
 pub static ACCOUNTS: Builtin = host!(
     "accounts",
@@ -390,6 +408,9 @@ pub static AUTH: &[Builtin] = &[
     host!("set_password", "auth.set_password(id password)", 2, 2, set_password,
         "Gives a user (its id, or its record) a new password: `Ok(user)` or `Err(...)`. Its sessions and its reset links end.",
         "Donne un nouveau mot de passe à un utilisateur (son identifiant, ou son enregistrement) : `Ok(utilisateur)` ou `Err(...)`. Ses sessions et ses liens de réinitialisation prennent fin."),
+    host!("logout_everywhere", "auth.logout_everywhere(user)", 1, 1, logout_everywhere,
+        "Logs a user (its record, or its id) out everywhere: every login it has, on every device, ends at its next request; its password stays. `Ok(user)`, or `Err({status: 404 ...})` without such a user. With `settings(app {session: {store: :kv}})` the logins kept on the server are deleted too.",
+        "Déconnecte un utilisateur (son enregistrement, ou son identifiant) partout : toutes ses connexions, sur tous ses appareils, prennent fin à leur prochaine requête ; son mot de passe reste. `Ok(utilisateur)`, ou `Err({status: 404 ...})` sans un tel utilisateur. Avec `settings(app {session: {store: :kv}})` les connexions gardées sur le serveur sont aussi supprimées."),
 ];
 
 /// What the reference says of `auth.users`, which is a value, not a function.

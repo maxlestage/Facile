@@ -33,7 +33,7 @@ end
 
 `req.body()` donne le corps en texte. Le JSON est lu directement en valeurs Rythme : les objets deviennent des enregistrements, `null` devient `None`.
 
-`req.session()` est la session du visiteur, un enregistrement gardé dans un cookie signé, et `req.user()` l'utilisateur connecté, quand l'application a des comptes : voir [Authentification](/docs/authentication).
+`req.session()` est la session du visiteur, un enregistrement gardé dans un cookie signé (ou sur le serveur, avec `settings(app {session: {store: :kv}})`), et `req.user()` l'utilisateur connecté, quand l'application a des comptes : voir [Authentification](/docs/authentication).
 
 `req.ip()` est l'adresse de la connexion. Derrière un proxy, c'est celle du proxy : nommez le proxy avec `settings(app {client_ip: :heroku})` (ou `:forwarded`, `:cloudflare`, `:fly`) et `req.ip()` est celle du visiteur, lue dans l'en-tête que ce proxy pose. Sur Heroku, c'est fait pour vous. Voir [Sécurité](/docs/security).
 

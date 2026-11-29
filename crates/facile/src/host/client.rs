@@ -338,7 +338,7 @@ fn login(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         }
         let user = users::find(user.id)?.unwrap_or(user);
         session.jar.retain(|(n, _)| n != USER_COOKIE && n != PENDING_COOKIE);
-        session.jar.push((USER_COOKIE.to_string(), state.session_token(&user)));
+        session.jar.push((USER_COOKIE.to_string(), state.session_token(&user)?));
         Ok(user)
     })?;
     Ok(users::value(&user))

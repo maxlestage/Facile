@@ -276,6 +276,11 @@ pub fn set_password(user: &User, password_hash: &str) -> Result<(), String> {
     )
 }
 
+/// Every session made before stops working, the password staying: logged out everywhere.
+pub fn end_sessions(user: &User) -> Result<(), String> {
+    update(user.id, vec!["session_version".into()], vec![Cell::Int(user.session_version + 1)])
+}
+
 /// Turns the two-factor codes on (with the encrypted secret) or off (`None`).
 pub fn set_two_factor(id: i64, sealed_secret: Option<&str>) -> Result<(), String> {
     update(

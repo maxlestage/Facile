@@ -80,6 +80,7 @@ pub struct Texts {
     pub code: &'static str,
     pub turn_on: &'static str,
     pub log_out: &'static str,
+    pub log_out_everywhere: &'static str,
     pub code_wrong_next: &'static str,
     pub code_wrong: &'static str,
     pub turned_on: &'static str,
@@ -138,6 +139,7 @@ static EN: Texts = Texts {
     code: "Code",
     turn_on: "Turn on two-factor codes",
     log_out: "Log out",
+    log_out_everywhere: "Log out of every device",
     code_wrong_next: "This code is not right: try the next one.",
     code_wrong: "This code is not right.",
     turned_on: "Two-factor codes are on: you will be asked for one at each login.",
@@ -196,6 +198,7 @@ static FR: Texts = Texts {
     code: "Code",
     turn_on: "Activer les codes à deux facteurs",
     log_out: "Se déconnecter",
+    log_out_everywhere: "Se déconnecter de tous les appareils",
     code_wrong_next: "Ce code n'est pas le bon : essayez le suivant.",
     code_wrong: "Ce code n'est pas le bon.",
     turned_on: "Les codes à deux facteurs sont activés : un code vous sera demandé à chaque connexion.",
@@ -323,6 +326,8 @@ pub struct Fields {
     pub token: String,
     pub code: String,
     pub secret: String,
+    /// `"1"` from the button that logs out of every device.
+    pub everywhere: String,
 }
 
 impl std::fmt::Debug for Fields {
@@ -446,6 +451,7 @@ pub fn account(config: &Config, user: &User, message: Option<Value>, setup: Opti
         }
     }
     content.push(form(&config.path("/logout"), vec![submit(t.log_out, true)]));
+    content.push(form(&config.path("/logout"), vec![hidden("everywhere", "1"), submit(t.log_out_everywhere, true)]));
     document(config, t.account, content)
 }
 

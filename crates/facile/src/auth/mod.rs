@@ -11,7 +11,10 @@
 //!   instances count together (in memory with `memory://`, see
 //!   [`crate::secure::throttle`]);
 //! - the login is a signed cookie (`HttpOnly`, `SameSite=Lax`), which a
-//!   change of password ends everywhere;
+//!   change of password ends everywhere; with `settings(app {session:
+//!   {store: :kv}})` the cookie holds a random id and the login is kept in
+//!   the key-value store, where logging out deletes it;
+//!   [`end_logins`] (`auth.logout_everywhere`) ends every login of a user;
 //! - the reset link is signed, lasts one hour and works once;
 //! - the secret of the two-factor codes is encrypted in the database, for
 //!   the row of its user.
@@ -43,6 +46,12 @@ use users::User;
 
 /// The cookie of a login: the user's id and the version of its sessions, signed.
 pub const USER_COOKIE: &str = "facile_user";
+/// The logins kept in the key-value store (`settings(app {session: {store:
+/// :kv}})`): `facile:login:<id>` holds the claim of the user, `id:version`;
+/// `facile:logins:<user>:<id>` lists the logins of a user, to end them all.
+const LOGIN_PREFIX: &str = "facile:login:";
+const LOGINS_PREFIX: &str = "facile:logins:";
+
 /// The cookie that remembers, for five minutes, who typed the right
 /// password and still has a two-factor code to give.
 pub const PENDING_COOKIE: &str = "facile_two_factor";
@@ -278,12 +287,41 @@ impl State {
 
     /// The user of a login cookie.
     pub fn session_user(&self, token: &str) -> Result<Option<User>, String> {
-        self.user_of_claim(&self.session, token)
+        if crate::session::store() != crate::session::Store::Kv {
+            return self.user_of_claim(&self.session, token);
+        }
+        // Kept on the server: the cookie names a login of the store, which names the user.
+        let Some(id) = self.session.unsign(token).filter(|id| crate::session::is_id(id)) else { return Ok(None) };
+        let Some((user, version)) = crate::kv::get(&format!("{LOGIN_PREFIX}{id}"))?.as_deref().and_then(users::parse_claim) else {
+            return Ok(None);
+        };
+        Ok(users::find(user)?.filter(|u| u.session_version == version))
     }
 
-    /// The value of the login cookie of a user.
-    pub fn session_token(&self, user: &User) -> String {
-        self.session.sign(&user.claim(), Some(Duration::from_secs(self.config.session_ttl)))
+    /// The value of the login cookie of a user; kept on the server, the
+    /// login is written in the store first.
+    pub fn session_token(&self, user: &User) -> Result<String, String> {
+        let ttl = Duration::from_secs(self.config.session_ttl);
+        if crate::session::store() != crate::session::Store::Kv {
+            return Ok(self.session.sign(&user.claim(), Some(ttl)));
+        }
+        let id = crate::session::new_id();
+        let ms = self.config.session_ttl.saturating_mul(1000);
+        crate::kv::set_for(&format!("{LOGIN_PREFIX}{id}"), &user.claim(), ms)?;
+        crate::kv::set_for(&format!("{LOGINS_PREFIX}{}:{id}", user.id), "", ms)?;
+        Ok(self.session.sign(&id, Some(ttl)))
+    }
+
+    /// Logging out: a login kept on the server is deleted from the store.
+    pub fn end_login(&self, token: &str) -> Result<(), String> {
+        if crate::session::store() != crate::session::Store::Kv {
+            return Ok(());
+        }
+        let Some(id) = self.session.unsign(token).filter(|id| crate::session::is_id(id)) else { return Ok(()) };
+        if let Some((user, _)) = crate::kv::get(&format!("{LOGIN_PREFIX}{id}"))?.as_deref().and_then(users::parse_claim) {
+            crate::kv::delete(&format!("{LOGINS_PREFIX}{user}:{id}"))?;
+        }
+        crate::kv::delete(&format!("{LOGIN_PREFIX}{id}")).map(|_| ())
     }
 
     /// The hash of a password; `None` when it is empty or too long.
@@ -406,6 +444,37 @@ pub fn create_user(email: &str, name: &str, password: &str, admin: bool) -> Resu
     }
 }
 
+/// The logins of a user kept on the server, deleted from the store; how many there were.
+fn delete_logins(user: i64) -> Result<usize, String> {
+    if crate::session::store() != crate::session::Store::Kv {
+        return Ok(0);
+    }
+    let prefix = format!("{LOGINS_PREFIX}{user}:");
+    let mut ended = 0;
+    for key in crate::kv::keys(&prefix)? {
+        let id = &key[prefix.len()..];
+        if crate::kv::delete(&format!("{LOGIN_PREFIX}{id}"))? {
+            ended += 1;
+        }
+        crate::kv::delete(&key)?;
+    }
+    Ok(ended)
+}
+
+/// Logs a user out everywhere: every login it has, on every device, ends
+/// (the version of its sessions changes, and the logins kept on the server
+/// are deleted). Its password stays.
+pub fn end_logins(id: i64) -> Result<User, Invalid> {
+    let database = |e: String| vec![("database", e)];
+    let Some(user) = users::find(id).map_err(database)? else {
+        return Err(vec![("id", tr("no user has this id", "aucun utilisateur n'a cet identifiant"))]);
+    };
+    users::end_sessions(&user).map_err(database)?;
+    delete_logins(id).map_err(database)?;
+    forget_seen();
+    users::find(id).map_err(database)?.ok_or_else(|| vec![("id", tr("no user has this id", "aucun utilisateur n'a cet identifiant"))])
+}
+
 /// Gives a user a new password: its sessions and reset links end.
 pub fn set_password(id: i64, password: &str) -> Result<User, Invalid> {
     let state = state().map_err(|e| vec![("accounts", e)])?;
@@ -420,6 +489,7 @@ pub fn set_password(id: i64, password: &str) -> Result<User, Invalid> {
     };
     let hash = state.hash(password).ok_or_else(|| vec![("password", t.password_long.to_string())])?;
     users::set_password(&user, &hash).map_err(database)?;
+    delete_logins(id).map_err(database)?;
     forget_seen();
     users::find(id).map_err(database)?.ok_or_else(|| vec![("id", tr("no user has this id", "aucun utilisateur n'a cet identifiant"))])
 }

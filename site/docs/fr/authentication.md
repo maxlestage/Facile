@@ -1,6 +1,6 @@
 # Authentification
 
-Les sessions et les comptes sont intégrés. Une **session** garde quelques valeurs pour un visiteur, dans un cookie signé. Les **comptes** ajoutent, en une ligne, les pages pour s'inscrire, se connecter, se déconnecter, choisir un nouveau mot de passe et activer les codes à deux facteurs, et disent à vos handlers qui est connecté.
+Les sessions et les comptes sont intégrés. Une **session** garde quelques valeurs pour un visiteur, dans un cookie signé ou sur le serveur. Les **comptes** ajoutent, en une ligne, les pages pour s'inscrire, se connecter, se déconnecter, choisir un nouveau mot de passe et activer les codes à deux facteurs, et disent à vos handlers qui est connecté.
 
 ```rythme
 fn tableau(req)
@@ -44,6 +44,28 @@ La session voyage dans un cookie, `facile_session`, qui contient l'enregistremen
 | Son secret | aucun : elle est signée, pas chiffrée. N'y mettez jamais un secret |
 
 Une réponse qui lit la session, ou l'écrit, est calculée à chaque requête : elle n'est jamais gardée par le [cache des réponses pures](/docs/requests).
+
+### Des sessions gardées sur le serveur
+
+```rythme
+app("Boutique") |> settings({session: {store: :kv ttl: 86400}})
+```
+
+Avec `store: :kv`, l'enregistrement est gardé sur le serveur, dans le [stockage clé-valeur](/docs/orm#le-stockage-cle-valeur) de l'application, et le cookie `facile_session` ne contient qu'un id tiré au hasard de 128 bits, signé. Rien d'autre ne change dans le code : `req.session()`, `with_session` et `clear_session` sont les mêmes.
+
+| | Dans le cookie (`:cookie`, par défaut) | Sur le serveur (`:kv`) |
+|---|---|---|
+| Ce que le visiteur garde | l'enregistrement, signé | un id tiré au hasard, signé |
+| Le visiteur peut-il la lire | oui : n'y mettez jamais un secret | non |
+| Sa taille | 3 800 octets au plus | 1 Mo au plus |
+| `clear_session` | supprime le cookie | supprime le cookie et l'enregistrement : une copie du cookie n'ouvre plus rien |
+| Plusieurs serveurs | lisent la même session, avec la même clé | lisent la même session quand ils partagent la base |
+| Ce qu'elle coûte | rien sur le serveur | une lecture du stockage par requête qui lit la session, une écriture par `with_session` |
+
+- **Où sont les enregistrements** : dans le stockage de la base de l'application, sous `facile:session:` suivi de l'id : la mémoire du serveur avec `memory://` (partagée par ses workers, perdue quand il s'arrête), Redis, un serveur Nuage DB, ou la table `facile_kv` de SQLite, PostgreSQL, MySQL, MongoDB ou d'un dossier Nuage DB. Chacun expire avec la session (`ttl`, en secondes, 30 jours sans lui ; `session_ttl` dit la même chose).
+- **L'id reste** d'un `with_session` au suivant. À une connexion, donnez au visiteur un nouvel id : `with_session(res {utilisateur: id} {renew: true})` supprime l'enregistrement de l'ancien id et écrit la session sous un nouveau, pour qu'un id connu avant la connexion (posé par quelqu'un d'autre, par exemple) n'ouvre plus rien après elle.
+- **Les connexions d'[`auth.accounts`](#les-comptes)** y sont gardées aussi : voir [Déconnecté partout](#deconnecte-partout).
+- Changer `store` met fin aux sessions écrites de l'autre façon : les visiteurs repartent de `{}`, et se reconnectent.
 
 ### La clé
 
@@ -154,6 +176,7 @@ app("Tâches") |> auth.accounts({registration: false}) |> on_start(semer)
 
 - `auth.create_user({email name password admin})` donne `Ok(utilisateur)`, ou `Err({status: 422 error fields: {email: "Cette adresse a déjà un compte"}})`.
 - `auth.set_password(id mot_de_passe)` (ou `auth.set_password(utilisateur mot_de_passe)`) donne un nouveau mot de passe à l'utilisateur : ses sessions et ses liens de réinitialisation prennent fin.
+- `auth.logout_everywhere(utilisateur)` (ou son identifiant) déconnecte l'utilisateur de tous ses appareils, en gardant son mot de passe (voir [Déconnecté partout](#deconnecte-partout)).
 - Les adresses de `admins: [...]` sont administrateurs dès qu'elles s'inscrivent ou se connectent. Un autre utilisateur le devient quand son `admin` est posé : `db.update(auth.users id {admin: true})`.
 - Une ligne insérée avec `db.insert(auth.users {...})` n'a pas de mot de passe : son propriétaire en choisit un avec la page du mot de passe oublié.
 
@@ -207,11 +230,30 @@ app("Tâches") |> auth.accounts({mailer: envoyer_le_lien url: "https://taches.ex
 
 Sur sa page de compte, un utilisateur ajoute la clé affichée à une application d'authentification (Google Authenticator, 1Password, Bitwarden, toute application qui connaît TOTP, RFC 6238 : la clé est aussi un lien, `otpauth://…`, que ces applications ouvrent), puis saisit le code qu'elle montre. Dès lors, chaque connexion demande un code après le mot de passe. Désactiver les codes demande un code aussi. Un administrateur peut les désactiver pour un utilisateur qui a perdu son téléphone : `db.update(auth.users id {two_factor: false})`.
 
+### Déconnecté partout
+
+Un téléphone perdu, un ordinateur partagé : la page du compte a un bouton **Se déconnecter de tous les appareils**, et `auth.logout_everywhere(utilisateur)` fait la même chose depuis le code (une page d'administrateur, un changement d'e-mail) :
+
+```rythme
+fn tout_fermer(req) = match auth.logout_everywhere(unwrap(req.user()))
+  Ok(_) -> redirect("/login")
+  Err(e) -> problem(500 e.error)
+end
+
+app("Tâches")
+  |> auth.accounts()
+  |> on_post("/securite/partout" tout_fermer [auth.login_required])
+```
+
+Chaque connexion de l'utilisateur prend fin à sa prochaine requête, sur tous ses appareils : la version de ses sessions change, comme avec un nouveau mot de passe, et son mot de passe reste. `Ok(utilisateur)`, ou `Err({status: 404 ...})` pour un identifiant qui n'est pas un utilisateur.
+
+Avec `settings(app {session: {store: :kv}})`, chaque connexion est aussi gardée dans le stockage clé-valeur : le cookie `facile_user` contient un id tiré au hasard, signé, le stockage contient l'utilisateur qu'il connecte (sous `facile:login:`) et la liste des connexions de chaque utilisateur (sous `facile:logins:`). Se déconnecter supprime la connexion, si bien qu'une copie de son cookie n'ouvre plus rien ; un nouveau mot de passe et `auth.logout_everywhere` les suppriment toutes.
+
 ### Comment cela vous protège
 
 - **Les mots de passe** sont hachés avec Argon2id, avec les paramètres de l'OWASP (19 Mio de mémoire, 2 passes), chacun avec son propre sel ; 8 caractères au moins, 1 024 octets au plus. Une adresse sans compte met autant de temps à être refusée qu'un mauvais mot de passe : les temps de réponse ne disent pas quelles adresses ont un compte.
 - **Les essais** : les connexions ratées et les demandes de lien de réinitialisation sont comptées par compte et par adresse du client, les mauvais codes à deux facteurs par compte. Après 5 échecs, les essais suivants sont refusés pendant 15 minutes, même les bons : `429`, avec `Retry-After`. Un succès oublie les échecs. L'adresse est celle que donne `req.ip()` : derrière un proxy, réglez [`client_ip`](/docs/security). Les compteurs vivent dans le [stockage clé-valeur](/docs/orm#le-stockage-cle-valeur) de la base de l'application (le stockage d'un serveur Nuage DB, Redis, ou la table `facile_kv` d'une base SQL, de MongoDB ou d'un dossier Nuage DB), sous `facile:throttle:` suivi d'une empreinte (aucune adresse n'y est écrite), et chacun finit avec ses 15 minutes : plusieurs instances derrière un répartiteur de charge qui partagent la base comptent ensemble. Avec `memory://`, ils sont dans la mémoire du serveur, partagés par ses workers, et perdus quand il s'arrête. Une connexion sans échec avant elle coûte une lecture du stockage ; `kv.clear()` oublie les comptes avec le reste.
-- **Les connexions** sont des cookies signés (`facile_user` : `HttpOnly`, `SameSite=Lax`, `Secure` en production). Ils contiennent l'identifiant de l'utilisateur et la version de ses sessions, rien d'autre. Changer le mot de passe met fin à toutes les connexions de l'utilisateur, sur tous ses appareils.
+- **Les connexions** sont des cookies signés (`facile_user` : `HttpOnly`, `SameSite=Lax`, `Secure` en production). Ils contiennent l'identifiant de l'utilisateur et la version de ses sessions, rien d'autre ; avec des sessions gardées sur le serveur, un id tiré au hasard. Changer le mot de passe, ou `auth.logout_everywhere`, met fin à toutes les connexions de l'utilisateur, sur tous ses appareils.
 - **Les liens de réinitialisation** sont signés, durent une heure, et ne servent qu'une fois : choisir le nouveau mot de passe met fin au lien avec les sessions.
 - **Les secrets à deux facteurs** sont chiffrés dans la base avec XChaCha20-Poly1305, avec une clé dérivée d'`APP_KEY` (pas celle qui signe) et liée à la ligne de l'utilisateur : copié dans une autre ligne, un secret ne s'ouvre pas.
 - **Les formulaires** envoyés par un autre site sont refusés (`403`), comme [`mw.csrf`](/docs/security) les refuse, avec ou sans le bouclier. `?next=` ne prend qu'un chemin du site.

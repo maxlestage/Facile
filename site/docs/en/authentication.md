@@ -1,6 +1,6 @@
 # Authentication
 
-Sessions and accounts are built in. A **session** keeps a few values for a visitor, in a signed cookie. **Accounts** add, in one line, the pages to sign up, log in, log out, choose a new password and turn on two-factor codes, and tell your handlers who is logged in.
+Sessions and accounts are built in. A **session** keeps a few values for a visitor, in a signed cookie or on the server. **Accounts** add, in one line, the pages to sign up, log in, log out, choose a new password and turn on two-factor codes, and tell your handlers who is logged in.
 
 ```rythme
 fn dashboard(req)
@@ -44,6 +44,28 @@ The session travels in a cookie, `facile_session`, which holds the record itself
 | Its secrecy | none: it is signed, not encrypted. Never put a secret in it |
 
 A response that reads the session, or writes it, is computed for each request: it is never kept by the [cache of pure responses](/en/docs/requests).
+
+### Sessions kept on the server
+
+```rythme
+app("Shop") |> settings({session: {store: :kv ttl: 86400}})
+```
+
+With `store: :kv`, the record is kept on the server, in the [key-value store](/en/docs/orm#the-key-value-store) of the application, and the cookie `facile_session` holds only a random id of 128 bits, signed. Nothing else changes in the code: `req.session()`, `with_session` and `clear_session` are the same.
+
+| | In the cookie (`:cookie`, the default) | On the server (`:kv`) |
+|---|---|---|
+| What the visitor holds | the record, signed | a random id, signed |
+| Can the visitor read it | yes: never put a secret in it | no |
+| Its size | 3,800 bytes at most | 1 MB at most |
+| `clear_session` | deletes the cookie | deletes the cookie and the record: a copy of the cookie opens nothing |
+| Several servers | read the same session, with the same key | read the same session when they share the database |
+| What it costs | nothing on the server | a read of the store for each request that reads the session, a write for each `with_session` |
+
+- **Where the records are**: in the store of the database of the application, under `facile:session:` followed by the id: the memory of the server with `memory://` (shared by its workers, gone when it stops), Redis, a Nuage DB server, or the table `facile_kv` of SQLite, PostgreSQL, MySQL, MongoDB or a Nuage DB folder. Each expires with the session (`ttl`, in seconds, 30 days when not given; `session_ttl` says the same).
+- **The id stays** from one `with_session` to the next. At a login, give the visitor a new one: `with_session(res {user: id} {renew: true})` deletes the record of the old id and writes the session under a new one, so that an id known before the login (planted by someone else, say) opens nothing after it.
+- **The logins of [`auth.accounts`](#accounts)** are kept there too: see [Logged out everywhere](#logged-out-everywhere).
+- Changing `store` ends the sessions written in the other way: visitors start again with `{}`, and log in again.
 
 ### The key
 
@@ -154,6 +176,7 @@ app("Tasks") |> auth.accounts({registration: false}) |> on_start(seed)
 
 - `auth.create_user({email name password admin})` gives `Ok(user)`, or `Err({status: 422 error fields: {email: "This address already has an account"}})`.
 - `auth.set_password(id password)` (or `auth.set_password(user password)`) gives the user a new password: its sessions and reset links end.
+- `auth.logout_everywhere(user)` (or its id) logs the user out of every device, its password kept (see [Logged out everywhere](#logged-out-everywhere)).
 - The addresses of `admins: [...]` are administrators as soon as they sign up or log in. Another user becomes one when its `admin` is set: `db.update(auth.users id {admin: true})`.
 - A row inserted with `db.insert(auth.users {...})` has no password: its owner chooses one with the forgotten-password page.
 
@@ -207,11 +230,30 @@ app("Tasks") |> auth.accounts({mailer: send_reset url: "https://tasks.example.co
 
 On their account page, a user adds the key shown to an authenticator app (Google Authenticator, 1Password, Bitwarden, any app that knows TOTP, RFC 6238: the key is also a link, `otpauth://…`, that such apps open), then types the code it shows. From then on, each login asks for a code after the password. Turning the codes off takes a code too. An administrator can turn them off for a user who lost their phone: `db.update(auth.users id {two_factor: false})`.
 
+### Logged out everywhere
+
+A lost phone, a shared computer: the account page has a button **Log out of every device**, and `auth.logout_everywhere(user)` does the same from code (an administrator's page, a change of e-mail):
+
+```rythme
+fn end_everything(req) = match auth.logout_everywhere(unwrap(req.user()))
+  Ok(_) -> redirect("/login")
+  Err(e) -> problem(500 e.error)
+end
+
+app("Tasks")
+  |> auth.accounts()
+  |> on_post("/security/everywhere" end_everything [auth.login_required])
+```
+
+Every login of the user ends at its next request, on every device: the version of its sessions changes, as with a new password, and its password stays. `Ok(user)`, or `Err({status: 404 ...})` for an id that is no user.
+
+With `settings(app {session: {store: :kv}})`, each login is also kept in the key-value store: the cookie `facile_user` holds a random id, signed, the store holds the user it logs in (under `facile:login:`) and the list of the logins of each user (under `facile:logins:`). Logging out deletes the login, so a copy of its cookie opens nothing; a new password and `auth.logout_everywhere` delete them all.
+
 ### How it protects you
 
 - **Passwords** are hashed with Argon2id, with OWASP's parameters (19 MiB of memory, 2 passes), each with its own salt; 8 characters at least, 1,024 bytes at most. An address without an account takes as long to refuse as a wrong password, so response times do not tell which addresses have an account.
 - **Guessing**: failed logins and requests for a reset link are counted per account and client address, wrong two-factor codes per account. After 5 failures the next tries are refused for 15 minutes, even right ones: `429`, with `Retry-After`. A success forgets the failures. The address is the one `req.ip()` gives: behind a proxy, set [`client_ip`](/en/docs/security). The counters live in the [key-value store](/en/docs/orm#the-key-value-store) of the application's database (a Nuage DB server's store, Redis, or the table `facile_kv` of an SQL database, of MongoDB or of a Nuage DB folder), under `facile:throttle:` followed by a digest (no address is written there), and each ends with its 15 minutes: several instances behind a load balancer that share the database count together. With `memory://` they are in the memory of the server, shared by its workers, and gone when it stops. A login without a failure before it costs one read of the store; `kv.clear()` forgets the counts with the rest.
-- **Logins** are signed cookies (`facile_user`: `HttpOnly`, `SameSite=Lax`, `Secure` in production). They hold the user's id and the version of its sessions, nothing else. Changing the password ends every login of the user, on every device.
+- **Logins** are signed cookies (`facile_user`: `HttpOnly`, `SameSite=Lax`, `Secure` in production). They hold the user's id and the version of its sessions, nothing else; with sessions kept on the server, a random id. Changing the password, or `auth.logout_everywhere`, ends every login of the user, on every device.
 - **Reset links** are signed, last one hour, and work once: choosing the new password ends the link with the sessions.
 - **Two-factor secrets** are encrypted in the database with XChaCha20-Poly1305, with a key derived from `APP_KEY` (not the one that signs) and bound to the user's row: copied to another row, a secret does not open.
 - **Forms** sent by another site are refused (`403`), the way [`mw.csrf`](/en/docs/security) refuses them, with or without the shield. `?next=` only takes a path of the site.

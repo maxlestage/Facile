@@ -55,6 +55,7 @@ fn fields_of(pairs: Vec<(String, String)>) -> Fields {
             "token" => f.token = v,
             "code" => f.code = v,
             "secret" => f.secret = v,
+            "everywhere" => f.everywhere = v,
             _ => {}
         }
     }
@@ -169,12 +170,12 @@ fn too_many(state: &State, wait: u64, view: impl FnOnce(&str) -> String) -> Resp
 }
 
 /// Logs `user` in: the cookie of the login, then the page asked.
-fn log_in(state: &State, user: &User, next: &str) -> Response {
+fn log_in(state: &State, user: &User, next: &str) -> Result<Response, String> {
     let mut r = see_other(safe_next(next, &state.config.home));
-    r.add_header("set-cookie", cookie_line(USER_COOKIE, &state.session_token(user), state.config.session_ttl));
+    r.add_header("set-cookie", cookie_line(USER_COOKIE, &state.session_token(user)?, state.config.session_ttl));
     r.add_header("set-cookie", cookie_line(PENDING_COOKIE, "", 0));
     forget_seen();
-    r
+    Ok(r)
 }
 
 /// Marks the administrators named by `auth.accounts(app {admins: [...]})`.
@@ -230,7 +231,7 @@ pub fn login(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
         r.add_header("set-cookie", cookie_line(PENDING_COOKIE, &token, PENDING_SECONDS));
         return done(r);
     }
-    done(log_in(&state, &user, &s.fields.next))
+    done(log_in(&state, &user, &s.fields.next).map_err(database(f, span))?)
 }
 
 pub fn logout(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
@@ -239,6 +240,16 @@ pub fn logout(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     let s = seen(f, span)?;
     if let Some(refused) = refused_form(&state, &s) {
         return done(refused);
+    }
+    // "Log out of every device": every login of the user ends, this one with them.
+    if s.fields.everywhere == "1" {
+        if let Some(user) = current_user(f, span)? {
+            super::end_logins(user.id).map_err(|e| error(f, e.into_iter().map(|(_, m)| m).collect::<Vec<_>>().join(", "), span))?;
+        }
+    }
+    // A login kept on the server is deleted: its cookie, copied, no longer opens anything.
+    if let Some(token) = request::current(f, span, |r| r.cookie_text(USER_COOKIE).map(|c| c.into_owned()))? {
+        state.end_login(&token).map_err(database(f, span))?;
     }
     let mut r = see_other(&state.config.path("/login"));
     r.add_header("set-cookie", cookie_line(USER_COOKIE, "", 0));
@@ -272,7 +283,7 @@ pub fn register(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     let Some(hash) = state.hash(&s.fields.password) else { return invalid(&vec![("password", t.password_long)]) };
     let admin = state.config.admins.contains(&address);
     match users::create(&address, &s.fields.name, &hash, admin) {
-        Ok(user) => done(log_in(&state, &user, &s.fields.next)),
+        Ok(user) => done(log_in(&state, &user, &s.fields.next).map_err(database(f, span))?),
         Err(users::CreateError::Taken) => invalid(&vec![("email", t.taken)]),
         Err(users::CreateError::Database(e)) => Err(error(f, e, span)),
     }
@@ -383,6 +394,7 @@ pub fn reset(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     };
     // Every session and every link made before stops working: this link too.
     users::set_password(&user, &hash).map_err(database(f, span))?;
+    super::delete_logins(user.id).map_err(database(f, span))?;
     let mut r = see_other(&format!("{}?reset=1", state.config.path("/login")));
     r.add_header("set-cookie", cookie_line(USER_COOKIE, "", 0));
     forget_seen();
@@ -517,7 +529,7 @@ pub fn challenge(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
         .attempt(&key, || state.totp_of(&user).is_some_and(|totp| totp.verify(&s.fields.code)))
         .map_err(database(f, span))?
     {
-        Ok(true) => done(log_in(&state, &user, &s.fields.next)),
+        Ok(true) => done(log_in(&state, &user, &s.fields.next).map_err(database(f, span))?),
         Ok(false) => done(page(422, pages::challenge(&state.config, &s.fields.next, Some(t.code_wrong)))),
         Err(wait) => done(too_many(&state, wait, |m| pages::challenge(&state.config, &s.fields.next, Some(m)))),
     }

@@ -158,6 +158,19 @@ The database: what the models and the queries of an application can now say.
   `navigate(url {reload: false})` (`{replace: true}` too), the back and
   forward buttons, and the links of the island, which then change the
   address without loading a page. `navigate(url)` alone still loads it.
+- **Sessions kept on the server.** `settings(app {session: {store: :kv ttl:
+  86400}})` keeps the record of `with_session` in the key-value store of
+  the application (memory, Redis, a Nuage DB server or the table
+  `facile_kv`): the cookie holds only a random id, signed, the visitor
+  cannot read the record, it may hold up to 1 MB, `clear_session` deletes
+  it, and the servers that share the database share the sessions.
+  `with_session(res record {renew: true})` gives the session a new id (at a
+  login). The signed cookie stays the default.
+- **Logins kept on the server, and logged out everywhere.** With `{session:
+  {store: :kv}}` the logins of `auth.accounts` are kept in the store too:
+  logging out deletes the login. `auth.logout_everywhere(user)` ends every
+  login of a user on every device, and the account page has a button that
+  does it, **Log out of every device**.
 
 ## 0.2.0 — 2026-11-29
 

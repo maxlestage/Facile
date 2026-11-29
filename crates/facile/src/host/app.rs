@@ -372,6 +372,11 @@ fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
             "`tls` gives the certificate and its private key, two PEM files: `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
             "`tls` donne le certificat et sa clé privée, deux fichiers PEM : `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
         ),
+        ("session", Value::Record(r)) => check_session(r, span),
+        ("session", _) => wrong(
+            "`session` says where sessions are kept and how long they last: `{session: {store: :kv ttl: 86400}}`",
+            "`session` dit où les sessions sont gardées et combien de temps elles durent : `{session: {store: :kv ttl: 86400}}`",
+        ),
         ("session_ttl", Value::Int(n)) if *n > 0 => Ok(()),
         ("session_ttl", _) => wrong(
             "`session_ttl` is how long a session lasts, in seconds, above 0: `{session_ttl: 86400}` for a day",
@@ -379,6 +384,36 @@ fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// What `{session: {...}}` may hold: where sessions are kept, how long they last.
+fn check_session(session: &Record, span: Span) -> Fallible<()> {
+    let wrong = |en: String, fr: String| Err(error("settings", tr(&en, &fr), span));
+    for (k, v) in session.iter() {
+        match (&**k, v) {
+            ("store", Value::Symbol(s)) if matches!(&*s.name(), "cookie" | "kv") => {}
+            ("store", _) => {
+                return wrong(
+                    format!("`store` is :cookie (the default: the session in its cookie, signed) or :kv (kept on the server, in the key-value store; the cookie holds an id), not {}", util::short(v)),
+                    format!("`store` vaut :cookie (par défaut : la session dans son cookie, signée) ou :kv (gardée sur le serveur, dans le stockage clé-valeur ; le cookie contient un id), pas {}", util::short(v)),
+                )
+            }
+            ("ttl", Value::Int(n)) if *n > 0 => {}
+            ("ttl", _) => {
+                return wrong(
+                    "`ttl` is how long a session lasts, in seconds, above 0: `{session: {ttl: 86400}}` for a day".into(),
+                    "`ttl` est la durée d'une session, en secondes, au-dessus de 0 : `{session: {ttl: 86400}}` pour un jour".into(),
+                )
+            }
+            (other, _) => {
+                return wrong(
+                    format!("`session` has no `{other}`: it takes `store` and `ttl`"),
+                    format!("`session` n'a pas de `{other}` : il prend `store` et `ttl`"),
+                )
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What `{tls: {...}}` may hold: the two files, and how the server uses them.
@@ -514,8 +549,8 @@ pub static APP: &[Builtin] = &[
         "A function called once when the server starts (to fill a database, say).",
         "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple)."),
     host!("settings", "settings(app settings)", 2, 2, settings,
-        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page), `{secret: \"...\"}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS and HTTP/2 served by the server itself, from two PEM files; `TLS_CERT` and `TLS_KEY` win; optional `http2: false`, `http3: true` (HTTP/3 too, on the UDP port of the same number, with a `facile` built with `--features http3`), `redirect: 80` for a port that sends plain HTTP to HTTPS, `challenges: \"/var/www/acme\"` for the files of a certificate tool).",
-        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: \"...\"}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS et HTTP/2 servis par le serveur lui-même, à partir de deux fichiers PEM ; `TLS_CERT` et `TLS_KEY` l'emportent ; en option `http2: false`, `http3: true` (HTTP/3 aussi, sur le port UDP du même numéro, avec un `facile` compilé avec `--features http3`), `redirect: 80` pour un port qui renvoie le HTTP en clair vers HTTPS, `challenges: \"/var/www/acme\"` pour les fichiers d'un outil de certificats)."),
+        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page), `{secret: \"...\"}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds), `{session: {store: :kv ttl: 86400}}` (sessions, and the logins of `auth.accounts`, kept on the server in the key-value store: the cookie holds only a random id; `:cookie`, the default, keeps them in their signed cookie), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS and HTTP/2 served by the server itself, from two PEM files; `TLS_CERT` and `TLS_KEY` win; optional `http2: false`, `http3: true` (HTTP/3 too, on the UDP port of the same number, with a `facile` built with `--features http3`), `redirect: 80` for a port that sends plain HTTP to HTTPS, `challenges: \"/var/www/acme\"` for the files of a certificate tool).",
+        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: \"...\"}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes), `{session: {store: :kv ttl: 86400}}` (les sessions, et les connexions d'`auth.accounts`, gardées sur le serveur dans le stockage clé-valeur : le cookie ne contient qu'un id tiré au hasard ; `:cookie`, par défaut, les garde dans leur cookie signé), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS et HTTP/2 servis par le serveur lui-même, à partir de deux fichiers PEM ; `TLS_CERT` et `TLS_KEY` l'emportent ; en option `http2: false`, `http3: true` (HTTP/3 aussi, sur le port UDP du même numéro, avec un `facile` compilé avec `--features http3`), `redirect: 80` pour un port qui renvoie le HTTP en clair vers HTTPS, `challenges: \"/var/www/acme\"` pour les fichiers d'un outil de certificats)."),
     host!("database", "database(app url)", 2, 2, database,
         "The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB: `nuage(app \"data\")`). `DATABASE_URL` wins when it is set.",
         "La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB : `nuage(app \"data\")`). `DATABASE_URL` l'emporte s'il est défini."),
