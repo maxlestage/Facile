@@ -438,9 +438,20 @@ fn login(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(users::value(&user))
 }
 
-/// `client.logout()`: the next requests come from a visitor, with the other cookies kept.
-fn logout(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
+/// `client.logout()`: the next requests come from a visitor, with the other
+/// cookies kept. A login kept on the server (`{session: {store: :kv}}`) is
+/// deleted from the store, as the page of logout does.
+fn logout(it: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     in_test("client.logout", span, |session| {
+        let token = session.jar.iter().find(|(n, _)| n == USER_COOKIE).map(|(_, v)| v.clone());
+        if let Some(token) = token {
+            // The project's application, when it has accounts: a login to another one is only forgotten.
+            if session.select(it, None).is_ok() {
+                if let Ok(state) = crate::auth::state() {
+                    state.end_login(&token)?;
+                }
+            }
+        }
         session.jar.retain(|(n, _)| n != USER_COOKIE && n != PENDING_COOKIE);
         Ok(Value::Unit)
     })
@@ -488,8 +499,8 @@ pub static CLIENT: &[Builtin] = &[
         "Logs a user in for the next requests of the test, without the login page: `client.login({email: \"ada@example.com\"})` makes the user when it does not exist (`name`, `password`, and `admin: true` for an administrator), and gives it. Needs `auth.accounts`. With an application first, logs in to that one.",
         "Connecte un utilisateur pour les requêtes suivantes du test, sans passer par la page de connexion : `client.login({email: \"ada@example.com\"})` crée l'utilisateur s'il n'existe pas (`name`, `password`, et `admin: true` pour un administrateur), et le donne. Demande `auth.accounts`. Avec une application en premier, connecte à celle-là."),
     host!("logout", "client.logout()", 0, 0, logout,
-        "Logs out: the next requests of the test come from a visitor. The other cookies are kept.",
-        "Déconnecte : les requêtes suivantes du test viennent d'un visiteur. Les autres cookies sont gardés."),
+        "Logs out: the next requests of the test come from a visitor. The other cookies are kept. A login kept on the server (`settings(app {session: {store: :kv}})`) is deleted from the store, as the page of logout does.",
+        "Déconnecte : les requêtes suivantes du test viennent d'un visiteur. Les autres cookies sont gardés. Une connexion gardée sur le serveur (`settings(app {session: {store: :kv}})`) est supprimée du stockage, comme le fait la page de déconnexion."),
     host!("forget", "client.forget()", 0, 0, forget,
         "Forgets every cookie: the next request comes from a new visitor.",
         "Oublie tous les cookies : la requête suivante vient d'un nouveau visiteur."),

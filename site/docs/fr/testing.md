@@ -160,11 +160,11 @@ end
 |---|---|
 | `client.login({email name password admin})` | l'utilisateur de cette adresse est connecté pour les requêtes suivantes ; il est créé s'il n'existe pas (`admin: true` pour un administrateur). Une adresse seule suffit : `client.login("ada@example.com")`. Donne l'utilisateur, `{id email name admin ...}` |
 | `client.login(utilisateur)` | connecte un utilisateur fait par `auth.create_user` |
-| `client.logout()` | les requêtes suivantes viennent d'un visiteur ; les autres cookies sont gardés |
+| `client.logout()` | les requêtes suivantes viennent d'un visiteur ; les autres cookies sont gardés. Avec les sessions gardées sur le serveur (`settings(app {session: {store: :kv}})`), la connexion est supprimée du stockage, comme par la page de déconnexion |
 | `client.forget()` | il ne reste aucun cookie : un nouveau visiteur |
 | `client.cookies()` | les cookies gardés, par nom : `client.cookies().facile_session` |
 
-Les pages des comptes se testent comme les autres (`client.post("/login" {form: {...}})`, `client.post("/register" ...)`). **Les mots de passe sont hachés presque sans travail sous `facile test`**, sans écrire `hasher: :fast_for_tests` : un test qui inscrit ou connecte quelqu'un n'attend pas Argon2id. Une clé signe les sessions et les connexions des tests : il n'y a pas d'`APP_KEY` à donner.
+Les pages des comptes se testent comme les autres (`client.post("/login" {form: {...}})`, `client.post("/register" ...)`). **Les mots de passe sont hachés presque sans travail sous `facile test`**, sans écrire `hasher: :fast_for_tests` : un test qui inscrit ou connecte quelqu'un n'attend pas Argon2id. Une clé signe les sessions et les connexions des tests : il n'y a pas d'`APP_KEY` à donner. Avec `settings(app {session: {store: :kv}})`, `client.login` garde la connexion dans le stockage clé-valeur du test, comme la page de connexion : `auth.logout_everywhere(utilisateur)` y met fin.
 
 ## La base de données
 

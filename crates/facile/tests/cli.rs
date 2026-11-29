@@ -143,6 +143,28 @@ fn the_tests_written_in_rythme_run_against_the_application_in_memory() {
     facile(&app, &["test", "--filter", "no such test"]).fails().says("No test name contains `no such test`.");
 }
 
+/// `client.login` with the sessions kept on the server: the login is in the
+/// key-value store, and what ends it there ends it for the test too.
+#[test]
+fn client_login_with_the_sessions_kept_on_the_server() {
+    let dir = folder("login-kv");
+    write(
+        &dir,
+        &[
+            (
+                "app.ry",
+                "fn hello(req) = \"Hello {unwrap(req.user()).name}\"\n\nfn visits(req)\n  n = unwrap_or(get(req.session() \"n\") 0) + 1\n  json({n: n}) |> with_session({..req.session() n: n})\nend\n\napp(\"Kept\")\n  |> settings({session: {store: :kv}})\n  |> auth.accounts()\n  |> on_get(\"/hello\" hello [auth.login_required])\n  |> on_get(\"/visits\" visits)\n",
+            ),
+            (
+                "tests/login_test.ry",
+                "test \"client.login keeps the login in the store\"\n  user = client.login({email: \"ada@example.com\" name: \"Ada\"})\n  assert_eq(client.get(\"/hello\").body \"Hello Ada\")\n  assert_eq(len(kv.keys(\"facile:login:\")) 1)\n  # The cookie holds an id, not the user.\n  assert(not client.cookies()[\"facile_user\"].contains(\"ada\") \"an id only\")\n  auth.logout_everywhere(user)\n  assert_eq(len(kv.keys(\"facile:login:\")) 0)\n  assert_eq(client.get(\"/hello\").status 401)\nend\n\ntest \"client.logout, then the page of logout\"\n  client.login(\"grace@example.com\")\n  assert_eq(client.get(\"/hello\").body \"Hello grace\")\n  client.logout()\n  assert_eq(client.get(\"/hello\").status 401)\n  assert_eq(len(kv.keys(\"facile:login:\")) 0)\n  client.login(\"grace@example.com\")\n  assert_eq(client.post(\"/logout\").status 303)\n  assert_eq(len(kv.keys(\"facile:login:\")) 0)\n  assert_eq(client.get(\"/hello\").status 401)\nend\n\ntest \"the session of the store, beside the login\"\n  client.login(\"linus@example.com\")\n  assert_eq(client.get(\"/visits\").json.n 1)\n  assert_eq(client.get(\"/visits\").json.n 2)\n  assert_eq(client.get(\"/hello\").body \"Hello linus\")\nend\n",
+            ),
+        ],
+    );
+    facile(&dir, &["test"]).ok().says("1 file(s), 3 test(s): 3 passed, 0 failed");
+    facile(&dir, &["test", "--sqlite"]).ok().says("3 passed, 0 failed");
+}
+
 const SMALL_APP: &str = "fn home(req) = \"Hello\"\n\napp(\"Small\")\n  |> on_get(\"/\" home)\n";
 
 #[test]

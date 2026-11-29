@@ -160,11 +160,11 @@ end
 |---|---|
 | `client.login({email name password admin})` | the user of this address is logged in for the next requests; it is made when it does not exist (`admin: true` for an administrator). An address alone is enough: `client.login("ada@example.com")`. Gives the user, `{id email name admin ...}` |
 | `client.login(user)` | logs in a user that `auth.create_user` made |
-| `client.logout()` | the next requests come from a visitor; the other cookies are kept |
+| `client.logout()` | the next requests come from a visitor; the other cookies are kept. With the sessions kept on the server (`settings(app {session: {store: :kv}})`), the login is deleted from the store, as by the page of logout |
 | `client.forget()` | no cookie is left: a new visitor |
 | `client.cookies()` | the cookies kept, by name: `client.cookies().facile_session` |
 
-The pages of the accounts are tested like any other (`client.post("/login" {form: {...}})`, `client.post("/register" ...)`). **Passwords are hashed with almost no work under `facile test`**, without writing `hasher: :fast_for_tests`: a test that signs up or logs in does not wait for Argon2id. A key signs the sessions and the logins of the tests: there is no `APP_KEY` to set.
+The pages of the accounts are tested like any other (`client.post("/login" {form: {...}})`, `client.post("/register" ...)`). **Passwords are hashed with almost no work under `facile test`**, without writing `hasher: :fast_for_tests`: a test that signs up or logs in does not wait for Argon2id. A key signs the sessions and the logins of the tests: there is no `APP_KEY` to set. With `settings(app {session: {store: :kv}})`, `client.login` keeps the login in the key-value store of the test, as the login page does: `auth.logout_everywhere(user)` ends it.
 
 ## The database
 
