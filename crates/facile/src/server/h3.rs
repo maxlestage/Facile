@@ -363,6 +363,8 @@ pub struct Connection {
     settled: bool,
     uni: Vec<Uni>,
     streams: Vec<Stream>,
+    /// The streams whose response QUIC took whole, until the client has it all.
+    leaving_streams: Vec<StreamId>,
     /// The bytes of the bodies arriving, and of the responses waiting; how many requests wait for room.
     held: usize,
     queued: usize,
@@ -389,6 +391,7 @@ impl Connection {
             settled: false,
             uni: Vec::new(),
             streams: Vec::new(),
+            leaving_streams: Vec::new(),
             held: 0,
             queued: 0,
             ready: 0,
@@ -792,8 +795,9 @@ impl Connection {
                 }
             }
         }
-        if !gone {
-            let _ = quic.send_stream(s.id).finish();
+        if !gone && quic.send_stream(s.id).finish().is_ok() {
+            // QUIC has it all; the client, not yet.
+            self.leaving_streams.push(s.id);
         }
         self.queued -= s.out.len() - s.sent;
         self.streams.remove(i);
@@ -806,8 +810,14 @@ impl Connection {
         }
     }
 
+    /// The client has the whole response of a stream.
+    pub fn finished(&mut self, id: StreamId) {
+        self.leaving_streams.retain(|s| *s != id);
+    }
+
     /// The client no longer reads a response.
     pub fn stopped(&mut self, quic: &mut Quic, id: StreamId) {
+        self.leaving_streams.retain(|s| *s != id);
         if let Some(i) = self.streams.iter().position(|s| s.id == id) {
             self.forget(i);
             let _ = quic.send_stream(id).reset(VarInt::from_u32(REQUEST_CANCELLED));
@@ -826,7 +836,7 @@ impl Connection {
             self.ready -= 1;
             self.serve(quic, i, handle);
         }
-        if self.leaving && self.streams.is_empty() && !self.over {
+        if self.leaving && self.streams.is_empty() && self.leaving_streams.is_empty() && !self.over {
             self.over = true;
             quic.close(Instant::now(), VarInt::from_u32(NO_ERROR), Default::default());
         }
@@ -923,7 +933,7 @@ impl Connection {
             let _ = quic.send_stream(id).reset(VarInt::from_u32(REQUEST_REJECTED));
         }
         self.ready = 0;
-        if self.streams.is_empty() {
+        if self.streams.is_empty() && self.leaving_streams.is_empty() {
             self.over = true;
             quic.close(Instant::now(), VarInt::from_u32(NO_ERROR), Default::default());
         }

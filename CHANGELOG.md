@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-HTTPS and HTTP/2 in the server, to do what Paquets does without a proxy:
+HTTPS, HTTP/2 and HTTP/3 in the server, to do what Paquets does without a proxy:
 
 - **`settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem"}})`**, or
   the variables `TLS_CERT` and `TLS_KEY` (which win): the server speaks
@@ -31,6 +31,17 @@ HTTPS and HTTP/2 in the server, to do what Paquets does without a proxy:
   `ENHANCE_YOUR_CALM` and the connection ends. When the server stops, each
   client is told which requests were handled (`GOAWAY`), the responses being
   sent are finished, and TLS says goodbye.
+- **HTTP/3**, for a `facile` built with `--features http3`:
+  `{tls: {... http3: true}}` also serves HTTP/3, over QUIC, on the UDP port
+  of the same number, and the responses of the TCP port tell browsers so
+  (`Alt-Svc`). QUIC is quinn-proto's (quinn's protocol as a state machine,
+  without a runtime), driven by each worker's event loop with a UDP socket
+  of its own; HTTP/3 and QPACK (without its dynamic table) are written for
+  the engine. The same request for the handlers, the same limits as HTTP/2,
+  an address to prove when a worker holds many connections, no 0-RTT. A
+  `facile` built without it says how to get it. Tested against quinn and h3
+  (a client that is not ours), with streams written by hand, and in
+  Chromium (`tests/browser/https.cjs ... h3`).
 - **`{tls: {... redirect: 80}}`** opens a plain port that sends every
   request to HTTPS (`308`); with `{challenges: "/var/www/acme"}` it also
   serves the files certbot writes to get a certificate (`--webroot`).
@@ -45,7 +56,7 @@ HTTPS and HTTP/2 in the server, to do what Paquets does without a proxy:
   WebSocket in `wss://`). A server without a certificate answers its
   requests exactly as before.
 - Deploying (English and French) has a new section, HTTPS without a proxy:
-  certificates, Let's Encrypt, renewals, HTTP/2 and its limits.
+  certificates, Let's Encrypt, renewals, HTTP/2 and its limits, HTTP/3.
 
 Islands share their data, and draw in 3D, as Paquets' do with Active.
 

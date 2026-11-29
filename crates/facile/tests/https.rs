@@ -571,6 +571,7 @@ fn settings_that_are_not_a_certificate_say_what_to_write() {
         ("tls-number", "{cert: 1 key: \"key.pem\"}", "`tls` names two PEM files, as texts"),
         ("tls-empty", "{cert: \"\" key: \"key.pem\"}", "`tls` names two PEM files, as texts"),
         ("tls-http2", "{cert: \"c\" key: \"k\" http2: :yes}", "`http2` is `true`"),
+        ("tls-http3", "{cert: \"c\" key: \"k\" http3: 1}", "`http3` is `true` to serve HTTP/3 too"),
         ("tls-redirect", "{cert: \"c\" key: \"k\" redirect: 0}", "`redirect` is the port that answers plain HTTP"),
         ("tls-redirect-text", "{cert: \"c\" key: \"k\" redirect: \"80\"}", "`{redirect: 80}`"),
         ("tls-challenges", "{cert: \"c\" key: \"k\" challenges: true}", "`challenges` is the folder a certificate tool writes in"),
@@ -586,20 +587,38 @@ fn settings_that_are_not_a_certificate_say_what_to_write() {
     // What is well written is read as written; the files are only opened when the server starts.
     support::with_app(
         "tls-settings",
-        &[("app.ry", &app("{cert: \"certs/fullchain.pem\" key: \"certs/privkey.pem\" http2: false redirect: 8080 challenges: \"acme\"}"))],
+        &[(
+            "app.ry",
+            &app("{cert: \"certs/fullchain.pem\" key: \"certs/privkey.pem\" http2: false http3: true redirect: 8080 challenges: \"acme\"}"),
+        )],
         |rt| {
             let tls = rt.settings.tls.clone().expect("the settings of TLS");
             assert_eq!((tls.cert.as_str(), tls.key.as_str()), ("certs/fullchain.pem", "certs/privkey.pem"));
-            assert_eq!((tls.http2, tls.redirect, tls.challenges.as_deref()), (false, Some(8080), Some("acme")));
+            assert_eq!((tls.http2, tls.http3, tls.redirect, tls.challenges.as_deref()), (false, true, Some(8080), Some("acme")));
         },
     );
     support::with_app("tls-defaults", &[("app.ry", &app("{cert: \"c.pem\" key: \"k.pem\"}"))], |rt| {
         let tls = rt.settings.tls.clone().unwrap();
-        assert_eq!((tls.http2, tls.redirect, tls.challenges), (true, None, None));
+        assert_eq!((tls.http2, tls.http3, tls.redirect, tls.challenges), (true, false, None, None));
     });
     support::with_app("tls-none", &[("app.ry", "fn home(req) = \"ok\"\napp(\"Plain\") |> on_get(\"/\" home)\n")], |rt| {
         assert!(rt.settings.tls.is_none());
     });
+}
+
+/// A `facile` built without HTTP/3 says how to get it, before it listens.
+#[cfg(not(feature = "http3"))]
+#[test]
+fn http_3_is_asked_of_a_build_that_has_it() {
+    let cert = certificate_in(&folder("no-http3"), "cert");
+    let mut config = facile::server::Config::default();
+    let said = facile::server::tls::setup(&mut config, &cert.cert, &cert.key, true, true, None, None).unwrap_err();
+    assert!(said.contains("built without HTTP/3") && said.contains("--features http3"), "{said}");
+    assert!(config.tls.is_none() && config.http3.is_none());
+    // Without `http3`, the same files make a server that speaks HTTPS and HTTP/2.
+    facile::server::tls::setup(&mut config, &cert.cert, &cert.key, true, false, Some(8080), None).unwrap();
+    assert!(config.tls.as_ref().is_some_and(|tls| tls.http2()) && config.http3.is_none());
+    assert_eq!(config.redirect.as_ref().map(|r| (r.addr.port(), r.port)), Some((8080, config.addr.port())));
 }
 
 /// A server whose connections may stay silent for a second, and whose requests must arrive within a second.

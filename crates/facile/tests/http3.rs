@@ -369,3 +369,24 @@ fn what_is_not_http_3_is_refused() {
         assert_eq!(exchange(&connection, &get("/")).await, Ended::Response(200, b"bonjour".to_vec()));
     });
 }
+
+#[test]
+fn a_request_that_does_not_arrive_is_given_up_alone() {
+    let (server, cert) = secure::serve_with("h3-slow", APP, 1, true, |config| {
+        config.read_timeout = Duration::from_secs(1);
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        config.http3 = Some(Http3::new(acceptor, config).expect("HTTP/3 starts"));
+    });
+    run(async {
+        let (_endpoint, connection, _control) = settled(server.port, &cert).await;
+        let (mut send, mut receive) = connection.open_bi().await.unwrap();
+        let post = frame(1, &section(&[(":method", "POST"), (":scheme", "https"), (":path", "/echo")]));
+        send.write_all(&[post, frame(0, b"the beginning")].concat()).await.unwrap();
+        // H3_REQUEST_CANCELLED: this request was given up; the connection is not.
+        match receive.read_to_end(1 << 20).await {
+            Err(quinn::ReadToEndError::Read(quinn::ReadError::Reset(code))) => assert_eq!(code.into_inner(), 0x10c),
+            other => panic!("the stream was not reset: {other:?}"),
+        }
+        assert_eq!(exchange(&connection, &get("/")).await, Ended::Response(200, b"bonjour".to_vec()));
+    });
+}

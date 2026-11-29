@@ -74,7 +74,7 @@ Sans proxy, le serveur parle HTTPS lui-même, avec TLS 1.2 et 1.3 et HTTP/2 : `s
 - les cookies sont `Secure` quel que soit le mode, et une requête arrivée par le HTTPS du serveur n'est jamais redirigée, quoi qu'un client écrive dans `X-Forwarded-Proto` ;
 - le port en clair de `redirect` ne répond rien d'autre qu'une redirection vers HTTPS (`308`) et les fichiers de défi d'un outil de certificats : aucune route de l'application n'est joignable en HTTP en clair ;
 - la clé privée est lue dans son fichier par le serveur et n'en sort jamais ; un certificat ou une clé inutilisable arrête le serveur au démarrage ;
-- HTTP/2 a les limites dont un serveur a besoin (flux, taille des en-têtes, rafales d'abandons, de pings et de réglages) : voir [Déployer](/docs/deploy#http2).
+- HTTP/2 et HTTP/3 ont les limites dont un serveur a besoin (flux, taille des en-têtes, rafales d'abandons, de pings et de réglages ; sur QUIC, une adresse à prouver sous la charge et pas de 0-RTT) : voir [Déployer](/docs/deploy#http-2).
 
 ## L'adresse du client derrière un proxy
 

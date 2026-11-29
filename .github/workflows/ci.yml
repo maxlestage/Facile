@@ -61,6 +61,11 @@ jobs:
           cargo test -p facile --features mongodb --lib mongo
         env:
           FACILE_TEST_MONGODB: mongodb://127.0.0.1:27017/facile_test
+      - name: HTTP/3, which is only compiled when asked
+        run: |
+          cargo clippy -p facile --all-targets --features http3 -- -D warnings
+          cargo test -p facile --features http3 --test http3 --test http3_stop
+          cargo test -p facile --features http3 --lib server::h3
       - name: A Nuage DB server, on which the same tests run
         run: |
           cargo install --locked --git https://github.com/maxlestage/Nuage --rev 9f8ee07c4c03fd6288c879f0e2df7206274fc53a nuage --no-default-features --features server --root "$RUNNER_TEMP/nuage"

@@ -284,6 +284,7 @@ impl Quic {
                     Event::Stream(StreamEvent::Opened { dir }) => h3.opened(quic, dir, req, &mut *handle_request),
                     Event::Stream(StreamEvent::Readable { id }) => h3.readable(quic, id, req, &mut *handle_request),
                     Event::Stream(StreamEvent::Writable { id }) => h3.writable(quic, id),
+                    Event::Stream(StreamEvent::Finished { id }) => h3.finished(id),
                     Event::Stream(StreamEvent::Stopped { id, .. }) => h3.stopped(quic, id),
                     _ => {}
                 }

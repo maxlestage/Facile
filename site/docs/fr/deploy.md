@@ -1,6 +1,6 @@
 # Déployer
 
-`facile serve` est le serveur de production : il lit `PORT`, lance un worker par cœur (`WEB_CONCURRENCY` pour en choisir le nombre), lit `DATABASE_URL` (ou `NUAGE_URL`), parle HTTPS et HTTP/2 lui-même quand on lui donne un certificat ([HTTPS sans proxy](#https-sans-proxy)), et s'arrête proprement sur `SIGTERM`. Sa ligne de démarrage se termine par la base sur laquelle il tourne. Le port est `--port`, sinon `PORT`, sinon `settings(app {port: ...})`, sinon 3000.
+`facile serve` est le serveur de production : il lit `PORT`, lance un worker par cœur (`WEB_CONCURRENCY` pour en choisir le nombre), lit `DATABASE_URL` (ou `NUAGE_URL`), parle HTTPS, HTTP/2 et HTTP/3 lui-même quand on lui donne un certificat ([HTTPS sans proxy](#https-sans-proxy)), et s'arrête proprement sur `SIGTERM`. Sa ligne de démarrage se termine par la base sur laquelle il tourne. Le port est `--port`, sinon `PORT`, sinon `settings(app {port: ...})`, sinon 3000.
 
 ```sh
 facile serve mon-app --port 8080 --workers 4
@@ -79,6 +79,7 @@ Les routes, les middlewares, les handlers, le cache des réponses pures, la comp
 | `cert` | le fichier PEM du certificat, suivi des certificats qui l'ont signé (le `fullchain.pem` de Let's Encrypt) |
 | `key` | le fichier PEM de sa clé privée (`privkey.pem`) : RSA, ECDSA P-256 ou P-384, ou Ed25519 |
 | `http2` | `false` pour ne parler que HTTP/1.1 (HTTP/2 est proposé quand il n'est pas donné) |
+| `http3` | `true` pour servir aussi [HTTP/3](#http-3), sur le port UDP du même numéro (un `facile` compilé avec `--features http3`) |
 | `redirect` | un port qui répond au HTTP en clair en renvoyant vers la même adresse en HTTPS (`308`) : `80` |
 | `challenges` | avec `redirect` : un dossier dont ce port sert les fichiers de `.well-known/acme-challenge/`, pour l'outil qui obtient vos certificats |
 
@@ -146,7 +147,25 @@ Les routes **WebSocket** fonctionnent telles quelles sur le HTTPS du serveur (`w
 
 ### HTTP/3
 
-HTTP/3 (sur QUIC) n'est pas servi par le serveur : un navigateur parle HTTP/2 avec lui. Pour proposer HTTP/3 à vos visiteurs, placez devant un CDN ou un proxy qui le parle (Cloudflare, Caddy), qui parle à l'application en HTTP/1.1 ou en HTTP/2.
+Un `facile` compilé avec HTTP/3 le sert aussi, sur QUIC, sur le port UDP du même numéro que son port HTTPS. HTTP/3 n'est compilé que sur demande, comme MongoDB : ajoutez `--features http3` à la ligne `cargo install` (ou `cargo build`), dans le `Dockerfile` aussi. Ensuite :
+
+```rythme
+settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" http3: true redirect: 80}})
+```
+
+```text
+Facile · Boutique · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · production · sqlite
+```
+
+- **Les navigateurs le trouvent seuls.** Un navigateur arrive d'abord par TCP, en HTTP/2 ; chaque réponse lui dit que HTTP/3 est parlé sur le même port (`Alt-Svc: h3=":443"; ma=86400`), et il l'utilise à partir de sa connexion suivante. Ouvrez aussi le port UDP : dans le pare-feu, et avec Docker (`-p 443:443/tcp -p 443:443/udp`). Là où UDP ne passe pas, les navigateurs restent en HTTP/2 sans rien dire.
+- **La même application.** Les requêtes, les routes, les middlewares, le cache des réponses pures, la compression et les métriques ne changent pas, ni le certificat et son renouvellement (`SIGHUP`). `TLS_CERT` et `TLS_KEY` nomment les fichiers ; `http3: true` se dit dans les réglages.
+- **Les mêmes limites qu'en HTTP/2** : 100 flux à la fois, 16 Kio de champs d'en-tête (`431`), des corps dans `body_limit` (`413`) et dans un budget par connexion, une requête qui n'arrive pas en 30 secondes abandonnée seule, les requêtes abandonnées ou refusées comptées (passé 200 en 10 secondes la connexion se termine, `H3_EXCESSIVE_LOAD`), une connexion silencieuse fermée après 75 secondes. Passé 2 048 connexions sur un worker, un nouveau client doit d'abord montrer que son adresse est la sienne (un « retry » de QUIC), pour que des adresses falsifiées ne coûtent rien au serveur. Aucune requête n'est prise avant la fin de la poignée de main (pas de 0-RTT : une telle requête pourrait être rejouée).
+- **Un socket UDP par worker.** Le système donne tous les datagrammes d'une adresse de client au même worker. Un client dont l'adresse change (un téléphone qui quitte le Wi-Fi) n'est pas suivi : il se reconnecte, comme il le ferait en TCP.
+- **WebSocket** reste sur TCP (`wss://`), comme avec HTTP/2 : les navigateurs le font d'eux-mêmes.
+
+QUIC lui-même (le chiffrement, les pertes, la congestion) est celui de [quinn-proto](https://github.com/quinn-rs/quinn), le protocole de quinn en machine à états : la boucle d'événements du worker lui donne les datagrammes et l'heure, sans thread ni runtime à lui. HTTP/3 et sa compression d'en-têtes (QPACK, utilisé sans sa table dynamique : un bloc d'en-têtes n'attend jamais un autre flux) sont écrits pour le moteur.
+
+Un `facile` compilé sans lui s'arrête au démarrage quand `http3: true` est demandé, et dit comment l'obtenir. Pour voir HTTP/3 à l'œuvre : la colonne Protocole des outils réseau du navigateur montre `h3` après la première page, ou `curl --http3 -sI https://example.com` avec un curl qui le parle. Le serveur écoute en IPv4 : un essai sur votre propre machine se fait sur `https://127.0.0.1`.
 
 ### HTTPS dans le serveur, ou un proxy ?
 
@@ -188,7 +207,7 @@ web: exec bin/facile serve site
 | `NUAGE_BRANCH` | une branche de la base sur le serveur, créée si elle manque (aperçus) |
 | `NUAGE_ENCRYPTION_KEY` | chiffre le dossier de Nuage DB (inutile avec un serveur, qui a la sienne) |
 | `NUAGE_ADMIN_TOKEN` | lu par `facile nuage create` et `facile nuage list` seulement, depuis votre terminal : le jeton de gestion du serveur |
-| `TLS_CERT`, `TLS_KEY` | deux fichiers PEM, le certificat et sa clé privée : le serveur parle HTTPS et HTTP/2 lui-même (voir [HTTPS sans proxy](#https-sans-proxy)). L'emportent sur `settings(app {tls: ...})` |
+| `TLS_CERT`, `TLS_KEY` | deux fichiers PEM, le certificat et sa clé privée : le serveur parle HTTPS et HTTP/2 lui-même (voir [HTTPS sans proxy](#https-sans-proxy) ; HTTP/3 avec `{tls: {http3: true}}`). L'emportent sur `settings(app {tls: ...})` |
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |
 | `DYNO` | posée par Heroku : l'adresse du client est alors lue auprès de son routeur |
 | `METRICS_TOKEN` | avec `metrics(app)` : le jeton qui lit `/metrics` (`Authorization: Bearer ...`) |

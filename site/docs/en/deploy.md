@@ -1,6 +1,6 @@
 # Deploying
 
-`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL` (or `NUAGE_URL`), speaks HTTPS and HTTP/2 itself when it is given a certificate ([HTTPS without a proxy](#https-without-a-proxy)), and stops cleanly on `SIGTERM`. Its startup line ends with the database it runs on. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
+`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL` (or `NUAGE_URL`), speaks HTTPS, HTTP/2 and HTTP/3 itself when it is given a certificate ([HTTPS without a proxy](#https-without-a-proxy)), and stops cleanly on `SIGTERM`. Its startup line ends with the database it runs on. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
 
 ```sh
 facile serve my-app --port 8080 --workers 4
@@ -79,6 +79,7 @@ Routes, middlewares, handlers, the cache of pure responses, compression and metr
 | `cert` | the PEM file of the certificate, followed by the certificates that signed it (Let's Encrypt's `fullchain.pem`) |
 | `key` | the PEM file of its private key (`privkey.pem`): RSA, ECDSA P-256 or P-384, or Ed25519 |
 | `http2` | `false` to speak HTTP/1.1 only (HTTP/2 is offered when it is not given) |
+| `http3` | `true` to serve [HTTP/3](#http-3) too, on the UDP port of the same number (a `facile` built with `--features http3`) |
 | `redirect` | a port that answers plain HTTP by sending to the same address over HTTPS (`308`): `80` |
 | `challenges` | with `redirect`: a folder whose `.well-known/acme-challenge/` files that port serves, for the tool that gets your certificates |
 
@@ -146,7 +147,25 @@ When the server stops (`SIGTERM`), each HTTP/2 client is told which requests wer
 
 ### HTTP/3
 
-HTTP/3 (over QUIC) is not served by the server: a browser speaks HTTP/2 with it. To offer HTTP/3 to your visitors, put in front a CDN or a proxy that speaks it (Cloudflare, Caddy), which talks to the application in HTTP/1.1 or HTTP/2.
+A `facile` built with HTTP/3 also serves it, over QUIC, on the UDP port of the same number as its HTTPS port. HTTP/3 is only compiled when asked, like MongoDB: add `--features http3` to the `cargo install` (or `cargo build`) line, in the `Dockerfile` too. Then:
+
+```rythme
+settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" http3: true redirect: 80}})
+```
+
+```text
+Facile · Shop · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · production · sqlite
+```
+
+- **Browsers find it by themselves.** A browser first comes over TCP, in HTTP/2; each response tells it that HTTP/3 is spoken on the same port (`Alt-Svc: h3=":443"; ma=86400`), and it uses it from its next connection on. Open the UDP port too: in the firewall, and with Docker (`-p 443:443/tcp -p 443:443/udp`). Where UDP does not pass, browsers stay in HTTP/2 without a word.
+- **The same application.** Requests, routes, middlewares, the cache of pure responses, compression and metrics do not change, nor do the certificate and its renewal (`SIGHUP`). `TLS_CERT` and `TLS_KEY` name the files; `http3: true` is said in the settings.
+- **The same limits as HTTP/2**: 100 streams at once, 16 KiB of header fields (`431`), bodies within `body_limit` (`413`) and within one budget per connection, a request that does not arrive in 30 seconds given up alone, requests given up or refused counted (past 200 in 10 seconds the connection ends, `H3_EXCESSIVE_LOAD`), a silent connection closed after 75 seconds. Past 2,048 connections on a worker, a new client must first show that its address is its own (a QUIC "retry"), so that forged addresses cost the server nothing. No request is taken before the handshake ends (no 0-RTT: such a request could be replayed).
+- **One UDP socket per worker.** The system gives all the datagrams of one client address to the same worker. A client whose address changes (a phone leaving Wi-Fi) is not followed: it connects again, as it would over TCP.
+- **WebSocket** stays on TCP (`wss://`), as with HTTP/2: browsers do this by themselves.
+
+QUIC itself (encryption, loss, congestion) is [quinn-proto](https://github.com/quinn-rs/quinn)'s, quinn's protocol as a state machine: the worker's event loop gives it the datagrams and the time, with no thread and no runtime of its own. HTTP/3 and its header compression (QPACK, used without its dynamic table: a header block never waits for another stream) are written for the engine.
+
+A `facile` built without it stops at startup when `http3: true` is asked, and says how to get it. To see HTTP/3 at work: the Protocol column of the browser's network tools shows `h3` after the first page, or `curl --http3 -sI https://example.com` with a curl that speaks it. The server listens on IPv4: a test on your own machine uses `https://127.0.0.1`.
 
 ### HTTPS in the server, or a proxy?
 
@@ -188,7 +207,7 @@ web: exec bin/facile serve site
 | `NUAGE_BRANCH` | a branch of the database on the server, made if it is missing (previews) |
 | `NUAGE_ENCRYPTION_KEY` | encrypts Nuage DB's folder (not used with a server, which has its own) |
 | `NUAGE_ADMIN_TOKEN` | read by `facile nuage create` and `facile nuage list` only, from your terminal: the server's management token |
-| `TLS_CERT`, `TLS_KEY` | two PEM files, the certificate and its private key: the server speaks HTTPS and HTTP/2 itself (see [HTTPS without a proxy](#https-without-a-proxy)). Win over `settings(app {tls: ...})` |
+| `TLS_CERT`, `TLS_KEY` | two PEM files, the certificate and its private key: the server speaks HTTPS and HTTP/2 itself (see [HTTPS without a proxy](#https-without-a-proxy); HTTP/3 with `{tls: {http3: true}}`). Win over `settings(app {tls: ...})` |
 | `FACILE_ENV` | `development` for detailed errors with `facile serve` |
 | `DYNO` | set by Heroku: the client's address is then read from its router |
 | `METRICS_TOKEN` | with `metrics(app)`: the token that reads `/metrics` (`Authorization: Bearer ...`) |

@@ -50,6 +50,8 @@ Le serveur parle HTTPS et HTTP/2 lui-même quand on lui donne un certificat (voi
 - **HTTP/2 est écrit pour ce moteur** : pas de tâche par flux, pas de verrou, et rien d'alloué pour une requête qui arrive en une trame une fois que les tables de la connexion connaissent ses en-têtes. Un handler s'exécute dès que sa requête est arrivée, et sa réponse part dans la même écriture que les autres du tour, comme le pipeline en HTTP/1.1 ; les champs d'en-tête qui se répètent d'une réponse à l'autre voyagent en un octet chacun (HPACK).
 - **Ce sont les poignées de main qui coûtent** : gardez les connexions ouvertes (le serveur les garde 75 secondes), et un client qui revient reprend sa session (tickets TLS, les mêmes sur chaque worker).
 
+HTTP/3 (voir [Déployer](/docs/deploy#http-3)) tourne dans la même boucle, un socket UDP par worker ; il n'a pas été mesuré ici.
+
 Les nombres de HTTP/2 viennent d'un client écrit pour la mesure (`http_2_throughput` dans `crates/facile/tests/https.rs`, un thread par connexion) : `H2_BENCH=3443 H2_BENCH_CERT=cert.pem cargo test --release --test https -- --ignored http_2_throughput --nocapture`.
 
 ## La méthode
