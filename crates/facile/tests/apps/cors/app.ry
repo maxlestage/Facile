@@ -1,0 +1,27 @@
+# An API called by the pages of another origin (tests/browser/cors.cjs):
+#
+#   FRONT=http://127.0.0.1:3305 facile serve crates/facile/tests/apps/cors --port 3304   # the API
+#   facile serve crates/facile/tests/apps/cors --port 3305                               # the pages
+#
+# The front end is allowed to read (`mw.cors`) and trusted to write (`csrf`);
+# its own pages may call the API (`connect-src`).
+
+front = unwrap_or(env("FRONT") "http://127.0.0.1:3305")
+api = unwrap_or(env("API") "http://localhost:3304")
+
+fn home(req) = page({title: "Front"} h1("Front")) |> with_csp("connect-src {api}")
+
+fn write(req) = match req.json()
+  Ok(sent) -> json({received: sent method: "{req.method}"})
+  Err(e) -> problem(400 e)
+end
+
+fn secret(req) = json({authorization: unwrap_or(req.header("authorization") "none")})
+
+app("CORS")
+  |> on_get("/" home)
+  |> on_post("/write" write)
+  |> on_put("/write" write)
+  |> on_get("/secret" secret)
+  |> middleware(mw.shield({csrf: {trusted_origins: [front]}}))
+  |> middleware(mw.cors([front]))
