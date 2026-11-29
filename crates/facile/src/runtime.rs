@@ -544,6 +544,10 @@ impl Runtime {
         let Some(module) = driver.load_file(entry) else {
             return Err(LoadError(util::tr("the application has errors", "l'application a des erreurs")));
         };
+        // What Rythme cannot know about Facile's functions (see `crate::review`).
+        if crate::review::application(&mut driver, &module) > 0 {
+            return Err(LoadError(util::tr("the application has errors", "l'application a des erreurs")));
+        }
         let value = match driver.execute(&module, Mode::Run) {
             Ok(Some(v)) => v,
             Ok(None) => return Err(LoadError(ends_with_app())),

@@ -113,6 +113,20 @@ pub fn load_error(name: &str, files: &[(&str, &str)]) -> String {
     receive.recv().unwrap()
 }
 
+/// What loading the application of `files` showed, whether it loaded or not.
+pub fn load_said(name: &str, files: &[(&str, &str)]) -> String {
+    let dir = write(name, files);
+    let entry = dir.join("app.ry");
+    let (send, receive) = std::sync::mpsc::channel();
+    on_worker(move || {
+        facile::rythme::io::capture();
+        let _ = Runtime::load(&entry, false);
+        let _ = send.send(facile::rythme::io::take_captured());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    receive.recv().unwrap()
+}
+
 pub struct Answer {
     pub status: u16,
     pub headers: Vec<(String, String)>,

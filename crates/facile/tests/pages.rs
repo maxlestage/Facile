@@ -432,25 +432,97 @@ app("Styles")
 
 #[test]
 fn a_setting_page_does_not_know_is_a_mistake() {
+    // Settings made by the code: the request says it.
     let app = |settings: &str| {
-        format!("fn home(req) = page({{title: \"Home\" {settings}}} [h1(\"Home\")])\n\napp(\"Mistakes\") |> on_get(\"/\" home)\n")
+        format!(
+            "fn home(req)\n  s = {{title: \"Home\" {settings}}}\n  page(s h1(\"Home\"))\nend\n\napp(\"Mistakes\") |> on_get(\"/\" home)\n"
+        )
     };
-    for (name, settings, said) in [
+    let unknown = [
         ("styles", "styles: \"a \\{}\"", "`styles` is not a setting of `page`: did you mean `style`?"),
         ("twiter", "twiter: \"@shop\"", "`twiter` is not a setting of `page`: did you mean `twitter`?"),
         ("template", "title_templat: \"%s · Shop\"", "did you mean `title_template`?"),
         ("unknown", "colour_of_the_sky: \"blue\"", "`colour_of_the_sky` is not a setting of `page`, which takes title, description"),
+    ];
+    let values = [
         ("no-percent", "title_template: \"Shop\"", "`title_template` is the title of every page, where `%s` is the page's"),
         ("base", "base_url: \"shop.example\"", "`base_url` is the address of the site"),
         ("closing", "style: \"</style><script>\"", "without `</style`"),
-    ] {
+    ];
+    for (name, settings, said) in unknown.into_iter().chain(values) {
         with_app(&format!("mistake-{name}"), &[("app.ry", &app(settings))], move |rt| {
             let a = get(rt, "/");
             assert_eq!(a.status, 500, "{settings}");
             assert!(a.body.contains(said), "{settings}: {}", a.body);
         });
     }
+    // Written in the call: the application does not load, and says where.
+    let written = |settings: &str| {
+        format!("fn home(req) = page({{title: \"Home\" {settings}}} [h1(\"Home\")])\n\napp(\"Mistakes\") |> on_get(\"/\" home)\n")
+    };
+    for (name, settings, said) in unknown {
+        let shown = support::load_error(&format!("written-{name}"), &[("app.ry", &written(settings))]);
+        assert!(shown.starts_with("the application has errors"), "{settings}: {shown}");
+        assert!(shown.contains(said), "{settings}: {shown}");
+        assert!(shown.contains("app.ry:1:"), "{settings}: {shown}");
+    }
+    // Its values are read when the page is made: they may come from the request.
+    for (name, settings, _) in values {
+        let shown = support::load_error(&format!("written-{name}"), &[("app.ry", &written(settings))]);
+        assert_eq!(shown, "it loads", "{settings}");
+    }
+    // An application with a `page` of its own is not Facile's.
+    let own = "fn page(settings content) = div(content)\n\napp(\"Own\") |> on_get(\"/\" fn(req) = page({colour: \"blue\"} \"hi\"))\n";
+    assert_eq!(support::load_error("own-page", &[("app.ry", own)]), "it loads");
     // In the settings of the application, at once.
     let said = support::load_error("mistake-settings", &[("app.ry", "app(\"A\") |> settings({title_template: \"no title\"})\n")]);
     assert!(said.contains("`title_template` is the title of every page"), "{said}");
+}
+
+#[test]
+fn a_list_read_as_an_index_is_said_when_the_application_loads() {
+    // `{title: "Home"} [h1("Hello")]` is an index of the record: the page would fail.
+    let app = "fn home(req) = page({title: \"Home\"} [h1(\"Hello\")])\n\napp(\"Index\") |> on_get(\"/\" home)\n";
+    let shown = support::load_error("spaced-index", &[("app.ry", app)]);
+    assert!(shown.starts_with("it loads"), "a warning, not an error: {shown}");
+    let said = support::load_said("spaced-index-said", &[("app.ry", app)]);
+    assert!(said.contains("this list is read as an index of the value before it, not as the next argument"), "{said}");
+    assert!(said.contains("app.ry:1:"), "{said}");
+    assert!(said.contains("write a comma before the list"), "{said}");
+    // After a text, a call or a name, in a list, in a file the application uses.
+    for (name, code) in [
+        ("text", "x = div(\"a\" [p(\"b\")])"),
+        ("call", "x = div(f(1) [p(\"b\")])\nfn f(n) = n"),
+        ("name", "x = models(app [tasks])"),
+        ("list", "x = [ys [0]]"),
+        ("method", "x = q.where(app [0])"),
+    ] {
+        let found = facile::review::items(&parse(code));
+        assert!(matches!(found.as_slice(), [facile::review::Finding::SpacedIndex { .. }]), "{name}: {found:?}");
+    }
+    let used = support::load_said(
+        "spaced-index-used",
+        &[
+            ("app.ry", "use views/home\n\napp(\"Index\") |> on_get(\"/\" home.page_of)\n"),
+            ("views/home.ry", "fn page_of(req) = div({class: \"c\"} [p(\"b\")])\n"),
+        ],
+    );
+    assert!(used.contains("views/home.ry:1:") && used.contains("read as an index"), "{used}");
+    // What is right is not said: two elements, a comma, an index without a space, a record of two fields.
+    for code in [
+        "x = page({title: \"X\"} [h1(\"a\") p(\"b\")])",
+        "x = page({title: \"X\"}, [h1(\"a\")])",
+        "x = page({title: \"X\"} h1(\"a\"))",
+        "x = page({title: \"X\" lang: \"en\"} [h1(\"a\")])",
+        "x = with_effects(state [f(a b)])",
+        "x = f(xs[0])",
+        "x = xs [0]",
+    ] {
+        assert_eq!(facile::review::items(&parse(code)), vec![], "{code}");
+    }
+}
+
+fn parse(code: &str) -> Vec<facile::rythme::ast::Item> {
+    let file = facile::rythme::source::add("test.ry", code);
+    facile::rythme::lexer::lex(code, file).and_then(facile::rythme::parser::parse).unwrap()
 }

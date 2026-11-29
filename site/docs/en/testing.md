@@ -182,7 +182,7 @@ test "done tasks are not listed"
 end
 ```
 
-> A list of one element written right after a call, a block or a text is read as an index (`names["New"]`): put a comma before it, as above.
+> Inside brackets, a list of one element written right after a call, a block, a text or a name is read as an index (`names["New"]`), unless something else in the brackets is written without commas: put a comma before it, as above (`facile check` says when it finds one).
 
 The database of the tests is Facile's own database in memory (`memory://`): models, queries, relations, transactions, the key-value store work on it as on the others. It does not read SQL: an application that writes SQL by hand (`db.sql`, migrations in SQL) runs its tests with
 

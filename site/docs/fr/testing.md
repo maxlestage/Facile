@@ -182,7 +182,7 @@ test "les tâches faites ne sont pas listées"
 end
 ```
 
-> Une liste d'un seul élément écrite juste après un appel, un bloc ou un texte est lue comme un indice (`noms["Nouvelle"]`) : mettez une virgule avant, comme ci-dessus.
+> Entre parenthèses ou crochets, une liste d'un seul élément écrite juste après un appel, un bloc, un texte ou un nom est lue comme un indice (`noms["Nouvelle"]`), sauf si autre chose y est écrit sans virgule : mettez une virgule avant, comme ci-dessus (`facile check` signale celles qu'il trouve).
 
 La base des tests est la base en mémoire de Facile (`memory://`) : les modèles, les requêtes, les relations, les transactions, le stockage clé-valeur y marchent comme sur les autres. Elle ne lit pas le SQL : une application qui écrit du SQL à la main (`db.sql`, des migrations en SQL) lance ses tests avec
 

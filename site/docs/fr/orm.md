@@ -296,11 +296,11 @@ db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? AND fait = 
 # Ok([{statut: "ouverte", n: 4}, ...]) ou Err(message)
 ```
 
-Une instruction qui lit donne ses lignes ; une instruction qui écrit donne le nombre de lignes qu'elle a ajoutées, changées ou supprimées (`db.sql("UPDATE taches SET fait = ? WHERE priorite < ?", [true 2])` vaut `Ok(3)`), et une instruction avec `RETURNING` ses lignes.
+Une instruction qui lit donne ses lignes ; une instruction qui écrit donne le nombre de lignes qu'elle a ajoutées, changées ou supprimées (`db.sql("UPDATE taches SET fait = ? WHERE priorite < ?" [true 2])` vaut `Ok(3)`), et une instruction avec `RETURNING` ses lignes.
 
 `db.to_sql(requête)` montre le SQL que Facile écrit lui-même pour une requête, sans l'exécuter : `{sql: "SELECT ... WHERE \"fait\" = ? ORDER BY \"id\" LIMIT 20" params: [false]}`, dans le SQL de la base utilisée, ou de celle que vous nommez (`db.to_sql(q :postgres)` ; `:sqlite`, `:mysql`, `:nuage`), ce qu'une base qui ne lit pas de SQL demande. Un `:matches` est montré comme la recherche de ses mots (les mots entiers sont reconnus parmi les lignes).
 
-Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases qui lisent du SQL (SQLite, PostgreSQL, MySQL, Nuage DB) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
+Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases qui lisent du SQL (SQLite, PostgreSQL, MySQL, Nuage DB) ; avec les autres il donne `Err(message)`. Une liste d'un seul paramètre demande une virgule après le texte (`db.sql("SELECT * FROM taches WHERE id = ?", [id])`) : sans elle, la liste juste après le texte est lue comme un index du texte, qui en prendrait un caractère. Une liste de plusieurs paramètres n'en demande pas.
 
 ## Une autre base
 

@@ -105,7 +105,7 @@ end
 
 On the server, for the first view, effects are left out: only the state counts.
 
-A list of one effect that takes one argument needs a comma before it: `with_effects(state, [navigate("/done")])`. Without the comma, Rythme reads `state [x]` as the element `x` of `state`; `facile check` says so (`with_effects` takes 2 arguments).
+Rythme first reads what is inside brackets as if it had commas: there, a list of one element right after a value is an index of that value (`state [x]` is `state[x]`). As soon as something else in the same brackets is written without commas (`f(a b)`, a record of two fields), it reads them all without commas, and the list is the next argument. So `with_effects(state, [navigate("/done")])` needs its comma, and `with_effects(state [after(500 Tick)])` does not: `rythme fmt` keeps the comma where it is needed and removes it elsewhere. `facile check` says when a list is read as an index (here also because `with_effects` would get 1 argument instead of 2).
 
 ## Sharing data between islands
 

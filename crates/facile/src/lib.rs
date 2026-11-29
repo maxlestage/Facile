@@ -20,6 +20,7 @@ pub mod openapi;
 pub mod ops;
 pub mod orm;
 pub mod pwa;
+pub mod review;
 pub mod router;
 pub mod runtime;
 pub mod secure;

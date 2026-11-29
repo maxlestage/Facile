@@ -14,6 +14,7 @@ fn carte(produit) = article({class: "carte"} [
 ```
 
 - `tag()`, `tag(enfants)`, `tag(attributs)`, `tag(attributs enfants)` ; un texte seul est un enfant (`h2("Titre")`) ;
+- un seul enfant n'a pas besoin de liste : `div({class: "carte"} h3(nom))`. Une liste d'un seul élément juste après un enregistrement d'un seul champ, un texte ou un appel est lue comme un index (`page({title: "Accueil"} [h1("Bonjour")])` est `{title: "Accueil"}[h1("Bonjour")]`), sauf si autre chose entre les parenthèses est écrit sans virgule : donnez l'enfant seul, ou mettez une virgule avant la liste (`page({title: "Accueil"}, [h1("Bonjour")])`). `facile check` signale celles qu'il trouve ;
 - les enfants sont des textes, des vues, des nombres, et des listes (aplaties) ; `()` et `None` ne donnent rien ;
 - un attribut `true` s'écrit seul (`disabled`), `false` ou `()` ne s'écrit pas, une liste de classes est jointe, un enregistrement `style: {color: "red"}` devient du CSS ;
 - les textes sont **toujours échappés** : `raw("<b>...</b>")` écrit du HTML tel quel (seulement le vôtre) ;

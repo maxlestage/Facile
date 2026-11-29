@@ -105,7 +105,7 @@ end
 
 Sur le serveur, au premier rendu, les effets sont ignorés : seul l'état compte.
 
-Une liste d'un seul effet qui prend un seul argument demande une virgule avant elle : `with_effects(etat, [navigate("/fini")])`. Sans la virgule, Rythme lit `etat [x]` comme l'élément `x` de `etat` ; `facile check` le signale (`with_effects` prend 2 arguments).
+Rythme lit d'abord ce qui est entre parenthèses ou crochets comme s'il y avait des virgules : là, une liste d'un seul élément juste après une valeur est un index de cette valeur (`etat [x]` est `etat[x]`). Dès qu'autre chose entre les mêmes parenthèses est écrit sans virgule (`f(a b)`, un enregistrement de deux champs), il lit tout sans virgules, et la liste est l'argument suivant. Ainsi `with_effects(etat, [navigate("/fini")])` demande sa virgule, et `with_effects(etat [after(500 Tic)])` non : `rythme fmt` garde la virgule là où elle est nécessaire et l'enlève ailleurs. `facile check` signale une liste lue comme un index (ici aussi parce que `with_effects` recevrait 1 argument au lieu de 2).
 
 ## Partager des données entre les îlots
 

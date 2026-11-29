@@ -131,23 +131,32 @@ pub const SETTINGS: &[&str] = &[
     "twitter",
 ];
 
+/// `k` when it is not a setting of `page`: what to write instead, with the
+/// nearest setting. `facile check` says it too when the record is written
+/// in the code (see [`crate::review`]).
+pub fn unknown_setting(k: &str) -> Option<String> {
+    if SETTINGS.contains(&k) {
+        return None;
+    }
+    Some(match rythme::suggest::closest(k, SETTINGS.iter().copied()) {
+        Some(n) => tr(
+            &format!("`{k}` is not a setting of `page`: did you mean `{n}`?"),
+            &format!("`{k}` n'est pas un réglage de `page` : vouliez-vous dire `{n}` ?"),
+        ),
+        None => tr(
+            &format!("`{k}` is not a setting of `page`, which takes {}", SETTINGS.join(", ")),
+            &format!("`{k}` n'est pas un réglage de `page`, qui prend {}", SETTINGS.join(", ")),
+        ),
+    })
+}
+
 /// What the settings of a page must look like, said before it is written.
 fn check_settings(opts: &Value) -> Result<(), String> {
     let Value::Record(r) = opts else { return Ok(()) };
     for (k, v) in r.iter() {
         let k: &str = k;
-        if !SETTINGS.contains(&k) {
-            let nearest = rythme::suggest::closest(k, SETTINGS.iter().copied());
-            return Err(match nearest {
-                Some(n) => tr(
-                    &format!("`{k}` is not a setting of `page`: did you mean `{n}`?"),
-                    &format!("`{k}` n'est pas un réglage de `page` : vouliez-vous dire `{n}` ?"),
-                ),
-                None => tr(
-                    &format!("`{k}` is not a setting of `page`, which takes {}", SETTINGS.join(", ")),
-                    &format!("`{k}` n'est pas un réglage de `page`, qui prend {}", SETTINGS.join(", ")),
-                ),
-            });
+        if let Some(e) = unknown_setting(k) {
+            return Err(e);
         }
         let given = !matches!(v, Value::Unit) && util::variant_name(v).as_deref() != Some("None");
         match (k, v) {

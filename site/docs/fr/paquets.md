@@ -31,7 +31,7 @@ Facile fait ce que fait [Paquets](https://github.com/maxlestage/Paquets), avec l
 | `paquets::THEME` | `/_facile/theme.css`, ou `theme: true` |
 | `req.render(nom, contexte)` | `template(nom valeurs)` |
 | `island("compteur", props, compteur)` | `island(compteur.component props)`, le composant écrit en Rythme dans `client/compteur.ry` |
-| `#[derive(Model)]`, `app.model::<T>()` | `taches = model("taches" {...})`, `models(app [taches])` |
+| `#[derive(Model)]`, `app.model::<T>()` | `taches = model("taches" {...})`, `app |> models([taches])` |
 | `app.api::<T>(chemin)` | `resource(app chemin modele)` |
 | `app.database(url)`, `app.nuage(...)` | `database(app url)`, `nuage(app "data")` |
 | `app.migrate(...)`, `app.seed(...)`, `app.on_start(hook)` | `migrations(app [...])`, `seed(app fonction)`, `on_start(app fonction)` |
