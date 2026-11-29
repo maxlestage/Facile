@@ -44,7 +44,12 @@ Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {time
 | `:text`, `:int`, `:float`, `:bool` | Text, Int, Float, Bool |
 | `:date` | un texte `2026-10-19` |
 | `:datetime` | un texte `2026-10-19T08:30:00Z` |
+| `:time` | un texte `08:30:00` (`"08:30"` est accepté, et gardé avec ses secondes) |
 | `:json` | n'importe quelle valeur (liste, enregistrement...) |
+| `:uuid` | un texte `550e8400-e29b-41d4-a716-446655440000`, en minuscules ; **fait pour une nouvelle ligne qui n'en donne pas** |
+| `:binary` | des octets, en texte Base64 (`"aGVsbG8="`), dans les enregistrements et en JSON ; une liste d'octets (`bytes("hello")`) est acceptée à l'écriture |
+
+Un champ `:uuid` que vous ne donnez pas en reçoit un nouveau (version 4, aléatoire) : un jeton, un identifiant public. Donné à `None`, un champ facultatif reste vide et un champ `required` est fait ; `field(:uuid {default: None})` n'en fait jamais. `min` et `max` sur un champ `:binary` comptent ses octets. Les trois sont gardés en texte par chaque base, et comparés comme ils sont gardés : un UUID quelle que soit sa casse, une heure avec ou sans ses secondes.
 
 Les règles de `field` : `required`, `unique`, `default`, `min` et `max` (valeur pour un nombre, longueur pour un texte), `email`, `one_of`, `index`. Un champ vide (`None`) vaut `None` à la lecture.
 

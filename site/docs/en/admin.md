@@ -55,6 +55,9 @@ Each field gets the control of its kind and its rules:
 | `:bool` | a checkbox |
 | `:date` | a date field |
 | `:datetime` | a text like `2026-10-19T08:30:00Z` |
+| `:time` | a time field, to the second |
+| `:uuid` | a line of text that takes a UUID; left empty in a new row, a `required` one is made |
+| `:binary` | a text area holding the bytes in Base64 |
 | `:json` | a text area holding JSON, shown on several lines |
 | `belongs_to("projects")` | the list of the projects (their id and their first text field) when `projects` is one of the panel's models and has 200 rows or fewer; a number field for the id otherwise |
 

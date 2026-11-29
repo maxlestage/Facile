@@ -359,6 +359,51 @@ fn vues(req) = compteurs |> where(:cle "accueil") |> db.first |> map(fn(c) = "{c
 # A statement that writes says how many rows it changed.
 fn ecrit(req) = db.sql("UPDATE comptes SET solde = solde + 1 WHERE solde >= ?", [0])
 
+# The kinds that are texts with a shape: a UUID, bytes, a time of the day.
+rendez_vous = model("rendez_vous" {
+  jeton: field(:uuid {unique: true})
+  suivi: field(:uuid {required: true})
+  renvoi: field(:uuid {default: None})
+  heure: field(:time {required: true})
+  fin: :time
+  piece: field(:binary {max: 8})
+})
+
+fn sortes(req)
+  db.delete_where(rendez_vous)
+  # A UUID is made for a new row that gives none; one that is given is kept, in lowercase.
+  a = ok(db.insert(rendez_vous {heure: "08:30" piece: "AAECAw=="}))
+  assert(len(a.jeton) == 36 and len(a.suivi) == 36 and a.jeton != a.suivi "two UUIDs")
+  assert_eq(a.renvoi None)
+  b = ok(db.insert(rendez_vous {heure: "14:05:09" jeton: "550E8400-E29B-41D4-A716-446655440000" suivi: None fin: "23:59"}))
+  assert_eq(b.jeton "550e8400-e29b-41d4-a716-446655440000")
+  assert(len(b.suivi) == 36 "a required UUID left empty is made")
+  # Found whatever the case, and unique like any other field.
+  assert_eq(rendez_vous |> where(:jeton "550E8400-e29b-41d4-a716-446655440000") |> db.count 1)
+  assert_eq(refused(db.insert(rendez_vous {heure: "09:00" jeton: b.jeton})).status 409)
+  assert(has(refused(db.insert(rendez_vous {heure: "09:00" jeton: "pas-un-uuid"})).fields "jeton") "not a UUID")
+  assert(has(refused(db.insert(rendez_vous {heure: "09:00" jeton: 12})).fields "jeton") "a number is not a UUID")
+
+  # A time: seconds added, sorted and compared as times.
+  assert_eq([a.heure a.fin b.heure b.fin] ["08:30:00" None "14:05:09" "23:59:00"])
+  assert_eq(rendez_vous |> where(:heure "<" "12:00") |> db.count 1)
+  assert_eq(rendez_vous |> where(:heure "08:30") |> db.count 1)
+  assert_eq(rendez_vous |> where(:heure :between ["08:00" "18:00"]) |> order_by(:heure :desc) |> db.all |> map(fn(r) = r.heure) ["14:05:09" "08:30:00"])
+  assert_eq(db.max(rendez_vous :heure) Some("14:05:09"))
+  ["24:00" "8h30" "08:61" 830] |> each(fn(wrong) = assert(has(refused(db.insert(rendez_vous {heure: wrong})).fields "heure") "not a time: {wrong}"))
+
+  # Bytes: Base64 in records and in JSON; a list of bytes is accepted.
+  assert_eq(a.piece "AAECAw==")
+  c = ok(db.update(rendez_vous a.id {piece: [104 105 255]}))
+  assert_eq(c.piece "aGn/")
+  assert_eq(ok(db.update(rendez_vous a.id {piece: "aGn_"})).piece "aGn/")
+  assert(has(refused(db.update(rendez_vous a.id {piece: "pas du base64 !"})).fields "piece") "not Base64")
+  assert(has(refused(db.update(rendez_vous a.id {piece: [1 2 300]})).fields "piece") "not bytes")
+  assert(has(refused(db.update(rendez_vous a.id {piece: "AAECAwQFBgcICQ=="})).fields "piece") "more than 8 bytes")
+  assert_eq(to_json(ok(db.update(rendez_vous a.id {piece: None})).piece) "null")
+  "ok"
+end
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -405,12 +450,14 @@ fn refus(req) = match req.query.cas
 end
 
 app("ORM")
-  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs])
+  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs rendez_vous])
   |> on_get("/scenario" scenario)
   |> on_get("/references" references)
   |> on_get("/ensemble" ensemble)
   |> on_get("/colonnes" colonnes)
   |> on_get("/ecritures" ecritures)
+  |> on_get("/sortes" sortes)
+  |> resource("/api/rendez-vous" rendez_vous)
   |> on_get("/compte" compte)
   |> on_get("/vues" vues)
   |> on_get("/ecrit" ecrit)

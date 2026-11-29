@@ -62,8 +62,10 @@ Fields are `name:kind`, after the `id` and the timestamps every model has:
 | `int` (`integer`, `i64`) | `:int` |
 | `float` (`number`, `f64`) | `:float` |
 | `bool` (`boolean`) | `:bool`, `false` by default |
-| `date`, `datetime` | `:date`, `:datetime` |
+| `date`, `datetime`, `time` | `:date`, `:datetime`, `:time` |
 | `json` | `:json` |
+| `uuid` | `:uuid`, made for a new row that gives none |
+| `binary` (`bytes`, `blob`) | `:binary`, bytes written in Base64 |
 | `belongs_to` | `author:belongs_to` is `author: belongs_to("authors")` |
 
 A field is `required`, unless a `?` follows its kind (quote it in your shell: `"views:int?"`). `:unique` and `:index` add those rules (`slug:string:unique`, `"code:string?:index"`). The rules you add by hand afterwards (`min`, `max`, `email`, `one_of`, `default`) are in [ORM](/en/docs/orm#models).

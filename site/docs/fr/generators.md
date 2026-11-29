@@ -62,8 +62,10 @@ Les champs s'écrivent `nom:genre`, après l'`id` et les dates que tout modèle 
 | `int` (`integer`, `i64`) | `:int` |
 | `float` (`number`, `f64`) | `:float` |
 | `bool` (`boolean`) | `:bool`, `false` par défaut |
-| `date`, `datetime` | `:date`, `:datetime` |
+| `date`, `datetime`, `time` | `:date`, `:datetime`, `:time` |
 | `json` | `:json` |
+| `uuid` | `:uuid`, fait pour une nouvelle ligne qui n'en donne pas |
+| `binary` (`bytes`, `blob`) | `:binary`, des octets écrits en Base64 |
 | `belongs_to` | `author:belongs_to` donne `author: belongs_to("authors")` |
 
 Un champ est `required`, sauf si un `?` suit son genre (entre guillemets dans votre shell : `"views:int?"`). `:unique` et `:index` ajoutent ces règles (`slug:string:unique`, `"code:string?:index"`). Les règles que vous ajoutez ensuite à la main (`min`, `max`, `email`, `one_of`, `default`) sont dans [ORM](/docs/orm#modeles).

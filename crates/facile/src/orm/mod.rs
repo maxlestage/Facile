@@ -77,7 +77,13 @@ impl Cell {
                 "false" | "off" | "0" | "no" | "non" | "" => Cell::Bool(false),
                 _ => return None,
             },
-            (Kind::Text | Kind::Date | Kind::DateTime | Kind::Json, c) => Cell::Text(c.as_text()),
+            // Compared as they are kept: a UUID in lowercase, a time with its seconds.
+            (Kind::Uuid, c) => Cell::Text(c.as_text().to_ascii_lowercase()),
+            (Kind::Time, c) => {
+                let t = c.as_text();
+                Cell::Text(model::time_text(&t).unwrap_or(t))
+            }
+            (Kind::Text | Kind::Date | Kind::DateTime | Kind::Json | Kind::Binary, c) => Cell::Text(c.as_text()),
             _ => return None,
         })
     }

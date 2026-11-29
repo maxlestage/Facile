@@ -55,6 +55,9 @@ Chaque champ reçoit le contrôle de sa sorte et de ses règles :
 | `:bool` | une case à cocher |
 | `:date` | un champ de date |
 | `:datetime` | un texte comme `2026-10-19T08:30:00Z` |
+| `:time` | un champ d'heure, à la seconde |
+| `:uuid` | une ligne de texte qui prend un UUID ; laissé vide dans une nouvelle ligne, un champ `required` est fait |
+| `:binary` | une zone de texte qui contient les octets en Base64 |
 | `:json` | une zone de texte qui contient du JSON, montré sur plusieurs lignes |
 | `belongs_to("projets")` | la liste des projets (leur id et leur premier champ texte) quand `projets` est l'un des modèles du panneau et a 200 lignes ou moins ; un champ numérique pour l'id sinon |
 

@@ -90,6 +90,68 @@ impl Kind {
     }
 }
 
+/// A time as it is kept: `08:30:00` (the seconds are 00 when it gives none).
+/// `None` when the text is not a time of the day.
+pub fn time_text(t: &str) -> Option<String> {
+    let t = t.trim();
+    let mut parts = t.split(':');
+    let (h, m, s) = (parts.next()?, parts.next()?, parts.next().unwrap_or("00"));
+    let two = |x: &str, below: u32| {
+        (x.len() == 2 && x.bytes().all(|b| b.is_ascii_digit())).then(|| x.parse::<u32>().ok()).flatten().filter(|n| *n < below)
+    };
+    (parts.next().is_none() && two(h, 24).is_some() && two(m, 60).is_some() && two(s, 60).is_some()).then(|| format!("{h}:{m}:{s}"))
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Bytes as Base64, the way a `:binary` field is kept and written in JSON.
+pub fn base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(BASE64[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The bytes of a Base64 text (with `+/` or `-_`, with or without its `=`,
+/// spaces and line ends left out). `None` when it is not Base64.
+pub fn base64_bytes(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    let mut ended = false;
+    for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
+        let v = match c {
+            b'=' => {
+                ended = true;
+                continue;
+            }
+            _ if ended => return None,
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    // What is left over is padding: fewer than 6 bits, all zero.
+    (bits < 6 && acc == 0).then_some(out)
+}
+
 /// The kinds, as messages list them.
 pub const KINDS: &str = ":text, :int, :float, :bool, :date, :datetime, :time, :json, :uuid, :binary";
 
@@ -456,4 +518,27 @@ pub fn children(table: &str) -> Rc<[Child]> {
     let found: Rc<[Child]> = out.into();
     CHILDREN.with(|c| c.borrow_mut().insert(table.to_string(), found.clone()));
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_bytes() {
+        assert_eq!(time_text("08:30").as_deref(), Some("08:30:00"));
+        assert_eq!(time_text(" 23:59:59 ").as_deref(), Some("23:59:59"));
+        for wrong in ["24:00", "8:30", "08:60", "08:30:61", "08", "08:30:00:00", "ab:cd", ""] {
+            assert_eq!(time_text(wrong), None, "{wrong}");
+        }
+        for bytes in [&b""[..], b"f", b"fo", b"foo", b"foob", b"\x00\xff\xfe\x10"] {
+            assert_eq!(base64_bytes(&base64(bytes)).as_deref(), Some(bytes));
+        }
+        assert_eq!(base64(b"foob"), "Zm9vYg==");
+        // The alphabet of URLs, without padding, on several lines.
+        assert_eq!(base64_bytes("__79\nEA").as_deref(), Some(&b"\xff\xfe\xfd\x10"[..]));
+        assert_eq!(base64_bytes("Zm9v!"), None);
+        assert_eq!(base64_bytes("Zm9vY"), None);
+        assert_eq!(base64_bytes("Zg==Zg"), None);
+    }
 }

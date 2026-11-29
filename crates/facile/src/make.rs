@@ -141,7 +141,7 @@ struct Field {
     index: bool,
 }
 
-const KINDS: &str = "string, text, int, float, bool, date, datetime, json, belongs_to";
+const KINDS: &str = "string, text, int, float, bool, date, datetime, time, json, uuid, binary, belongs_to";
 
 fn parse_field(spec: &str) -> Result<Field, String> {
     let wrong = |en: String, fr: String| Err(tr(&en, &fr));
@@ -178,6 +178,9 @@ fn parse_field(spec: &str) -> Result<Field, String> {
         "date" => (":date", false),
         "datetime" => (":datetime", false),
         "json" => (":json", false),
+        "time" => (":time", false),
+        "uuid" => (":uuid", false),
+        "binary" | "bytes" | "blob" => (":binary", false),
         "belongs_to" | "references" => ("belongs_to", false),
         other => {
             return wrong(
@@ -243,6 +246,9 @@ impl Field {
             ":bool" => "true".to_string(),
             ":date" => "\"2026-01-31\"".to_string(),
             ":datetime" => "\"2026-01-31T08:30:00Z\"".to_string(),
+            ":time" => "\"08:30:00\"".to_string(),
+            ":uuid" => "\"550e8400-e29b-41d4-a716-446655440000\"".to_string(),
+            ":binary" => "\"aGVsbG8=\"".to_string(),
             _ => "{note: \"a value\"}".to_string(),
         })
     }

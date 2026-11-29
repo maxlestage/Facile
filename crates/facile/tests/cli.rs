@@ -431,6 +431,26 @@ fn a_minimal_application_has_nothing_in_the_browser() {
 
 // ----- facile make:* --------------------------------------------------------
 
+/// The kinds that have a shape: a UUID, bytes, a time of the day. The API a
+/// generator writes for them passes the test it writes with it.
+#[test]
+fn the_generators_know_uuids_bytes_and_times() {
+    let dir = folder("make-kinds");
+    facile(&dir, &["new", "agenda", "--minimal"]).ok();
+    let app = dir.join("agenda");
+    facile(&app, &["make:api", "Visit", "token:uuid", "photo:binary", "opens:time", "closes:time?", "badge:bytes?"]).ok();
+    assert!(
+        read(&app, "models/visit.ry").contains(
+            "visits = model(\"visits\" {\n  token: field(:uuid {required: true})\n  photo: field(:binary {required: true})\n  opens: field(:time {required: true})\n  closes: :time\n  badge: :binary\n})\n"
+        ),
+        "{}",
+        read(&app, "models/visit.ry")
+    );
+    facile(&app, &["check"]).ok();
+    facile(&app, &["test"]).ok().says("0 failed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_generators_write_rythme_and_add_it_to_the_application() {
     let dir = folder("make");

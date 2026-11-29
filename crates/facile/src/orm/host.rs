@@ -24,7 +24,7 @@ use rythme::source::Span;
 use rythme::symbol::Sym;
 use rythme::value::{List, Record, Shape, Value};
 
-use super::model::{model_named, model_of, valid_name, Field, Kind, Model, OnDelete, Through, KINDS};
+use super::model::{base64, base64_bytes, model_named, model_of, time_text, valid_name, Field, Kind, Model, OnDelete, Through, KINDS};
 use super::query::{cell_of, Cond, Filter, Op, Query, OPERATORS};
 use super::{Cell, Ran, Refusal};
 
@@ -886,16 +886,23 @@ fn prepare(m: &Model, input: &Record, partial: bool, current_id: Option<&Cell>) 
     for f in &m.fields {
         let relation = f.refers.as_ref().map(|(_, r)| r.as_str());
         let given = input.get(&f.name).or_else(|| relation.and_then(|r| input.get(r)));
+        // A new row that gives no UUID gets one (left empty on purpose, an optional one stays empty).
+        let made = |wanted: bool| (wanted && !partial && f.kind == Kind::Uuid && f.refers.is_none()).then(|| Value::text(&new_uuid()));
         let value = match given {
             Some(v) if !is_blank(v) => Some(v.clone()),
-            Some(_) if !partial || f.required => None,
+            Some(_) if !partial || f.required => made(f.required),
             Some(_) => {
                 cols.push(f.name.clone());
                 cells.push(Cell::Null);
                 continue;
             }
             None if partial => continue,
-            None => f.default.clone(),
+            None => match &f.default {
+                // `default: None`: empty, and no UUID made.
+                Some(d) if is_blank(d) => None,
+                Some(d) => Some(d.clone()),
+                None => made(true),
+            },
         };
         let Some(value) = value else {
             if f.required {
@@ -964,8 +971,38 @@ fn check_value(f: &Field, v: &Value) -> Result<Cell, String> {
         },
         other => other.clone(),
     };
-    let cell = if f.kind == Kind::Json { Cell::Text(to_json_text(&v)) } else { cell_of(&v).coerce(f.kind).ok_or_else(wrong)? };
+    let cell = match (f.kind, &v) {
+        (Kind::Json, _) => Cell::Text(to_json_text(&v)),
+        // Bytes: a Base64 text, or the list of numbers `bytes(text)` gives.
+        (Kind::Binary, Value::List(l)) => {
+            let bytes: Option<Vec<u8>> = l
+                .iter()
+                .map(|b| match b {
+                    Value::Int(n) => u8::try_from(*n).ok(),
+                    _ => None,
+                })
+                .collect();
+            Cell::Text(base64(&bytes.ok_or_else(|| {
+                tr("must be bytes: whole numbers from 0 to 255", "doit être des octets : des nombres entiers de 0 à 255")
+            })?))
+        }
+        (Kind::Binary, Value::Text(t)) => match base64_bytes(t) {
+            Some(bytes) => Cell::Text(base64(&bytes)),
+            None => return Err(tr("must be bytes written in Base64", "doit être des octets écrits en Base64")),
+        },
+        (Kind::Binary | Kind::Uuid | Kind::Time, v) if !matches!(v, Value::Text(_)) => return Err(wrong()),
+        _ => cell_of(&v).coerce(f.kind).ok_or_else(wrong)?,
+    };
     match (&cell, f.kind) {
+        (Cell::Text(t), Kind::Uuid) if uuid_text(t).is_none() => {
+            return Err(tr(
+                "must be a UUID like 550e8400-e29b-41d4-a716-446655440000",
+                "doit être un UUID comme 550e8400-e29b-41d4-a716-446655440000",
+            ))
+        }
+        (Cell::Text(t), Kind::Time) if time_text(t).is_none() => {
+            return Err(tr("must be a time like 08:30:00", "doit être une heure comme 08:30:00"))
+        }
         (Cell::Text(t), Kind::Date) if !valid_date(t) => {
             return Err(tr("must be a date like 2026-10-19", "doit être une date comme 2026-10-19"))
         }
@@ -981,9 +1018,15 @@ fn check_value(f: &Field, v: &Value) -> Result<Cell, String> {
         Cell::Int(n) => Some(*n as f64),
         Cell::Float(x) => Some(*x),
         Cell::Text(t) if f.kind == Kind::Text => Some(t.chars().count() as f64),
+        // The number of bytes the Base64 text holds.
+        Cell::Text(t) if f.kind == Kind::Binary => Some((t.trim_end_matches('=').len() * 3 / 4) as f64),
         _ => None,
     };
-    let what = if f.kind == Kind::Text { tr(" characters", " caractères") } else { String::new() };
+    let what = match f.kind {
+        Kind::Text => tr(" characters", " caractères"),
+        Kind::Binary => tr(" bytes", " octets"),
+        _ => String::new(),
+    };
     if let (Some(min), Some(s)) = (f.min, size) {
         if s < min {
             return Err(tr(&format!("must be at least {min}{what}"), &format!("doit valoir au moins {min}{what}")));

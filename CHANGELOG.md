@@ -28,6 +28,12 @@ The database: what the models and the queries of an application can now say.
 - **Changed: `db.sql` gives the number of rows a statement that writes
   changed** (`Ok(3)` for an `UPDATE`, where it gave `Ok([])`); a statement
   that reads, or has `RETURNING`, still gives its rows.
+- **Added: the kinds `:uuid`, `:binary` and `:time`.** A `:uuid` field is
+  made for a new row that gives none; `:binary` holds bytes, written in
+  Base64 in records and in JSON; `:time` is a time of the day
+  (`08:30:00`). They are checked like the other kinds, have their fields
+  in the admin panel and their types in `facile make:model` (`token:uuid`,
+  `photo:binary?`, `opens:time`).
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

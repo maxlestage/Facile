@@ -62,7 +62,7 @@ fn scenario(url: &str) {
         let (status, body) = get(rt, "/scenario");
         assert_eq!((status, body.as_str()), (200, "ok"), "{body}");
         // What a database must do the same as the others, one part at a time.
-        for part in ["/references", "/ensemble", "/ecritures"] {
+        for part in ["/references", "/ensemble", "/ecritures", "/sortes"] {
             let (status, body) = get(rt, part);
             assert_eq!((status, body.as_str()), (200, "ok"), "{part}: {body}");
         }
@@ -84,8 +84,22 @@ fn scenario(url: &str) {
         assert_eq!(s, 204);
         let (s, _) = get(rt, &format!("/api/taches/{id}"));
         assert_eq!(s, 404);
+        kinds_in_json(rt);
     });
     counted(url);
+}
+
+/// The kinds that have a shape, through `resource`: JSON in, JSON out.
+fn kinds_in_json(rt: &mut Runtime) {
+    let (s, b) = send(rt, "POST", "/api/rendez-vous", r#"{"heure": "07:15", "piece": "3q2+7w==", "fin": null}"#);
+    assert_eq!(s, 201, "{b}");
+    let row: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!((row["heure"].as_str(), row["piece"].as_str(), row["fin"].is_null()), (Some("07:15:00"), Some("3q2+7w=="), true), "{b}");
+    assert_eq!(row["jeton"].as_str().map(str::len), Some(36), "{b}");
+    let (s, b) = send(rt, "POST", "/api/rendez-vous", r#"{"heure": "7h", "piece": "@@", "suivi": "non"}"#);
+    assert!(s == 422 && b.contains("\"heure\":") && b.contains("\"piece\":") && b.contains("\"suivi\":"), "{s} {b}");
+    let (s, b) = get(rt, "/api/rendez-vous?heure=07:15");
+    assert!(s == 200 && b.contains("3q2+7w=="), "{s} {b}");
 }
 
 /// Several workers add 1 to the same number at once: none is lost.

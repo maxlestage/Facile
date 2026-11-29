@@ -610,7 +610,7 @@ pub fn write_order_limit(sql: &mut Sql, q: &Query, m: &Model) {
             sql.ident(c);
             // PostgreSQL alone sorts texts by the collation of its database
             // (`a` before `B` in `en_US`).
-            let text = matches!(m.kind_of(c), Some(Kind::Text | Kind::Date | Kind::DateTime | Kind::Json));
+            let text = m.kind_of(c).is_some_and(Kind::is_text);
             if sql.dialect == Dialect::Postgres && text {
                 sql.push(" COLLATE \"C\"");
             }
