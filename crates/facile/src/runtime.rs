@@ -60,6 +60,15 @@ pub fn https() -> bool {
     HTTPS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static ALT_SVC: OnceLock<Box<[u8]>> = OnceLock::new();
+
+/// Says that this server also speaks HTTP/3, on the UDP port `port`: its
+/// responses tell browsers so (`Alt-Svc`). Set once, before the workers
+/// load the application.
+pub fn set_http3(port: u16) {
+    let _ = ALT_SVC.set(format!("alt-svc: h3=\":{port}\"; ma=86400\r\n").into_bytes().into());
+}
+
 /// Whether cookies are marked `Secure`: in production (HTTPS is in front
 /// of the server, or in it), and whenever the server speaks HTTPS itself.
 pub fn secure_cookies() -> bool {
@@ -206,6 +215,8 @@ pub struct TlsSettings {
     pub key: String,
     /// Offer HTTP/2 (unless `{http2: false}`).
     pub http2: bool,
+    /// `{http3: true}`: HTTP/3 too, on the UDP port of the same number.
+    pub http3: bool,
     /// `{redirect: 80}`: a port that answers plain HTTP by sending to HTTPS.
     pub redirect: Option<u16>,
     /// `{challenges: "/var/www/acme"}`: the folder whose
@@ -224,6 +235,7 @@ impl TlsSettings {
             cert: text("cert")?,
             key: text("key")?,
             http2: !matches!(field(v, "http2"), Some(Value::Bool(false))),
+            http3: matches!(field(v, "http3"), Some(Value::Bool(true))),
             redirect: match field(v, "redirect") {
                 Some(Value::Int(n)) => u16::try_from(*n).ok().filter(|p| *p > 0),
                 _ => None,
@@ -240,7 +252,7 @@ pub fn choose_tls(cert: Option<&str>, key: Option<&str>, setting: Option<&TlsSet
     match (given(cert), given(key)) {
         (Some(cert), Some(key)) => Ok(Some(match setting {
             Some(s) => TlsSettings { cert, key, ..s.clone() },
-            None => TlsSettings { cert, key, http2: true, redirect: None, challenges: None },
+            None => TlsSettings { cert, key, http2: true, http3: false, redirect: None, challenges: None },
         })),
         (None, None) => Ok(setting.cloned()),
         (Some(_), None) => Err(util::tr(
@@ -394,6 +406,8 @@ pub struct Runtime {
     hub: Option<Arc<Hub>>,
     /// The socket whose handshake was just accepted: the engine takes it.
     accepted: Option<Accepted>,
+    /// The `Alt-Svc` line of each response, when the server also speaks HTTP/3.
+    alt_svc: Option<&'static [u8]>,
 }
 
 /// A runtime whose requests are counted (`metrics(app)`).
@@ -611,6 +625,7 @@ impl Runtime {
             own_policy: false,
             hub,
             accepted: None,
+            alt_svc: ALT_SVC.get().map(|line| &**line),
             cache_enabled: settings.cache,
             ip: settings.client_ip,
             route: None,
@@ -817,6 +832,9 @@ impl Runtime {
         }
         if let (true, Some(t)) = (self.natives.timing, started) {
             out.extend_from_slice(format!("server-timing: app;dur={:.3}\r\n", t.elapsed().as_secs_f64() * 1000.0).as_bytes());
+        }
+        if let Some(line) = self.alt_svc {
+            out.extend_from_slice(line);
         }
         http::write_date(out);
         if !req.keep_alive {
@@ -1337,7 +1355,8 @@ mod tests {
     #[test]
     fn the_certificate_is_the_environments_then_the_settings() {
         use super::{choose_tls, TlsSettings};
-        let setting = TlsSettings { cert: "a.pem".into(), key: "a-key.pem".into(), http2: false, redirect: Some(80), challenges: None };
+        let setting =
+            TlsSettings { cert: "a.pem".into(), key: "a-key.pem".into(), http2: false, http3: false, redirect: Some(80), challenges: None };
         assert_eq!(choose_tls(None, None, None), Ok(None));
         assert_eq!(choose_tls(Some(""), Some("  "), None), Ok(None));
         assert_eq!(choose_tls(None, None, Some(&setting)), Ok(Some(setting.clone())));

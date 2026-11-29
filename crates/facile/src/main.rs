@@ -474,10 +474,14 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
     let mut address = format!("http://localhost:{port}");
     if let Some(t) = &tls {
         let challenges = t.challenges.as_deref().map(runtime::resolve);
-        server::tls::setup(&mut config, &runtime::resolve(&t.cert), &runtime::resolve(&t.key), t.http2, t.redirect, challenges)?;
+        server::tls::setup(&mut config, &runtime::resolve(&t.cert), &runtime::resolve(&t.key), t.http2, t.http3, t.redirect, challenges)?;
         // Cookies are `Secure` from now on: said before the workers load the application.
         runtime::set_https(true);
-        address = format!("https://localhost:{port}{}", if t.http2 { " · HTTP/2" } else { "" });
+        if t.http3 {
+            // Browsers learn from the responses that HTTP/3 is spoken on the same port.
+            runtime::set_http3(port);
+        }
+        address = format!("https://localhost:{port}{}{}", if t.http2 { " · HTTP/2" } else { "" }, if t.http3 { " · HTTP/3" } else { "" });
     }
     let mode = if production { "production".to_string() } else { tr("development", "développement") };
     if !quiet {

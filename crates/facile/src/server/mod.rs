@@ -20,10 +20,17 @@ use crate::http::{self, Request, Response};
 
 #[cfg(feature = "tls")]
 pub mod h2;
+#[cfg(feature = "http3")]
+pub mod h3;
 #[cfg(feature = "tls")]
 pub mod hpack;
 #[cfg(feature = "tls")]
 pub mod huffman;
+#[cfg(feature = "http3")]
+pub mod quic;
+#[cfg(not(feature = "http3"))]
+#[path = "no_quic.rs"]
+pub mod quic;
 #[cfg(feature = "tls")]
 pub mod tls;
 #[cfg(not(feature = "tls"))]
@@ -72,6 +79,8 @@ pub struct Config {
     pub tls: Option<tls::Acceptor>,
     /// With `tls`: a port that answers plain HTTP by sending to HTTPS.
     pub redirect: Option<tls::Redirect>,
+    /// With `tls`: HTTP/3 too, on the UDP port of the same number.
+    pub http3: Option<quic::Http3>,
 }
 
 impl Default for Config {
@@ -85,6 +94,7 @@ impl Default for Config {
             read_timeout: Duration::from_secs(30),
             tls: None,
             redirect: None,
+            http3: None,
         }
     }
 }
@@ -145,9 +155,10 @@ where
     if let Some(redirect) = config.redirect.clone().filter(|_| config.tls.is_some()) {
         let socket = listener(redirect.addr, false)
             .map_err(|e| io::Error::new(e.kind(), format!("{e} (the port {} that redirects to HTTPS)", redirect.addr.port())))?;
-        let plain = Config { addr: redirect.addr, workers: 1, max_body: 64 * 1024, tls: None, redirect: None, ..config.clone() };
+        let plain =
+            Config { addr: redirect.addr, workers: 1, max_body: 64 * 1024, tls: None, redirect: None, http3: None, ..config.clone() };
         threads.push(std::thread::Builder::new().name("facile-redirect".into()).spawn(move || {
-            if let Err(e) = run_worker(&plain, socket, Box::new(redirect)) {
+            if let Err(e) = run_worker(&plain, socket, None, Box::new(redirect)) {
                 eprintln!("facile: redirect: {e}");
             }
         })?);
@@ -159,10 +170,18 @@ where
             Some(s) => s.try_clone()?,
             None => listener(config.addr, true)?,
         };
+        // HTTP/3: a UDP socket per worker on the same port (the system gives each
+        // client's datagrams to one of them); where it cannot spread them, one worker has it.
+        let datagrams = match &config.http3 {
+            Some(_) if shared.is_none() || w == 0 => {
+                Some(quic::socket(config.addr).map_err(|e| io::Error::new(e.kind(), format!("{e} (UDP, for HTTP/3)")))?)
+            }
+            _ => None,
+        };
         threads.push(std::thread::Builder::new().name(format!("facile-{w}")).stack_size(crate::STACK_SIZE).spawn(move || {
             crate::runtime::prepare_thread();
             let service = make(w);
-            if let Err(e) = run_worker(&config, socket, service) {
+            if let Err(e) = run_worker(&config, socket, datagrams, service) {
                 eprintln!("facile: worker {w}: {e}");
             }
         })?);
@@ -195,6 +214,9 @@ fn listener(addr: SocketAddr, reuse_port: bool) -> io::Result<std::net::TcpListe
 const LISTENER: Token = Token(usize::MAX);
 /// Another worker left something in this worker's inbox (WebSocket rooms).
 const WAKER: Token = Token(usize::MAX - 1);
+
+/// How long a worker sleeps when nothing happens.
+const IDLE: Duration = Duration::from_millis(500);
 
 /// How long a worker keeps looking for events after a busy turn.
 const SPIN: Duration = Duration::from_micros(15);
@@ -247,7 +269,12 @@ fn remove(poll: &Poll, conns: &mut Slab<Conn>, key: usize, sockets: &mut Option<
     }
 }
 
-fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<dyn Service>) -> io::Result<()> {
+fn run_worker(
+    config: &Config,
+    socket: std::net::TcpListener,
+    datagrams: Option<std::net::UdpSocket>,
+    mut service: Box<dyn Service>,
+) -> io::Result<()> {
     let mut poll = Poll::new()?;
     let mut events = Events::with_capacity(1024);
     let mut listener = TcpListener::from_std(socket);
@@ -259,6 +286,8 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
         None => None,
     };
     let upgrades = sockets.is_some();
+    // The UDP socket of HTTP/3, when the server speaks it.
+    let mut quic = quic::Quic::start(poll.registry(), config, datagrams)?;
     let mut req = Request::default();
     let mut last_sweep = Instant::now();
     let mut listening = true;
@@ -280,10 +309,13 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                 if secure {
                     tls::shutdown(&mut conns);
                 }
+                if let Some(quic) = quic.as_mut() {
+                    quic.shutdown();
+                }
             }
             // Finish what is being written, then stop.
             conns.retain(|_, c| (c.pending() || c.tls.as_ref().is_some_and(|t| t.busy(now))) && ws::lingers(c, now));
-            if conns.is_empty() || stopped.is_some_and(|t| now.duration_since(t) > GRACE) {
+            if (conns.is_empty() && quic.as_ref().is_none_or(|q| q.idle())) || stopped.is_some_and(|t| now.duration_since(t) > GRACE) {
                 return Ok(());
             }
         }
@@ -306,7 +338,9 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
             }
         }
         if !found {
-            match poll.poll(&mut events, Some(Duration::from_millis(500))) {
+            // (A QUIC connection may ask to be called back sooner.)
+            let wait = quic.as_ref().map_or(IDLE, |q| q.wait(IDLE));
+            match poll.poll(&mut events, Some(wait)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
@@ -316,6 +350,7 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
         if busy {
             http::tick();
         }
+        let mut datagrams = false;
         for event in events.iter() {
             if event.token() == LISTENER {
                 accept(&poll, &mut listener, &mut conns, config);
@@ -326,7 +361,11 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                 continue;
             }
             let key = event.token().0;
-            let Some(mut conn) = conns.get_mut(key) else { continue };
+            let Some(mut conn) = conns.get_mut(key) else {
+                // Not a connection: datagrams arrived on the socket of HTTP/3, perhaps.
+                datagrams |= key == quic::TOKEN.0;
+                continue;
+            };
             let mut alive = true;
             if event.is_writable() || conn.writable {
                 alive = flush(conn);
@@ -377,6 +416,9 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
         if upgrades {
             ws::after_events(&poll, &mut conns, &mut sockets, service.as_mut());
         }
+        if let Some(quic) = quic.as_mut() {
+            quic.turn(datagrams, &mut req, service.as_mut());
+        }
         service.after_turn();
         let now = Instant::now();
         if now.duration_since(last_sweep) >= Duration::from_secs(1) {
@@ -402,6 +444,9 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
             }
             if secure {
                 tls::sweep(&poll, &mut conns, now);
+            }
+            if let Some(quic) = quic.as_mut() {
+                quic.sweep(now);
             }
             if upgrades {
                 ws::sweep(&poll, &mut conns, &mut sockets, service.as_mut(), now);

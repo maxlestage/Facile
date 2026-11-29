@@ -168,6 +168,12 @@ impl Acceptor {
         Ok(())
     }
 
+    /// What shows the certificate to clients, for another protocol (QUIC).
+    #[cfg(feature = "http3")]
+    pub(super) fn resolver(&self) -> Arc<dyn rustls::server::ResolvesServerCert> {
+        self.shown.clone()
+    }
+
     /// Whether clients are offered HTTP/2.
     pub fn http2(&self) -> bool {
         self.config.alpn_protocols.iter().any(|p| p == b"h2")
@@ -181,6 +187,7 @@ impl Acceptor {
 }
 
 /// Gives a server its certificate: `cert` and `key` are two PEM files.
+/// With `http3`, HTTP/3 is served too, on the UDP port of the same number.
 /// With `redirect`, that port answers plain HTTP by sending to HTTPS (and
 /// serves the files of `challenges`, see [`Redirect`]).
 pub fn setup(
@@ -188,10 +195,15 @@ pub fn setup(
     cert: &Path,
     key: &Path,
     http2: bool,
+    http3: bool,
     redirect: Option<u16>,
     challenges: Option<PathBuf>,
 ) -> Result<(), String> {
-    config.tls = Some(Acceptor::from_files(cert, key, http2)?);
+    let acceptor = Acceptor::from_files(cert, key, http2)?;
+    if http3 {
+        config.http3 = Some(super::quic::Http3::new(&acceptor, config)?);
+    }
+    config.tls = Some(acceptor);
     config.redirect = redirect.map(|port| Redirect { addr: SocketAddr::new(config.addr.ip(), port), port: config.addr.port(), challenges });
     Ok(())
 }

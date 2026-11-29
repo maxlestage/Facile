@@ -26,7 +26,7 @@ impl Acceptor {
 }
 
 /// A server cannot be given a certificate without the `tls` feature.
-pub fn setup(_: &mut Config, _: &Path, _: &Path, _: bool, _: Option<u16>, _: Option<PathBuf>) -> Result<(), String> {
+pub fn setup(_: &mut Config, _: &Path, _: &Path, _: bool, _: bool, _: Option<u16>, _: Option<PathBuf>) -> Result<(), String> {
     Err(facile_core::util::tr(
         "this `facile` was built without TLS: build it with the `tls` feature to serve HTTPS, or put a proxy in front of it",
         "ce `facile` a été compilé sans TLS : compilez-le avec la fonctionnalité `tls` pour servir en HTTPS, ou placez un proxy devant lui",

@@ -577,7 +577,7 @@ fn settings_that_are_not_a_certificate_say_what_to_write() {
         (
             "tls-unknown",
             "{cert: \"c\" key: \"k\" certificate: \"c\"}",
-            "`tls` has no `certificate`: it takes `cert`, `key`, `http2`, `redirect` and `challenges`",
+            "`tls` has no `certificate`: it takes `cert`, `key`, `http2`, `http3`, `redirect` and `challenges`",
         ),
     ] {
         let said = support::load_error(name, &[("app.ry", &app(tls))]);

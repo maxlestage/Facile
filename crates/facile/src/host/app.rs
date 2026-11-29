@@ -387,7 +387,13 @@ fn check_tls(tls: &Record, span: Span) -> Fallible<()> {
                     "`challenges` est le dossier où un outil de certificats écrit (le `--webroot -w` de certbot) : `{challenges: \"/var/www/acme\"}`",
                 )
             }
-            ("http2", Value::Bool(_)) => {}
+            ("http2" | "http3", Value::Bool(_)) => {}
+            ("http3", _) => {
+                return wrong(
+                    "`http3` is `true` to serve HTTP/3 too, on the UDP port of the same number, or `false` (the default)",
+                    "`http3` vaut `true` pour servir aussi HTTP/3, sur le port UDP du même numéro, ou `false` (par défaut)",
+                )
+            }
             ("http2", _) => {
                 return wrong(
                     "`http2` is `true` (the default: HTTP/2 for the clients that ask) or `false`",
@@ -405,8 +411,8 @@ fn check_tls(tls: &Record, span: Span) -> Fallible<()> {
                 return Err(error(
                     "settings",
                     tr(
-                        &format!("`tls` has no `{other}`: it takes `cert`, `key`, `http2`, `redirect` and `challenges`"),
-                        &format!("`tls` n'a pas de `{other}` : il prend `cert`, `key`, `http2`, `redirect` et `challenges`"),
+                        &format!("`tls` has no `{other}`: it takes `cert`, `key`, `http2`, `http3`, `redirect` and `challenges`"),
+                        &format!("`tls` n'a pas de `{other}` : il prend `cert`, `key`, `http2`, `http3`, `redirect` et `challenges`"),
                     ),
                     span,
                 ))

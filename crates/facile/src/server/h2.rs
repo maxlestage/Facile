@@ -122,7 +122,7 @@ struct Block {
 
 /// What the fields of a block make.
 #[derive(PartialEq, Clone, Copy)]
-enum Fate {
+pub(super) enum Fate {
     Fine,
     /// Not a request (RFC 9113, 8.1.1): its stream is reset.
     Malformed,
@@ -131,7 +131,7 @@ enum Fate {
 }
 
 /// The fields of a request, written in a [`Request`] as they are decoded.
-struct Reading<'a> {
+pub(super) struct Reading<'a> {
     req: &'a mut Request,
     max: usize,
     size: usize,
@@ -155,7 +155,26 @@ fn token(b: u8) -> bool {
         || matches!(b, b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
 }
 
-impl Reading<'_> {
+impl<'a> Reading<'a> {
+    /// Starts the request in `req`, whose fields may take `max` bytes.
+    pub(super) fn new(req: &'a mut Request, max: usize) -> Reading<'a> {
+        Reading {
+            req,
+            max,
+            size: 0,
+            fate: Fate::Fine,
+            method: false,
+            path: false,
+            scheme: false,
+            authority: false,
+            regular: false,
+            fields: 0,
+            length: None,
+            cookies: Vec::new(),
+            expects: false,
+        }
+    }
+
     /// Copies `bytes` at the end of the request's head: where they are.
     fn keep(&mut self, bytes: &[u8]) -> (u32, u32) {
         let a = self.req.head.len() as u32;
@@ -163,7 +182,7 @@ impl Reading<'_> {
         (a, a + bytes.len() as u32)
     }
 
-    fn field(&mut self, name: &[u8], value: &[u8]) {
+    pub(super) fn field(&mut self, name: &[u8], value: &[u8]) {
         self.size += name.len() + value.len() + 32;
         if self.fate != Fate::Fine {
             return;
@@ -256,7 +275,7 @@ impl Reading<'_> {
     }
 
     /// After the last field: what the block made.
-    fn end(mut self) -> (Fate, Option<usize>, bool) {
+    pub(super) fn end(mut self) -> (Fate, Option<usize>, bool) {
         if self.fate == Fate::Fine && !(self.method && self.path && self.scheme) {
             self.fate = Fate::Malformed;
         }
@@ -281,6 +300,44 @@ impl Reading<'_> {
         }
         (self.fate, self.length, self.expects)
     }
+}
+
+/// What is given each header field of a response: the status, a name, a value.
+pub(super) type FieldOfResponse<'a> = dyn FnMut(u16, &[u8], &[u8]) + 'a;
+
+/// Reads a response as HTTP/1.1 wrote it. `field` gets the status with
+/// each header field, its name in lower case, but those that say how an
+/// HTTP/1.1 connection goes on (and once with an empty name when the
+/// response has no field at all). Returns the body; `None` when this is not
+/// a response.
+pub(super) fn response_fields<'a>(response: &'a [u8], field: &mut FieldOfResponse<'_>) -> Option<&'a [u8]> {
+    let end = response.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let status = response.get(9..12).and_then(|s| std::str::from_utf8(s).ok()).and_then(|s| s.parse().ok()).unwrap_or(500);
+    let mut lower = Vec::new();
+    let mut any = false;
+    for line in response[..end].split(|b| *b == b'\n').skip(1) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(colon) = line.iter().position(|b| *b == b':') else { continue };
+        let (mut name, mut value) = (&line[..colon], &line[colon + 1..]);
+        while let [b' ', rest @ ..] = value {
+            value = rest;
+        }
+        // Names travel in lower case after HTTP/1.1.
+        if name.iter().any(u8::is_ascii_uppercase) {
+            lower.clear();
+            lower.extend(name.iter().map(u8::to_ascii_lowercase));
+            name = &lower[..];
+        }
+        if name.is_empty() || matches!(name, b"connection" | b"keep-alive" | b"transfer-encoding" | b"upgrade" | b"proxy-connection") {
+            continue;
+        }
+        any = true;
+        field(status, name, value);
+    }
+    if !any {
+        field(status, b"", b"");
+    }
+    Some(&response[end + 4..])
 }
 
 fn frame_head(len: usize, kind: u8, flags: u8, stream: u32, out: &mut Vec<u8>) {
@@ -713,35 +770,23 @@ impl Connection {
 
     /// Writes an HTTP/1.1 response as a header block and `DATA` frames.
     fn respond(&mut self, stream: u32, mut window: i64, response: &[u8], out: &mut Vec<u8>) -> Option<(Vec<u8>, i64)> {
-        let Some(end) = response.windows(4).position(|w| w == b"\r\n\r\n") else {
+        let mut block = std::mem::take(&mut self.block_out);
+        block.clear();
+        let encoder = &mut self.encoder;
+        let mut first = true;
+        let parsed = response_fields(response, &mut |status, name, value| {
+            if std::mem::take(&mut first) {
+                encoder.status(status, &mut block);
+            }
+            if !name.is_empty() {
+                encoder.field(name, value, &mut block);
+            }
+        });
+        let Some(body) = parsed else {
+            self.block_out = block;
             rst_stream(stream, 2, out);
             return None;
         };
-        let status = response.get(9..12).and_then(|s| std::str::from_utf8(s).ok()).and_then(|s| s.parse().ok()).unwrap_or(500);
-        let mut block = std::mem::take(&mut self.block_out);
-        block.clear();
-        self.encoder.status(status, &mut block);
-        let mut lower = Vec::new();
-        for line in response[..end].split(|b| *b == b'\n').skip(1) {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            let Some(colon) = line.iter().position(|b| *b == b':') else { continue };
-            let (mut name, mut value) = (&line[..colon], &line[colon + 1..]);
-            while let [b' ', rest @ ..] = value {
-                value = rest;
-            }
-            // Names travel in lower case here.
-            if name.iter().any(u8::is_ascii_uppercase) {
-                lower.clear();
-                lower.extend(name.iter().map(u8::to_ascii_lowercase));
-                name = &lower[..];
-            }
-            // What says how an HTTP/1.1 connection goes on has no place in HTTP/2.
-            if matches!(name, b"connection" | b"keep-alive" | b"transfer-encoding" | b"upgrade" | b"proxy-connection") {
-                continue;
-            }
-            self.encoder.field(name, value, &mut block);
-        }
-        let body = &response[end + 4..];
         write_block(stream, &block, body.is_empty(), self.peer_frame, out);
         self.block_out = block;
         let mut sent = 0;
@@ -898,21 +943,7 @@ impl Connection {
         req.http10 = false;
         req.keep_alive = true;
         req.secure = true;
-        let mut reading = Reading {
-            req,
-            max: self.limits.max_head,
-            size: 0,
-            fate: Fate::Fine,
-            method: false,
-            path: false,
-            scheme: false,
-            authority: false,
-            regular: false,
-            fields: 0,
-            length: None,
-            cookies: Vec::new(),
-            expects: false,
-        };
+        let mut reading = Reading::new(req, self.limits.max_head);
         if self.decoder.decode(block, &mut |name, value| reading.field(name, value)).is_err() {
             return self.fail(COMPRESSION_ERROR, out);
         }

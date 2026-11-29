@@ -121,7 +121,7 @@ impl Table {
 }
 
 /// Reads an integer whose first byte keeps `prefix` bits for it (5.1).
-fn integer(block: &[u8], at: &mut usize, prefix: u8) -> Result<usize, Bad> {
+pub(super) fn integer(block: &[u8], at: &mut usize, prefix: u8) -> Result<usize, Bad> {
     let mask = (1u16 << prefix) as usize - 1;
     let first = *block.get(*at).ok_or(Bad)? as usize & mask;
     *at += 1;
@@ -145,7 +145,7 @@ fn integer(block: &[u8], at: &mut usize, prefix: u8) -> Result<usize, Bad> {
     }
 }
 
-fn write_integer(value: usize, prefix: u8, first: u8, out: &mut Vec<u8>) {
+pub(super) fn write_integer(value: usize, prefix: u8, first: u8, out: &mut Vec<u8>) {
     let mask = (1usize << prefix) - 1;
     if value < mask {
         out.push(first | value as u8);
@@ -161,7 +161,7 @@ fn write_integer(value: usize, prefix: u8, first: u8, out: &mut Vec<u8>) {
 }
 
 /// Writes a text: in the Huffman code when that is shorter.
-fn write_text(text: &[u8], out: &mut Vec<u8>) {
+pub(super) fn write_text(text: &[u8], out: &mut Vec<u8>) {
     let short = huffman::encoded_len(text);
     if short < text.len() {
         write_integer(short, 7, 0x80, out);
