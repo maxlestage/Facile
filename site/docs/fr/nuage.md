@@ -93,7 +93,22 @@ NUAGE_TOKEN=...
 NUAGE_BRANCH=apercu-42
 ```
 
-Au démarrage, Facile crée la branche à partir de la base principale si elle n'existe pas encore, puis exécute chaque requête dessus : l'aperçu travaille sur de vraies données et ne peut pas toucher celles de la production. Les changements faits ensuite à la base principale n'atteignent pas la branche. Une branche se remet à zéro ou se supprime dans la console du serveur. Le dossier n'a pas de branches.
+Au démarrage, Facile crée la branche à partir de la base principale si elle n'existe pas encore, puis exécute chaque requête dessus : l'aperçu travaille sur de vraies données et ne peut pas toucher celles de la production. Les changements faits ensuite à la base principale n'atteignent pas la branche. Le dossier n'a pas de branches.
+
+Une branche se remet à zéro ou se supprime dans la console du serveur, ou depuis l'application :
+
+```rythme
+db.reset_branch("apercu-42")       # Ok(true) : elle contient de nouveau ce que contient sa base d'origine ; Ok(false) : pas de telle branche
+db.delete_branch("apercu-42")      # Ok(true) : supprimée
+```
+
+Les deux donnent `Err(message)` sur une base qui n'a pas de branches (tout sauf un serveur Nuage DB), et l'application ne supprime ni la branche sur laquelle elle tourne, ni `main`.
+
+**Des tests sur de vraies données.** `facile test` tourne sur une base vide en mémoire : rapide, et ce qu'il faut pour la plupart des tests. `facile test --nuage` lance chaque test sur **une branche à lui** du serveur nommé par `NUAGE_URL` (avec `NUAGE_TOKEN`) : une copie de ce que contient la base principale, faite en un instant, supprimée quand le test se termine. Ce qu'un test écrit n'atteint jamais la base principale, ni le test suivant.
+
+```sh
+NUAGE_URL=https://mon-nuage.example.com NUAGE_TOKEN=... facile test --nuage
+```
 
 ## Transactions
 
@@ -127,4 +142,13 @@ Sur un serveur, dans `db.transaction`, les noms des colonnes d'un `SELECT` sont 
 
 ## Passer une application existante à Nuage DB
 
-Sans `NUAGE_URL` et sans `nuage(app ...)`, rien ne change : la base vient de `DATABASE_URL`, et elle est en mémoire sans elle. Pour passer à Nuage DB, ajoutez `|> nuage("data")` à l'application, `/data` à `.gitignore`, et définissez `NUAGE_URL` et `NUAGE_TOKEN` en production. Pour copier des lignes existantes, faites-les donner en JSON par une route de l'ancienne application, et insérez-les avec des [données de départ](/docs/orm#donnees-de-depart).
+Sans `NUAGE_URL` et sans `nuage(app ...)`, rien ne change : la base vient de `DATABASE_URL`, et elle est en mémoire sans elle. Pour passer à Nuage DB, ajoutez `|> nuage("data")` à l'application, `/data` à `.gitignore`, et définissez `NUAGE_URL` et `NUAGE_TOKEN` en production. Pour copier des lignes existantes, ouvrez l'ancienne base à côté de la nouvelle dans des [données de départ](/docs/orm#donnees-de-depart), lisez là-bas et insérez ici (voir [Une autre base](/docs/orm#une-autre-base)) :
+
+```rythme
+fn copier()
+  ancienne = db.open(env("OLD_DATABASE_URL"))
+  db.insert_all(taches db.on(ancienne fn() = db.all(taches)))
+end
+```
+
+Une ligne insérée ainsi reçoit un nouvel `id` quand les id sont des nombres que fait la base ; avec `{id: :text}` ou `{id: :uuid}`, les lignes gardent le leur.

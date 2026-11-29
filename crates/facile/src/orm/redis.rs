@@ -575,6 +575,9 @@ struct Held {
     changed: BTreeSet<i64>,
 }
 
+/// What changes rows: columns, the cells they get, and the numbers added to some columns.
+type Change<'a> = (&'a [String], &'a [Cell], &'a [(String, Cell)]);
+
 /// How many times a write that found its rows changed by another client reads them again.
 const RETRIES: usize = 32;
 /// How many rows one script changes: a larger write goes in several.
@@ -685,7 +688,7 @@ impl Redis {
 
     /// Changes or removes the rows of a query, outside a transaction: read,
     /// then written by a script that checks they are still as they were read.
-    fn rewrite(&mut self, m: &Model, q: &Query, change: Option<(&[String], &[Cell], &[(String, Cell)])>) -> Result<i64, String> {
+    fn rewrite(&mut self, m: &Model, q: &Query, change: Option<Change<'_>>) -> Result<i64, String> {
         for _ in 0..RETRIES {
             let texts = self.fetch(m, q)?;
             let mut table = table_of(m, texts.iter().map(String::as_str));

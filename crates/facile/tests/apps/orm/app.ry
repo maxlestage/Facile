@@ -618,6 +618,47 @@ fn vers_sql(req)
   end
 end
 
+# Another database next to the application's: opened by its address, read
+# and written by `db.on`.
+fn la_bas_annule() = db.transaction do
+  db.insert(comptes {solde: 50})
+  Err(:annule)
+end
+
+fn ailleurs(req)
+  autre = db.open(req.query.url {models: [comptes]})
+  db.delete_where(comptes)
+  db.on(autre fn() = db.delete_where(comptes))
+  ok(db.insert_all(comptes [{solde: 1} {solde: 2}]))
+  # Written there, not here; read there, copied here.
+  assert_eq(len(db.on(autre fn() = ok(db.insert_all(comptes [{solde: 10} {solde: 20} {solde: 30}])))) 3)
+  assert_eq([db.count(comptes) db.on(autre fn() = db.count(comptes))] [2 3])
+  lignes = db.on(autre fn() = comptes |> where(:solde ">" 15) |> order_by(:solde) |> db.all)
+  ok(db.insert_all(comptes lignes |> map(fn(l) = {solde: l.solde})))
+  assert_eq(db.sum(comptes :solde) Some(53))
+  # A transaction here that is undone keeps what was written there meanwhile: the two share nothing.
+  r = db.transaction do
+    db.insert(comptes {solde: 100})
+    db.on(autre fn() = db.insert(comptes {solde: 40}))
+    Err(:annule)
+  end
+  assert_eq(r Err(:annule))
+  assert_eq([db.count(comptes) db.on(autre fn() = db.count(comptes))] [4 4])
+  # A transaction there is undone there.
+  assert_eq(db.on(autre la_bas_annule) Err(:annule))
+  assert_eq(db.on(autre fn() = db.sum(comptes :solde)) Some(100))
+  assert_eq(db.sum(comptes :solde) Some(53))
+  # Opened again: the same database.
+  assert_eq(db.on(db.open(req.query.url) fn() = db.count(comptes)) 4)
+  "ok"
+end
+
+# The branches of a Nuage DB server, from the application.
+fn branche(req) = match req.query.quoi
+  "reset" -> db.reset_branch(req.query.nom)
+  _ -> db.delete_branch(req.query.nom)
+end
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -675,6 +716,8 @@ app("ORM")
   |> on_get("/plusieurs" plusieurs)
   |> on_get("/mots" mots)
   |> on_get("/vers-sql" vers_sql)
+  |> on_get("/ailleurs" ailleurs)
+  |> on_get("/branche" branche)
   |> on_get("/egare" egare)
   |> resource("/api/pays" pays)
   |> resource("/api/villes" villes)

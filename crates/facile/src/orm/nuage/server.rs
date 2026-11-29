@@ -282,6 +282,37 @@ impl Transport for Server {
         })
     }
 
+    /// `POST /v1/branches/<name>/reset`, `DELETE /v1/branches/<name>`.
+    fn branch(&mut self, name: &str, delete: bool) -> Result<bool, String> {
+        let plain = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !plain || name == "main" {
+            return Err(tr(
+                &format!("`{name}` is not a branch to reset or delete: a name of letters, digits, `-`, `_` and `.`, and not `main`"),
+                &format!("`{name}` n'est pas une branche à remettre à zéro ou supprimer : un nom de lettres, chiffres, `-`, `_` et `.`, et pas `main`"),
+            ));
+        }
+        if delete && self.branch.as_deref() == Some(name) {
+            return Err(tr(
+                &format!("the branch `{name}` is the one this application runs on (NUAGE_BRANCH): it is not deleted from inside"),
+                &format!("la branche `{name}` est celle sur laquelle tourne cette application (NUAGE_BRANCH) : elle ne se supprime pas de l'intérieur"),
+            ));
+        }
+        let a = match delete {
+            true => self.http.request("DELETE", &format!("/v1/branches/{name}"), &[], b"")?,
+            false => self.http.request("POST", &format!("/v1/branches/{name}/reset"), &[], b"")?,
+        };
+        if delete {
+            // Asked for again, it is made again.
+            let shown = self.http.shown();
+            BRANCHES.lock().unwrap_or_else(|e| e.into_inner()).retain(|known| *known != format!("{shown}#{name}"));
+        }
+        match a.status {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            _ => Err(failure(&a).message),
+        }
+    }
+
     /// The columns of a `SELECT`, asked outside the transaction: the same
     /// statement around which nothing is read (`LIMIT 0`). Kept by its text.
     fn names(&mut self, text: &str, params: &[Cell]) -> Option<Vec<String>> {

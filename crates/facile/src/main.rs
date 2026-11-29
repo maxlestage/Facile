@@ -33,7 +33,7 @@ Usage:
   facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL,
                            TLS_CERT and TLS_KEY for HTTPS)
   facile check [APP]       check the application without serving it
-  facile test [APP]        run the tests written in Rythme, in memory (--filter NAME, --sqlite)
+  facile test [APP]        run the tests written in Rythme, in memory (--filter NAME, --sqlite, --nuage)
   facile routes [APP]      list the routes, with what each one does
   facile doctor [APP]      check what the project needs: the application, the database,
                            APP_KEY, the certificate of HTTPS, the port...
@@ -60,7 +60,7 @@ Utilisation :
   facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL,
                            TLS_CERT et TLS_KEY pour HTTPS)
   facile check [APP]       vérifie l'application sans la servir
-  facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM, --sqlite)
+  facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM, --sqlite, --nuage)
   facile routes [APP]      liste les routes, avec ce que fait chacune
   facile doctor [APP]      vérifie ce dont le projet a besoin : l'application, la base,
                            APP_KEY, le certificat de HTTPS, le port...
@@ -101,6 +101,8 @@ struct Options {
     filters: Vec<String>,
     /// `--sqlite`: `facile test` on SQLite in memory.
     sqlite: bool,
+    /// `--nuage`: `facile test` on a branch of the Nuage DB server, one for each test.
+    nuage: bool,
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -129,6 +131,7 @@ fn parse_args() -> Result<Options, String> {
             "--api" => o.api = true,
             "--admin" => o.admin = true,
             "--sqlite" => o.sqlite = true,
+            "--nuage" => o.nuage = true,
             "--filter" | "--filtre" | "-f" => o.filters.push(
                 args.next()
                     .ok_or_else(|| tr("--filter needs a part of the name of a test", "--filter attend une partie du nom d'un test"))?,
@@ -392,7 +395,7 @@ fn test(o: &Options) -> ExitCode {
     if paths.is_empty() {
         paths.push(file.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")));
     }
-    let options = facile::testing::Options { filters: o.filters.clone(), sqlite: o.sqlite };
+    let options = facile::testing::Options { filters: o.filters.clone(), sqlite: o.sqlite, nuage: o.nuage };
     let run = options.clone();
     match on_big_stack(move || facile::testing::run(&file, &paths, &run)) {
         Ok(summary) if summary.ok(&options) => ExitCode::SUCCESS,

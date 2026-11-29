@@ -1864,6 +1864,79 @@ fn numbered(sql: &str) -> String {
     out
 }
 
+/// `db.open(url options)`: another database, besides the application's own.
+fn db_open(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    mark_impure();
+    let url = text_arg(a, 0, "db.open", span)?.trim().to_string();
+    let options = match a.get(1) {
+        Some(Value::Record(o)) => Some(&**o),
+        Some(_) => {
+            return Err(error(
+                "db.open",
+                tr(
+                    "the options are a record: `{models: [tasks] branch: \"preview\"}`",
+                    "les options sont un enregistrement : `{models: [taches] branch: \"preview\"}`",
+                ),
+                span,
+            ))
+        }
+        None => None,
+    };
+    let text = |k: &str| options.and_then(|o| o.get(k)).map(|v| v.display()).filter(|v| !v.is_empty());
+    let said = |e: String| error("db.open", e, span);
+    let key = super::open_other(&url, text("token"), text("branch")).map_err(said)?;
+    // The tables of the models given are made there, or completed.
+    if let Some(Value::List(models)) = options.and_then(|o| o.get("models")) {
+        let models = models.iter().map(model_of).collect::<Result<Vec<_>, _>>().map_err(said)?;
+        super::on_other(&key, || models.iter().try_for_each(|m| super::migrate_there(m))).map_err(said)?.map_err(said)?;
+    }
+    let mut fields = vec![("facile", util::sym("database")), ("url", Value::text(&url))];
+    if let Some(branch) = text("branch") {
+        fields.push(("branch", Value::text(&branch)));
+    }
+    if let Some(token) = text("token") {
+        fields.push(("token", Value::text(&token)));
+    }
+    Ok(util::record(fields))
+}
+
+/// `db.on(database function)`: runs the function with another database
+/// (made by `db.open`) in the place of the application's.
+fn db_on(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    mark_impure();
+    let said = |e: String| error("db.on", e, span);
+    if field(&a[0], "facile").and_then(name_of).as_deref() != Some("database") {
+        return Err(said(tr(
+            "the first argument is a database opened by `db.open(url)`",
+            "le premier argument est une base ouverte par `db.open(url)`",
+        )));
+    }
+    let f = func_arg(a, 1, "db.on", span)?.clone();
+    let text = |k: &str| field(&a[0], k).map(|v| v.display());
+    // Opened on this thread when it is not yet (a task has its own connections).
+    let key = super::open_other(&text("url").unwrap_or_default(), text("token"), text("branch")).map_err(said)?;
+    super::on_other(&key, || it.call(f, vec![], span)).map_err(said)?
+}
+
+fn branch_arg(a: &[Value], f: &str, delete: bool, it: &Interp, span: Span) -> Fallible<Value> {
+    mark_impure();
+    let name = text_arg(a, 0, f, span)?;
+    Ok(match super::branch(name.trim(), delete) {
+        Ok(found) => it.ok(Value::Bool(found)),
+        Err(e) => it.err(Value::text(&e)),
+    })
+}
+
+/// `db.reset_branch(name)`: a branch of a Nuage DB server goes back to what its parent holds.
+fn db_reset_branch(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    branch_arg(a, "db.reset_branch", false, it, span)
+}
+
+/// `db.delete_branch(name)`: a branch of a Nuage DB server is deleted.
+fn db_delete_branch(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    branch_arg(a, "db.delete_branch", true, it, span)
+}
+
 /// `db.to_sql(query)`: the SQL that reads the rows of a query, and its parameters.
 fn db_to_sql(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     // What it says depends on the database in use.
@@ -2137,6 +2210,42 @@ pub static DB: &[Builtin] = &[
         db_sql,
         "SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` for a statement that reads, `Ok(number of rows changed)` for one that writes, or `Err(message)`.",
         "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` pour une instruction qui lit, `Ok(nombre de lignes changées)` pour une qui écrit, ou `Err(message)`."
+    ),
+    host!(
+        "open",
+        "db.open(url options)",
+        1,
+        2,
+        db_open,
+        "Another database, besides the application's own, to read or copy from with `db.on`: `old = db.open(\"sqlite://old.db\")`. Options: `{models: [...]}` makes their tables there, `{branch: \"preview\"}` and `{token: ...}` are for a Nuage DB server.",
+        "Une autre base, en plus de celle de l'application, à lire ou à copier avec `db.on` : `ancienne = db.open(\"sqlite://ancienne.db\")`. Options : `{models: [...]}` y fait leurs tables, `{branch: \"preview\"}` et `{token: ...}` sont pour un serveur Nuage DB."
+    ),
+    host!(
+        "on",
+        "db.on(database function)",
+        2,
+        2,
+        db_on,
+        "Runs the function with another database (opened by `db.open`) in the place of the application's: everything `db` does in it is done there. Its result: `rows = db.on(old fn() = db.all(tasks))`.",
+        "Exécute la fonction avec une autre base (ouverte par `db.open`) à la place de celle de l'application : tout ce que `db` y fait est fait là-bas. Son résultat : `lignes = db.on(ancienne fn() = db.all(taches))`."
+    ),
+    host!(
+        "reset_branch",
+        "db.reset_branch(name)",
+        1,
+        1,
+        db_reset_branch,
+        "On a Nuage DB server: a branch forgets what was written on it and holds again what its parent holds. `Ok(true)`, `Ok(false)` without such a branch, `Err(message)` on another database.",
+        "Sur un serveur Nuage DB : une branche oublie ce qui y a été écrit et contient de nouveau ce que contient sa base d'origine. `Ok(true)`, `Ok(false)` sans une telle branche, `Err(message)` sur une autre base."
+    ),
+    host!(
+        "delete_branch",
+        "db.delete_branch(name)",
+        1,
+        1,
+        db_delete_branch,
+        "On a Nuage DB server: deletes a branch. `Ok(true)`, `Ok(false)` without such a branch, `Err(message)` on another database.",
+        "Sur un serveur Nuage DB : supprime une branche. `Ok(true)`, `Ok(false)` sans une telle branche, `Err(message)` sur une autre base."
     ),
     host!(
         "to_sql",

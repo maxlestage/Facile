@@ -87,6 +87,17 @@ fn scenario(url: &str) {
         kinds_in_json(rt);
         other_ids(rt);
     });
+    // Another database next to this one, whatever this one is: the in-memory database kept in a file.
+    let other = std::env::temp_dir().join(format!("facile-orm-autre-{}", std::process::id())).join("autre.facile");
+    with_app(url, move |rt| {
+        let (s, b) = get(rt, &format!("/ailleurs?url=memory://{}", other.display()));
+        assert_eq!((s, b.as_str()), (200, "ok"), "{b}");
+        // Only a Nuage DB server has branches: the others say so.
+        if !rt.database_url().starts_with("http") {
+            let (s, b) = get(rt, "/branche?quoi=reset&nom=apercu");
+            assert!(s == 400 && b.contains("has no branches") && b.contains("Nuage DB server"), "{s} {b}");
+        }
+    });
     counted(url);
 }
 
@@ -260,6 +271,7 @@ fn nuage_on_a_server() {
     deadlock(&url);
     evolves(&url, "zz_evolue", true);
     nuage_branch(&url);
+    nuage_branches_from_code(&url);
     nuage_sql_in_a_transaction(&url);
     // A token the server does not know: the application does not start, and the token is not shown.
     global();
@@ -308,6 +320,47 @@ fn nuage_branch(url: &str) {
     assert_eq!(names(&mut open(&name)), ["avant", "sur la branche", "en transaction"]);
     assert_eq!(names(main.as_mut()).len(), 3);
     main.raw("DROP TABLE IF EXISTS zz_branche", vec![]).unwrap();
+}
+
+/// A branch is reset to what the main database holds, and deleted, from the application.
+fn nuage_branches_from_code(url: &str) {
+    use facile::orm::nuage::{server::Server, Nuage};
+    use facile::orm::Backend;
+    global();
+    let token = std::env::var("NUAGE_TOKEN").ok();
+    let m = Model { table: "zz_remise".into(), fields: vec![field("nom", Kind::Text, false)], ..Model::default() };
+    let cols = vec!["nom".to_string()];
+    let mut main = facile::orm::connect(url).expect("the server");
+    main.raw("DROP TABLE IF EXISTS zz_remise", vec![]).unwrap();
+    main.migrate(&m).unwrap();
+    main.insert(&m, &cols, vec![Cell::Text("de la principale".into())]).unwrap();
+    let name = format!("facile-remise-{}", std::process::id());
+    let open = |name: &str| Nuage::over(Box::new(Server::open(url, token.clone(), Some(name.to_string())).expect("the branch")));
+    let count = |db: &mut dyn Backend| db.aggregate(&m, &Query::default(), "count", "*").unwrap();
+    let mut branch = open(&name);
+    branch.insert(&m, &cols, vec![Cell::Text("sur la branche".into())]).unwrap();
+    assert_eq!((count(&mut branch), count(main.as_mut())), (Cell::Int(2), Cell::Int(1)));
+    // Reset, through the application: the branch holds again what the main database holds.
+    with_app(url, {
+        let name = name.clone();
+        move |rt| {
+            assert_eq!(get(rt, &format!("/branche?quoi=reset&nom={name}")), (200, "true".to_string()));
+            assert_eq!(get(rt, "/branche?quoi=reset&nom=jamais-faite"), (200, "false".to_string()));
+            let (s, b) = get(rt, "/branche?quoi=delete&nom=main");
+            assert!(s == 400 && b.contains("not a branch to reset or delete"), "{s} {b}");
+        }
+    });
+    assert_eq!(count(&mut open(&name)), Cell::Int(1));
+    // Deleted; asked for again, it is made again from the main database.
+    assert_eq!(main.branch(&name, true), Ok(true));
+    assert_eq!(main.branch(&name, true), Ok(false));
+    main.insert(&m, &cols, vec![Cell::Text("encore".into())]).unwrap();
+    let mut again = open(&name);
+    assert_eq!(count(&mut again), Cell::Int(2));
+    // The branch a connection is on is not deleted from it.
+    assert!(again.branch(&name, true).is_err_and(|e| e.contains("runs on")));
+    assert_eq!(main.branch(&name, true), Ok(true));
+    main.raw("DROP TABLE IF EXISTS zz_remise", vec![]).unwrap();
 }
 
 /// On a server, `db.sql` inside a transaction names its columns as outside.

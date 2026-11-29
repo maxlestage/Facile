@@ -266,6 +266,11 @@ impl Client {
         Ok(BufReader::with_capacity(16 << 10, stream))
     }
 
+    /// The address of the server, as messages show it.
+    pub fn shown(&self) -> String {
+        self.address.display()
+    }
+
     /// One request, its answer. `headers` are added to the token's. A `GET`
     /// or a `HEAD` only reads; anything else is a write (see [`Client::read`]).
     pub fn request(&mut self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<Answer, String> {

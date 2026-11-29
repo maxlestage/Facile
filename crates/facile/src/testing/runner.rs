@@ -28,6 +28,10 @@ pub struct Options {
     /// Facile's own database in memory: for the applications that write SQL
     /// by hand (`db.sql`, migrations in SQL).
     pub sqlite: bool,
+    /// Each test starts on a branch of its own of the Nuage DB server the
+    /// project names (`NUAGE_URL`, `NUAGE_TOKEN`): a copy of its data, made
+    /// in an instant and deleted after the test.
+    pub nuage: bool,
 }
 
 /// What the tests did.
@@ -77,9 +81,15 @@ pub fn run(entry: &Path, paths: &[PathBuf], options: &Options) -> Result<Summary
     let root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
     super::set_active(true);
     let mut first = Session::new(entry, options.sqlite);
+    if options.nuage {
+        if let Err(e) = first.on_branches() {
+            super::set_active(false);
+            return Err(e);
+        }
+    }
     // Loaded and started once before any test: its problems are shown once,
     // and what a test file computes when it is read has a database.
-    first.begin_test(false).map_err(|e| {
+    let begun = first.begin_test(false).map_err(|e| {
         // The database of the tests does not read SQL: SQLite in memory does.
         let hint = if !options.sqlite && e.contains("`db.sql`") {
             tr(
@@ -93,9 +103,16 @@ pub fn run(entry: &Path, paths: &[PathBuf], options: &Options) -> Result<Summary
             &format!("the application does not start, so no test ran: {e}{hint}"),
             &format!("l'application ne démarre pas, aucun test n'a donc tourné : {e}{hint}"),
         )
-    })?;
+    });
+    if let Err(e) = begun {
+        first.leave_branch();
+        super::set_active(false);
+        return Err(e);
+    }
     session::open(first);
     let out = run_files(&root, paths, options, started);
+    // The branch of the last test goes too.
+    session::with_session(|s| s.leave_branch());
     session::close();
     super::set_active(false);
     out

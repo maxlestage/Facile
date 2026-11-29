@@ -86,17 +86,38 @@ pub trait Transport {
 
     fn ping(&mut self) -> Result<(), String>;
 
+    /// Resets a branch to its parent, or deletes it; whether there was one.
+    fn branch(&mut self, _name: &str, _delete: bool) -> Result<bool, String> {
+        Err(tr(
+            "Nuage DB in a folder has no branches: they are those of a Nuage DB server (NUAGE_URL=https://...)",
+            "Nuage DB dans un dossier n'a pas de branches : ce sont celles d'un serveur Nuage DB (NUAGE_URL=https://...)",
+        ))
+    }
+
     /// The key-value store of the database, when it has one.
     fn kv(&mut self) -> Option<&mut dyn crate::kv::Native> {
         None
     }
 }
 
+/// The branch every connection to a server opens, whatever `NUAGE_BRANCH`
+/// says: see [`use_branch`].
+static BRANCH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// From now on, the connections this process opens to a Nuage DB server
+/// (those of its tasks too) are on this branch, made from the main
+/// database when it is missing: the tests of `facile test --nuage`, each
+/// on a branch of its own. `None`: `NUAGE_BRANCH` decides again.
+pub fn use_branch(name: Option<String>) {
+    *BRANCH.lock().unwrap_or_else(|e| e.into_inner()) = name;
+}
+
 /// The database of an address (see the module).
 pub fn open(url: &str) -> Result<Nuage, String> {
     if url.starts_with("http://") || url.starts_with("https://") {
         let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let server = server::Server::open(url, var("NUAGE_TOKEN"), var("NUAGE_BRANCH"))?;
+        let branch = BRANCH.lock().unwrap_or_else(|e| e.into_inner()).clone().or_else(|| var("NUAGE_BRANCH"));
+        let server = server::Server::open(url, var("NUAGE_TOKEN"), branch)?;
         return Ok(Nuage::over(Box::new(server)));
     }
     let path = url.strip_prefix("nuage://").or_else(|| url.strip_prefix("nuage:")).unwrap_or(url);
@@ -417,6 +438,10 @@ impl Backend for Nuage {
 
     fn ping(&mut self) -> Result<(), String> {
         self.t.ping()
+    }
+
+    fn branch(&mut self, name: &str, delete: bool) -> Result<bool, String> {
+        self.t.branch(name, delete)
     }
 
     fn kv(&mut self) -> Option<&mut dyn crate::kv::Native> {

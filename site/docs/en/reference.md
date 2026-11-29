@@ -228,6 +228,10 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.paginate(query page per_page)` | A page of rows: `{items page per_page total pages}` (20 per page unless given). |
 | `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all. |
 | `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` for a statement that reads, `Ok(number of rows changed)` for one that writes, or `Err(message)`. |
+| `db.open(url options)` | Another database, besides the application's own, to read or copy from with `db.on`: `old = db.open("sqlite://old.db")`. Options: `{models: [...]}` makes their tables there, `{branch: "preview"}` and `{token: ...}` are for a Nuage DB server. |
+| `db.on(database function)` | Runs the function with another database (opened by `db.open`) in the place of the application's: everything `db` does in it is done there. Its result: `rows = db.on(old fn() = db.all(tasks))`. |
+| `db.reset_branch(name)` | On a Nuage DB server: a branch forgets what was written on it and holds again what its parent holds. `Ok(true)`, `Ok(false)` without such a branch, `Err(message)` on another database. |
+| `db.delete_branch(name)` | On a Nuage DB server: deletes a branch. `Ok(true)`, `Ok(false)` without such a branch, `Err(message)` on another database. |
 | `db.to_sql(query database)` | The SQL that `db.all` sends for a query, and its parameters: `{sql params}`. In the SQL of the database in use, or of the one named (`:sqlite`, `:postgres`, `:mysql`, `:nuage`). |
 | `db.validate(model record)` | Checks a record by the rules of the fields, without writing it. |
 

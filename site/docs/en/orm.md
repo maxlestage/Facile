@@ -302,6 +302,27 @@ A statement that reads gives its rows; a statement that writes gives the number 
 
 The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the databases that read SQL (SQLite, PostgreSQL, MySQL, Nuage DB); with the others it gives `Err(message)`. Put a comma between the text and the list: a list right after a text would take a character out of it.
 
+## Another database
+
+An application has one database, named by its URL. `db.open` opens another one next to it, to read an old database, copy rows from one to the other, or write a report elsewhere; `db.on` runs a function **there**:
+
+```rythme
+old = db.open("sqlite://old.db")                         # any URL of the table at the top of this page
+rows = db.on(old fn() = tasks |> where(:done false) |> db.all)
+db.insert_all(tasks rows)                                # here, in the application's own database
+
+archive = db.open(env("ARCHIVE_URL") {models: [tasks]})   # its tables are made there, or completed
+db.on(archive fn() = db.insert_all(tasks rows))
+```
+
+Inside `db.on`, everything `db` does (queries, writes, `db.transaction`, `db.sql`) is done on the other database, with the same models; its value is the function's. A transaction open on the application's database stays open and untouched meanwhile: the two databases do not share a transaction. `db.open` connects at once (an address that is wrong or does not answer stops there, and says why), once per worker; called where the application is written, it is checked when the application loads.
+
+| Option | Effect |
+|---|---|
+| `models: [tasks users]` | makes the tables of these models there, and adds the columns they lack |
+| `branch: "preview-42"` | a Nuage DB server: this branch, made from the main database when it is missing (without it, the main database) |
+| `token: "..."` | a Nuage DB server: the token of another application than the one of `NUAGE_TOKEN` |
+
 ## A REST API in one line
 
 ```rythme

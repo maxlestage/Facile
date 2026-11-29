@@ -63,6 +63,14 @@ The database: what the models and the queries of an application can now say.
 - **Changed: `resource`.** `PUT` gives a field the body leaves out its
   `default` (it was emptied); `?limit=` and `?offset=` that are not whole
   numbers, zero or more, answer `400` instead of being guessed.
+- **Added: another database next to the application's.** `old =
+  db.open("sqlite://old.db")` opens it and `db.on(old fn() =
+  db.all(tasks))` runs a function there: to read an old database or copy
+  rows from one to the other.
+- **Added: the branches of a Nuage DB server, from code and in tests.**
+  `db.reset_branch(name)` and `db.delete_branch(name)`; `facile test
+  --nuage` runs each test on a branch of its own of the server of
+  `NUAGE_URL`, a copy of its data deleted when the test ends.
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

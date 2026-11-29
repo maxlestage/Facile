@@ -586,6 +586,99 @@ fn the_commands_of_the_database() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `facile test --nuage`: each test runs on a branch of its own of the
+/// Nuage DB server, a copy of what the main database holds; nothing a test
+/// writes reaches the main database nor the next test, and no branch is left.
+#[test]
+fn the_tests_of_an_application_each_run_on_a_branch_of_the_server() {
+    let dir = std::env::temp_dir().join(format!("facile-store-branches-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(
+        dir.join("app.ry"),
+        "visites = model(\"zz_tests_branches\" {nom: :text} {timestamps: false})\n\
+         fn une() = db.insert(visites {nom: \"de la principale\"})\n\
+         fn compte(req) = \"{db.count(visites)}\"\n\
+         fn ajoute(req) = db.insert(visites {nom: req.query.nom}) |> map(fn(v) = v.nom)\n\
+         app(\"Branches\") |> models([visites]) |> seed(une) |> on_get(\"/compte\" compte) |> on_get(\"/ajoute\" ajoute)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tests/branches_test.ry"),
+        "test \"a test starts with what the main database holds\"\n\
+         \x20 assert_eq(client.get(\"/compte\").body \"1\")\n\
+         \x20 assert_eq(client.get(\"/ajoute?nom=un\").body \"un\")\n\
+         \x20 assert_eq(client.get(\"/compte\").body \"2\")\n\
+         end\n\n\
+         test \"and so does the next one: what the first wrote stayed on its branch\"\n\
+         \x20 assert_eq(client.get(\"/compte\").body \"1\")\n\
+         \x20 assert_eq(client.get(\"/ajoute?nom=deux\").body \"deux\")\n\
+         \x20 assert_eq(client.get(\"/ajoute?nom=trois\").body \"trois\")\n\
+         \x20 assert_eq(client.get(\"/compte\").body \"3\")\n\
+         end\n",
+    )
+    .unwrap();
+    let app = dir.to_str().unwrap();
+    // Without a server to branch: said, and no test runs.
+    let (ok, out) = run(facile(&["test", app, "--nuage"]).env_remove("NUAGE_URL"));
+    assert!(!ok && out.contains("give its address in NUAGE_URL") && out.contains("NUAGE_TOKEN"), "{out}");
+    let (ok, out) = run(facile(&["test", app, "--nuage"]).env("NUAGE_URL", "data"));
+    assert!(!ok && out.contains("give its address in NUAGE_URL"), "{out}");
+
+    let Some(url) = std::env::var("FACILE_TEST_NUAGE").ok().filter(|u| !u.is_empty()) else {
+        eprintln!("FACILE_TEST_NUAGE is not set: the tests on branches are not tested");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    };
+    // One test at a time on a server the others share.
+    let _alone = alone();
+    let token = std::env::var("NUAGE_TOKEN").ok();
+    // The branches the tests of an application make: `facile-test-<process>-<number>`.
+    let branches = || -> Vec<String> {
+        use facile::orm::nuage::http::{Address, Client};
+        let mut client = Client::new(Address::parse(&url).unwrap(), token.clone());
+        let list: serde_json::Value = serde_json::from_slice(&client.request("GET", "/v1/branches", &[], b"").unwrap().body).unwrap();
+        let names = list["branches"].as_array().unwrap().iter().filter_map(|b| b["name"].as_str().map(String::from));
+        names.filter(|n| n.strip_prefix("facile-test-").is_some_and(|rest| rest.split('-').count() == 2)).collect()
+    };
+    let token = token.clone().unwrap_or_default();
+    let facile = |args: &[&str]| {
+        let mut c = facile(args);
+        c.env("NUAGE_URL", &url).env("NUAGE_TOKEN", &token);
+        c
+    };
+    // One row in the main database.
+    support::on_worker({
+        let url = url.clone();
+        move || {
+            facile::orm::connect(&url).expect("the server").raw("DROP TABLE IF EXISTS zz_tests_branches", vec![]).unwrap();
+        }
+    });
+    let (ok, out) = run(&mut facile(&["db:seed", app]));
+    assert!(ok && out.contains("1 seed ran"), "{out}");
+    let before = branches();
+    let (ok, out) = run(&mut facile(&["test", app, "--nuage"]));
+    assert!(ok && out.contains("2 test(s): 2 passed, 0 failed"), "{out}");
+    // The main database is as it was, and the branches of the tests are gone.
+    assert_eq!(branches(), before, "a branch of a test was left");
+    let (ok, out) = run(&mut facile(&["test", app, "--nuage", "--filter", "starts with"]));
+    assert!(ok && out.contains("1 passed"), "the main database still holds one row: {out}");
+    // A test that fails leaves no branch either.
+    std::fs::write(dir.join("tests/echec_test.ry"), "test \"this one fails\"\n  assert_eq(client.get(\"/compte\").body \"7\")\nend\n")
+        .unwrap();
+    let (ok, out) = run(&mut facile(&["test", app, "--nuage"]));
+    assert!(!ok && out.contains("2 passed, 1 failed"), "{out}");
+    assert_eq!(branches(), before, "a branch of a test was left");
+    // Without the option, the tests are in memory: nothing of the server is read.
+    let file = dir.join("tests/branches_test.ry");
+    let (ok, out) = run(&mut facile(&["test", app, file.to_str().unwrap()]));
+    assert!(!ok && out.contains("2 failed"), "{out}");
+    support::on_worker(move || {
+        facile::orm::connect(&url).expect("the server").raw("DROP TABLE IF EXISTS zz_tests_branches", vec![]).unwrap();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `MEMORY_ENCRYPTION_KEY` encrypts the file of `memory://file`: nothing of
 /// the tables is read in it, and it does not open without its key.
 #[test]

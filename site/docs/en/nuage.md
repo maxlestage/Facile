@@ -93,7 +93,22 @@ NUAGE_TOKEN=...
 NUAGE_BRANCH=preview-42
 ```
 
-At startup, Facile makes the branch from the main database if it does not exist yet, then runs every query on it: the preview works on real data and cannot touch production's. Later changes of the main database do not reach the branch. Reset or delete a branch in the server's console. The folder has no branches.
+At startup, Facile makes the branch from the main database if it does not exist yet, then runs every query on it: the preview works on real data and cannot touch production's. Later changes of the main database do not reach the branch. The folder has no branches.
+
+Reset or delete a branch in the server's console, or from the application:
+
+```rythme
+db.reset_branch("preview-42")      # Ok(true): it holds again what its parent holds; Ok(false): no such branch
+db.delete_branch("preview-42")     # Ok(true): deleted
+```
+
+Both give `Err(message)` on a database that has no branches (anything but a Nuage DB server), and the application does not delete the branch it runs on, nor `main`.
+
+**Tests on real data.** `facile test` runs on an empty database in memory: fast, and right for most tests. `facile test --nuage` runs each test on **a branch of its own** of the server named by `NUAGE_URL` (with `NUAGE_TOKEN`): a copy of what the main database holds, made in an instant, deleted when the test ends. What a test writes never reaches the main database, nor the next test.
+
+```sh
+NUAGE_URL=https://my-nuage.example.com NUAGE_TOKEN=... facile test --nuage
+```
 
 ## Transactions
 
@@ -127,4 +142,13 @@ On a server, inside `db.transaction`, the names of the columns of a `SELECT` are
 
 ## Moving an existing application
 
-Without `NUAGE_URL` and without `nuage(app ...)`, nothing changes: the database comes from `DATABASE_URL`, and is in memory without it. To move to Nuage DB, add `|> nuage("data")` to the application, `/data` to `.gitignore`, and set `NUAGE_URL` and `NUAGE_TOKEN` in production. To copy existing rows, have a route of the old application give them as JSON, and insert them with a [seed](/en/docs/orm#seeds).
+Without `NUAGE_URL` and without `nuage(app ...)`, nothing changes: the database comes from `DATABASE_URL`, and is in memory without it. To move to Nuage DB, add `|> nuage("data")` to the application, `/data` to `.gitignore`, and set `NUAGE_URL` and `NUAGE_TOKEN` in production. To copy existing rows, open the old database next to the new one in a [seed](/en/docs/orm#seeds), read there and insert here (see [Another database](/en/docs/orm#another-database)):
+
+```rythme
+fn copy()
+  old = db.open(env("OLD_DATABASE_URL"))
+  db.insert_all(tasks db.on(old fn() = db.all(tasks)))
+end
+```
+
+A row inserted this way gets a new `id` when ids are numbers the database makes; with `{id: :text}` or `{id: :uuid}`, rows keep theirs.

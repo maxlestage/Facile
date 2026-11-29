@@ -177,6 +177,16 @@ pub trait Backend {
         false
     }
 
+    /// Resets a branch of the database to its parent (what was written on
+    /// it is forgotten), or deletes it: whether there was such a branch.
+    /// Branches are a Nuage DB server's.
+    fn branch(&mut self, _name: &str, _delete: bool) -> Result<bool, String> {
+        Err(tr(
+            &format!("{} has no branches: they are those of a Nuage DB server (NUAGE_URL=https://...)", self.kind()),
+            &format!("{} n'a pas de branches : ce sont celles d'un serveur Nuage DB (NUAGE_URL=https://...)", self.kind()),
+        ))
+    }
+
     /// Whether the database tells whole words itself when a condition is
     /// `:matches` (the ones that run conditions on rows here do); the
     /// others are helped by [`words`].
@@ -307,6 +317,73 @@ pub fn connect(url: &str) -> Result<Db, String> {
             ))
         }
     })
+}
+
+thread_local! {
+    /// The other databases this thread opened (`db.open`), by what names them.
+    static OTHERS: RefCell<std::collections::HashMap<String, Db>> = RefCell::default();
+}
+
+/// Opens another database on this thread, besides the application's own:
+/// what names it from now on. A Nuage DB server takes the token of
+/// `NUAGE_TOKEN` unless one is given, and its main database unless a
+/// branch is named.
+pub fn open_other(url: &str, token: Option<String>, branch: Option<String>) -> Result<String, String> {
+    let key = format!("{url}#{}", branch.as_deref().unwrap_or_default());
+    if OTHERS.with(|o| o.borrow().contains_key(&key)) {
+        return Ok(key);
+    }
+    let db: Db = if url.starts_with("http://") || url.starts_with("https://") {
+        let token = token.or_else(|| std::env::var("NUAGE_TOKEN").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()));
+        Box::new(nuage::Nuage::over(Box::new(nuage::server::Server::open(url, token, branch)?)))
+    } else if token.is_some() || branch.is_some() {
+        return Err(tr(
+            "`token` and `branch` are for a Nuage DB server (an address that starts with https://)",
+            "`token` et `branch` sont pour un serveur Nuage DB (une adresse qui commence par https://)",
+        ));
+    } else {
+        connect(url)?
+    };
+    OTHERS.with(|o| o.borrow_mut().insert(key.clone(), db));
+    Ok(key)
+}
+
+/// Runs `f` with another database (see [`open_other`]) in the place of the
+/// application's: everything `f` reads and writes is there. A transaction
+/// open on the application's database stays open, untouched; one `f` left
+/// open on the other is undone.
+pub fn on_other<R>(key: &str, f: impl FnOnce() -> R) -> Result<R, String> {
+    let Some(other) = OTHERS.with(|o| o.borrow_mut().remove(key)) else {
+        return Err(tr(
+            "this database is already in use here: `db.on` cannot be called for it inside itself",
+            "cette base est déjà utilisée ici : `db.on` ne peut pas être appelé pour elle à l'intérieur de lui-même",
+        ));
+    };
+    let own = DB.with(|d| d.borrow_mut().replace(other));
+    let (open, kv) = (OPEN.with(|o| o.replace(0)), KV_TABLE.with(|k| k.replace(false)));
+    let out = f();
+    while in_transaction() {
+        let _ = finish(false);
+    }
+    let other = DB.with(|d| std::mem::replace(&mut *d.borrow_mut(), own));
+    OPEN.with(|o| o.set(open));
+    KV_TABLE.with(|k| k.set(kv));
+    if let Some(other) = other {
+        OTHERS.with(|o| o.borrow_mut().insert(key.to_string(), other));
+    }
+    Ok(out)
+}
+
+/// Creates the table of a model, or adds the columns it lacks, on the
+/// database in use, without making the model one of the application's (for
+/// another database: see [`on_other`]).
+pub fn migrate_there(m: &Model) -> Result<(), String> {
+    with_db(|db| db.migrate(stored(m)))
+}
+
+/// Resets a branch of the database to its parent, or deletes it; whether there was one.
+pub fn branch(name: &str, delete: bool) -> Result<bool, String> {
+    with_db(|db| db.branch(name, delete))
 }
 
 /// Opens this thread's database.

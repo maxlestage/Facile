@@ -38,6 +38,7 @@ facile test
 | `facile test tests/tasks_test.ry` | one file (or a folder), in the folder of the application |
 | `facile test --filter task` | the tests whose name contains `task`, whatever the case |
 | `facile test --sqlite` | the same tests, each on an empty SQLite database in memory (see [The database](#the-database)) |
+| `facile test --nuage` | the same tests, each on a branch of its own of the Nuage DB server of `NUAGE_URL`: a copy of its data (see [The database](#the-database)) |
 
 A test passes when it ends without an error and its value is not `false`, `Err(...)` nor `None`. A test that fails shows where, with both values:
 
@@ -188,6 +189,8 @@ facile test --sqlite
 ```
 
 where each test starts on an empty SQLite database, in memory too. To check a migration on another database, write its step for each one (`{postgres: "..." default: fn() = ...}`, see [ORM](/en/docs/orm#migrations)).
+
+To test against a copy of real data, `NUAGE_URL=https://... NUAGE_TOKEN=... facile test --nuage` runs each test on a branch of its own of a [Nuage DB](/en/docs/nuage#branches-for-previews) server: the branch starts with what the main database holds, the application starts on it (its migrations, its tables, `on_start`), and the branch is deleted when the test ends. A test there does not start from an empty database: it counts what it adds (`db.count(tasks)` before and after), not the rows there are.
 
 ## An application built in a test
 

@@ -41,6 +41,11 @@ pub(crate) struct Session {
     /// A test is running: `client` only sends requests then, not while a
     /// file of tests is read (it would see what the test before left).
     pub running: bool,
+    /// `facile test --nuage`: each test on a branch of its own of the server.
+    branches: bool,
+    /// The branch of the test that runs, and how many were made.
+    branch: Option<String>,
+    made: usize,
 }
 
 thread_local! {
@@ -87,7 +92,54 @@ impl Session {
             started: Vec::new(),
             jar: Vec::new(),
             running: false,
+            branches: false,
+            branch: None,
+            made: 0,
         }
+    }
+
+    /// `facile test --nuage`: the tests run on the Nuage DB server the
+    /// project names, each on a branch of its own.
+    pub fn on_branches(&mut self) -> Result<(), String> {
+        let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        match var("NUAGE_URL").filter(|u| u.starts_with("http://") || u.starts_with("https://")) {
+            Some(url) => {
+                self.database = url;
+                self.branches = true;
+                Ok(())
+            }
+            None => Err(tr(
+                "`facile test --nuage` runs each test on a branch of a Nuage DB server: give its address in NUAGE_URL (https://...) and the token of the application in NUAGE_TOKEN",
+                "`facile test --nuage` lance chaque test sur une branche d'un serveur Nuage DB : donnez son adresse dans NUAGE_URL (https://...) et le jeton de l'application dans NUAGE_TOKEN",
+            )),
+        }
+    }
+
+    /// Deletes the branch of the test that ended, from the main database.
+    pub fn leave_branch(&mut self) {
+        crate::orm::nuage::use_branch(None);
+        let Some(name) = self.branch.take() else { return };
+        let deleted = crate::orm::open_other(&self.database, None, None)
+            .and_then(|main| crate::orm::on_other(&main, || crate::orm::branch(&name, true)))
+            .and_then(|done| done);
+        if let Err(e) = deleted {
+            eprintln!(
+                "{}",
+                tr(
+                    &format!("facile: the branch `{name}` of the test could not be deleted: {e}"),
+                    &format!("facile : la branche `{name}` du test n'a pas pu être supprimée : {e}"),
+                )
+            );
+        }
+    }
+
+    /// A new branch for the test that starts: what the main database holds now.
+    fn enter_branch(&mut self) {
+        self.leave_branch();
+        self.made += 1;
+        let name = format!("facile-test-{}-{}", std::process::id(), self.made);
+        crate::orm::nuage::use_branch(Some(name.clone()));
+        self.branch = Some(name);
     }
 
     /// Loads the application of the project; `quiet` keeps the checker's
@@ -110,6 +162,9 @@ impl Session {
         forget_everything();
         if self.project.is_none() || self.project_stale {
             self.load_project(quiet)?;
+        }
+        if self.branches {
+            self.enter_branch();
         }
         // One database for the test: every application it asks starts on it.
         crate::orm::open(&self.database)?;

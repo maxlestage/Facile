@@ -302,6 +302,27 @@ Une instruction qui lit donne ses lignes ; une instruction qui écrit donne le n
 
 Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases qui lisent du SQL (SQLite, PostgreSQL, MySQL, Nuage DB) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
 
+## Une autre base
+
+Une application a une base, nommée par son URL. `db.open` en ouvre une autre à côté, pour lire une ancienne base, copier des lignes de l'une à l'autre, ou écrire un rapport ailleurs ; `db.on` exécute une fonction **là-bas** :
+
+```rythme
+ancienne = db.open("sqlite://ancienne.db")                   # n'importe quelle URL du tableau en haut de cette page
+lignes = db.on(ancienne fn() = taches |> where(:fait false) |> db.all)
+db.insert_all(taches lignes)                                 # ici, dans la base de l'application
+
+archive = db.open(env("ARCHIVE_URL") {models: [taches]})     # ses tables y sont faites, ou complétées
+db.on(archive fn() = db.insert_all(taches lignes))
+```
+
+Dans `db.on`, tout ce que fait `db` (requêtes, écritures, `db.transaction`, `db.sql`) est fait sur l'autre base, avec les mêmes modèles ; sa valeur est celle de la fonction. Une transaction ouverte sur la base de l'application reste ouverte et intacte pendant ce temps : les deux bases ne partagent pas de transaction. `db.open` se connecte tout de suite (une adresse fausse ou qui ne répond pas s'arrête là, et dit pourquoi), une fois par worker ; appelé là où l'application est écrite, il est vérifié quand l'application se charge.
+
+| Option | Effet |
+|---|---|
+| `models: [taches users]` | fait là-bas les tables de ces modèles, et ajoute les colonnes qui leur manquent |
+| `branch: "apercu-42"` | un serveur Nuage DB : cette branche, faite à partir de la base principale si elle manque (sans elle, la base principale) |
+| `token: "..."` | un serveur Nuage DB : le jeton d'une autre application que celle de `NUAGE_TOKEN` |
+
 ## Une API REST en une ligne
 
 ```rythme

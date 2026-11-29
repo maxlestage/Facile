@@ -38,6 +38,7 @@ facile test
 | `facile test tests/taches_test.ry` | un fichier (ou un dossier), dans le dossier de l'application |
 | `facile test --filter tache` | les tests dont le nom contient `tache`, quelle que soit la casse |
 | `facile test --sqlite` | les mêmes tests, chacun sur une base SQLite vide en mémoire (voir [La base de données](#la-base-de-donnees)) |
+| `facile test --nuage` | les mêmes tests, chacun sur une branche à lui du serveur Nuage DB de `NUAGE_URL` : une copie de ses données (voir [La base de données](#la-base-de-donnees)) |
 
 Un test réussit s'il se termine sans erreur et que sa valeur n'est ni `false`, ni `Err(...)`, ni `None`. Un test qui échoue montre où, avec les deux valeurs :
 
@@ -188,6 +189,8 @@ facile test --sqlite
 ```
 
 où chaque test part d'une base SQLite vide, en mémoire elle aussi. Pour vérifier une migration sur une autre base, écrivez son étape pour chacune (`{postgres: "..." default: fn() = ...}`, voir [ORM](/docs/orm#migrations)).
+
+Pour tester sur une copie de vraies données, `NUAGE_URL=https://... NUAGE_TOKEN=... facile test --nuage` lance chaque test sur une branche à lui d'un serveur [Nuage DB](/docs/nuage#des-branches-pour-les-apercus) : la branche part de ce que contient la base principale, l'application démarre dessus (ses migrations, ses tables, `on_start`), et la branche est supprimée quand le test se termine. Un test n'y part pas d'une base vide : il compte ce qu'il ajoute (`db.count(taches)` avant et après), pas les lignes qu'il y a.
 
 ## Une application construite dans un test
 
