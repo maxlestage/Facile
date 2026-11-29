@@ -533,6 +533,7 @@ impl Connection {
                 let _ = quic.send_stream(id).reset(VarInt::from_u32(code));
                 self.strike(quic);
             }
+            Parsed::TooLarge => self.too_large(quic, i, handle),
             Parsed::Whole if matches!(end, Read::Finished) => self.finish(quic, i, handle),
             Parsed::Whole => {}
         }
@@ -551,8 +552,7 @@ impl Connection {
                 let n = (s.data_left.min(left as u64)) as usize;
                 let Some(r) = s.req.as_mut() else { break Parsed::Gone };
                 if r.body.len() + n > max_body {
-                    self.refuse(quic, i, 413);
-                    break Parsed::Gone;
+                    break Parsed::TooLarge;
                 }
                 r.body.extend_from_slice(&buf[at..at + n]);
                 s.data_left -= n as u64;
@@ -618,8 +618,8 @@ impl Connection {
                         }
                     }
                     if length.is_some_and(|n| n > max_body) {
-                        self.refuse(quic, i, 413);
-                        break Parsed::Gone;
+                        self.streams[i].req = Some(Box::new(req.clone()));
+                        break Parsed::TooLarge;
                     }
                     let s = &mut self.streams[i];
                     s.req = Some(Box::new(req.clone()));
@@ -726,14 +726,42 @@ impl Connection {
         self.serve(quic, i, handle);
     }
 
+    /// `413`: the body of the request is larger than the limit. The service
+    /// may answer it (`on_error`, asked through `req.refused`); otherwise the
+    /// engine's own answer. The rest of the body is not read.
+    fn too_large(&mut self, quic: &mut Quic, i: usize, handle: &mut Handle<'_>) {
+        let Some(mut req) = self.streams[i].req.take() else { return self.refuse(quic, i, 413) };
+        self.held -= req.body.len().min(self.held);
+        req.body.clear();
+        req.refused = 413;
+        let mut response = std::mem::take(&mut self.scratch);
+        response.clear();
+        let _ = handle(&req, &mut response);
+        if response.is_empty() {
+            self.scratch = response;
+            return self.refuse(quic, i, 413);
+        }
+        let id = self.streams[i].id;
+        let _ = quic.recv_stream(id).stop(VarInt::from_u32(NO_ERROR));
+        self.strike(quic);
+        if let Some(i) = self.streams.iter().position(|s| s.id == id) {
+            self.write(quic, i, response, None);
+        }
+    }
+
     /// Gives a whole request to the service and writes its response.
     fn serve(&mut self, quic: &mut Quic, i: usize, handle: &mut Handle<'_>) {
         let Some(req) = self.streams[i].req.take() else { return };
-        let id = self.streams[i].id;
         self.held -= req.body.len().min(self.held);
         let mut response = std::mem::take(&mut self.scratch);
         response.clear();
         let tail = handle(&req, &mut response).map(Box::new);
+        self.write(quic, i, response, tail);
+    }
+
+    /// Writes the response of the service to the stream `i`.
+    fn write(&mut self, quic: &mut Quic, i: usize, mut response: Vec<u8>, tail: Option<Box<Tail>>) {
+        let id = self.streams[i].id;
         self.worked = true;
         self.handled = self.handled.max(id.index() * 4 + 4);
         let mut block = std::mem::take(&mut self.block);
@@ -1026,6 +1054,8 @@ enum Parsed {
     More,
     /// The stream is over (refused, or the connection ended).
     Gone,
+    /// The body is larger than the limit: refused, with what the service answers.
+    TooLarge,
 }
 
 #[cfg(test)]

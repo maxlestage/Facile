@@ -20,6 +20,10 @@ pub struct Request {
     /// The request came over HTTPS served by this server (not by a proxy in front of it).
     pub secure: bool,
     pub peer: Option<std::net::IpAddr>,
+    /// Not 0 for a request the engine refuses by itself over HTTP/2 or
+    /// HTTP/3 (`413`): the function that answers asks the service's
+    /// [`refused`](crate::server::Service::refused) instead of `handle`.
+    pub refused: u16,
 }
 
 impl Request {

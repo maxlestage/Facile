@@ -331,6 +331,11 @@ pub(super) fn http2(conn: &mut Conn, config: &Config, req: &mut Request, service
     req.peer = Some(conn.peer.ip());
     let key = conn.key;
     let read = h2.receive(&conn.rbuf[..conn.rlen], wbuf, conn.wpos, req, &mut |r, out| {
+        if r.refused != 0 {
+            // Nothing written: the engine's own answer.
+            service.refused(r, r.refused, out);
+            return None;
+        }
         service.handle(r, out);
         let tail = service.tail();
         if let Some(t) = &tail {

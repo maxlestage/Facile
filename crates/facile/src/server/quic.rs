@@ -281,6 +281,11 @@ impl Quic {
         let remote = peer.quic.remote_address();
         req.peer = Some(remote.ip());
         let handle_request = &mut |r: &Request, out: &mut Vec<u8>| {
+            if r.refused != 0 {
+                // Nothing written: the engine's own answer.
+                service.refused(r, r.refused, out);
+                return None;
+            }
             service.handle(r, out);
             let tail = service.tail();
             if let Some(t) = &tail {

@@ -889,6 +889,33 @@ impl Connection {
         }
     }
 
+    /// `413`: the body of the request is larger than the limit. The service
+    /// may answer it (`on_error`, asked through `req.refused`), when its
+    /// answer fits in the windows; otherwise the engine's own answer. The
+    /// rest of the body is not read.
+    #[allow(clippy::too_many_arguments)]
+    fn too_large(&mut self, stream: u32, req: &mut Request, window: i64, arriving: bool, out: &mut Vec<u8>, handle: &mut Handle<'_>) {
+        req.body.clear();
+        req.refused = 413;
+        let mut response = std::mem::take(&mut self.scratch);
+        response.clear();
+        let _ = handle(req, &mut response);
+        req.refused = 0;
+        let fits = response_fields(&response, &mut |_, _, _| {}).is_some_and(|body| body.len() as i64 <= window.min(self.send));
+        if fits {
+            self.worked = true;
+            self.handled = self.handled.max(stream);
+            let rest = self.respond(stream, window, &response, None, out);
+            debug_assert!(rest.is_none(), "the answer fits in the windows");
+            if arriving {
+                rst_stream(stream, NO_ERROR, out);
+            }
+        } else {
+            self.refuse(stream, 413, arriving, out);
+        }
+        self.scratch = response;
+    }
+
     /// A request arrived whole: handled now, or once fewer responses wait.
     fn complete(&mut self, i: usize, out: &mut Vec<u8>, written: usize, handle: &mut Handle<'_>) {
         if self.ready > 0 || self.queued + (out.len() - written) >= HIGH {
@@ -1047,7 +1074,7 @@ impl Connection {
             }
         }
         if length.is_some_and(|n| n > self.limits.max_body) {
-            return self.refuse(stream, 413, !end_stream, out);
+            return self.too_large(stream, req, self.peer_window, !end_stream, out, handle);
         }
         if end_stream {
             if length.is_some_and(|n| n > 0) {
@@ -1155,8 +1182,14 @@ impl Connection {
         }
         if body + data.len() > max_body {
             self.unacked += payload.len();
+            let (req, send) = (self.streams[i].req.take(), self.streams[i].send);
+            // What arrived of the body is given back to the window of the connection.
+            self.unacked += req.as_ref().map_or(0, |r| r.body.len());
             self.drop_stream(i);
-            return self.refuse(stream, 413, !end_stream, out);
+            return match req {
+                Some(mut req) => self.too_large(stream, &mut req, send, !end_stream, out, handle),
+                None => self.refuse(stream, 413, !end_stream, out),
+            };
         }
         if let Some(req) = self.streams[i].req.as_mut() {
             req.body.extend_from_slice(data);
@@ -1385,6 +1418,13 @@ mod tests {
             }
             let seen = &mut self.seen;
             self.c.receive(bytes, &mut self.out, self.written, &mut self.req, &mut |req, out| {
+                // A refusal: `/answers-refusals` answers it, the others leave it to the engine.
+                if req.refused != 0 {
+                    if req.path() == "/answers-refusals" {
+                        out.extend_from_slice(b"HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: 7\r\n\r\ntoo big");
+                    }
+                    return None;
+                }
                 seen.push(Seen {
                     method: req.method().to_string(),
                     target: req.target().to_string(),
@@ -1601,6 +1641,34 @@ mod tests {
         p.send(&frame(DATA, END_STREAM, 11, b"more"));
         assert!(p.seen.is_empty());
         assert_eq!(p.c.open(), 0);
+    }
+
+    #[test]
+    fn a_body_too_large_is_answered_by_the_service_when_it_wants() {
+        let mut p = Peer::new();
+        let post = |path: &'static str, length: Option<&'static str>| {
+            let mut fields = vec![(":method", "POST"), (":scheme", "https"), (":path", path)];
+            fields.extend(length.map(|l| ("content-length", l)));
+            block(&fields)
+        };
+        // Said by its length: the answer of the service, then the stream is reset.
+        p.send(&frame(HEADERS, END_HEADERS, 1, &post("/answers-refusals", Some("100001"))));
+        let frames = p.frames();
+        assert_eq!(p.fields(&frames[0].3), pairs(&[(":status", "413"), ("content-type", "text/plain"), ("content-length", "7")]));
+        assert_eq!(frames[1], (DATA, END_STREAM, 1, b"too big".to_vec()));
+        assert_eq!(frames[2], (RST_STREAM, 0, 1, NO_ERROR.to_be_bytes().to_vec()));
+        // When the body has arrived past the limit.
+        p.send(&frame(HEADERS, END_HEADERS, 3, &post("/answers-refusals", None)));
+        for _ in 0..7 {
+            p.send(&frame(DATA, 0, 3, &[b'a'; 16384]));
+        }
+        let frames = p.frames();
+        assert!(frames.contains(&(DATA, END_STREAM, 3, b"too big".to_vec())), "{frames:?}");
+        assert!(frames.contains(&(RST_STREAM, 0, 3, NO_ERROR.to_be_bytes().to_vec())));
+        // The request itself never reaches the service, and the connection goes on.
+        assert!(p.seen.is_empty());
+        p.send(&frame(HEADERS, END_HEADERS | END_STREAM, 5, &block(&[(":method", "GET"), (":scheme", "https"), (":path", "/")])));
+        assert_eq!(p.seen.len(), 1);
     }
 
     #[test]

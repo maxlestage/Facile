@@ -149,3 +149,31 @@ fn on_error_sees_a_body_too_large() {
     let _ = s.read_to_string(&mut text);
     assert!(text.starts_with("HTTP/1.1 413 Content Too Large") && text.ends_with("Content Too Large"), "{text}");
 }
+
+/// The same over HTTP/2: the `413` said by the length of a request, or seen
+/// when its body arrives, is answered by `on_error`, and the connection goes on.
+#[cfg(feature = "tls")]
+#[test]
+fn on_error_sees_a_body_too_large_over_http_2() {
+    use support::secure::{self, H2};
+    let app = "fn errors(req status message) = json({status: status message: message method: req.method})\n\napp(\"Large\") |> on_post(\"/\" fn(req) = \"ok\") |> on_error(errors)\n";
+    let (server, certificate) = secure::serve_with("errors-large-h2", app, 1, true, |c| c.max_body = 1000);
+    let mut h2 = H2::connect(server.port, &certificate);
+    let said = "{\"status\":413,\"message\":\"the body of the request is too large\",\"method\":\"post\"}";
+    h2.request(1, "POST", "/", &[("content-length", "5000")]);
+    let a = h2.response(1);
+    assert_eq!((a.status, a.body.as_str()), (413, said));
+    assert_eq!(a.header("content-type"), Some("application/json"));
+    h2.request_with_body(3, "POST", "/", &[], &[b'x'; 3000]);
+    let a = h2.response(3);
+    assert_eq!((a.status, a.body.as_str()), (413, said));
+    h2.request_with_body(5, "POST", "/", &[], b"small");
+    assert_eq!(h2.response(5).body, "ok");
+    // Without `on_error`, the engine's own answer, as before: no body.
+    let (server, certificate) =
+        secure::serve_with("errors-large-h2-plain", "app(\"Large\") |> on_post(\"/\" fn(req) = \"ok\")\n", 1, true, |c| c.max_body = 1000);
+    let mut h2 = H2::connect(server.port, &certificate);
+    h2.request(1, "POST", "/", &[("content-length", "5000")]);
+    let a = h2.response(1);
+    assert_eq!((a.status, a.body.as_str(), a.header("content-length")), (413, "", Some("0")));
+}

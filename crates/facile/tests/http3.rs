@@ -547,3 +547,25 @@ fn a_client_shows_that_its_address_is_its_own() {
         }
     });
 }
+
+/// `on_error` answers the `413` of a body too large over HTTP/3 too: said by
+/// its length, or seen as the body arrives; the connection goes on.
+#[test]
+fn on_error_sees_a_body_too_large_over_http_3() {
+    let source = "fn errors(req status message) = json({status: status message: message method: req.method})\n\napp(\"Large\") |> on_post(\"/\" fn(req) = \"ok\") |> on_error(errors)\n";
+    let (server, cert) = secure::serve_with("h3-on-error", source, 1, true, |config| {
+        config.max_body = 1000;
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        config.http3 = Some(Http3::new(acceptor, config).expect("HTTP/3 starts"));
+    });
+    let port = server.port;
+    let said = b"{\"status\":413,\"message\":\"the body of the request is too large\",\"method\":\"post\"}".to_vec();
+    run(async {
+        let (_endpoint, connection, _control) = settled(port, &cert).await;
+        let announced = frame(1, &section(&[(":method", "POST"), (":scheme", "https"), (":path", "/"), ("content-length", "5000")]));
+        assert_eq!(exchange(&connection, &announced).await, Ended::Response(413, said.clone()));
+        let open = frame(1, &section(&[(":method", "POST"), (":scheme", "https"), (":path", "/")]));
+        assert_eq!(exchange(&connection, &[open.clone(), frame(0, &[b'x'; 3000])].concat()).await, Ended::Response(413, said.clone()));
+        assert_eq!(exchange(&connection, &[open, frame(0, b"small")].concat()).await, Ended::Response(200, b"ok".to_vec()));
+    });
+}
