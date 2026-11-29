@@ -834,11 +834,13 @@ fn truth(f: &Filter, get: &dyn Fn(&str) -> Cell) -> Option<bool> {
 }
 
 /// Whether a row (read by `get`) is kept by the filters.
+#[inline]
 pub fn keeps(q: &Query, get: &dyn Fn(&str) -> Cell) -> bool {
     keeps_all(&q.filters, get)
 }
 
 /// Whether a row (read by `get`) is kept by each of these filters.
+#[inline]
 pub fn keeps_all(filters: &[Filter], get: &dyn Fn(&str) -> Cell) -> bool {
     filters.iter().all(|f| truth(f, get) == Some(true))
 }

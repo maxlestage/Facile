@@ -238,15 +238,19 @@ fn model(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         ("table", Value::text(table)),
         ("fields", Value::list(out)),
         ("timestamps", Value::Bool(timestamps)),
-        ("key", util::sym(&key)),
-        ("uniques", uniques),
-        ("indexes", indexes),
     ];
     for l in QUERY_LISTS {
         fields.push((l, Value::list(Vec::new())));
     }
     fields.push(("limit", Value::Unit));
     fields.push(("offset", Value::Unit));
+    // What few models say goes in one field, after the others, and only
+    // when it is said: the value of an ordinary model keeps its ten
+    // fields, which Rythme finds without hashing their names.
+    let plain = key == "int" && matches!((&uniques, &indexes), (Value::List(u), Value::List(i)) if u.is_empty() && i.is_empty());
+    if !plain {
+        fields.push(("more", util::record(vec![("key", util::sym(&key)), ("uniques", uniques), ("indexes", indexes)])));
+    }
     let v = util::record(fields);
     // Known by its table from now on (relations find it there).
     super::model::forget(table);
@@ -1226,14 +1230,24 @@ fn db_first(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 
 fn db_find(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let q = query_arg(a, "db.find", span)?;
-    let m = model_of(&a[0]).map_err(|e| error("db.find", e, span))?;
-    let id = match key_of(&m, &a[1]) {
-        Some(Cell::Int(n)) => Value::Int(n),
-        Some(c) => Value::text(&c.as_text()),
-        // A text no row can have for id (in a path, say): no row.
-        None if matches!(&a[1], Value::Text(_) | Value::Int(_)) => return Ok(it.none()),
-        None => {
-            return Err(error("db.find", tr("an id is an Int (or a text of digits)", "un id est un Int (ou un texte de chiffres)"), span))
+    let id = match &a[1] {
+        // A number, as it is: the query reads it as the ids of the model are (a text, where ids are texts).
+        Value::Int(n) => Value::Int(*n),
+        other => {
+            let m = model_of(&a[0]).map_err(|e| error("db.find", e, span))?;
+            match key_of(&m, other) {
+                Some(Cell::Int(n)) => Value::Int(n),
+                Some(c) => Value::text(&c.as_text()),
+                // A text no row can have for id (in a path, say): no row.
+                None if matches!(other, Value::Text(_)) => return Ok(it.none()),
+                None => {
+                    return Err(error(
+                        "db.find",
+                        tr("an id is an Int (or a text of digits)", "un id est un Int (ou un texte de chiffres)"),
+                        span,
+                    ))
+                }
+            }
         }
     };
     let cond = util::record(vec![("field", Value::text("id")), ("op", Value::text("=")), ("value", id)]);
@@ -1491,11 +1505,16 @@ fn stepped(v: &Value) -> Option<&Value> {
     }
 }
 
+/// The changes of rows that give values, and the numbers to add to fields.
+type Split<'a> = (std::borrow::Cow<'a, Record>, Vec<(String, Cell)>);
+
 /// Takes the additions (`{views: db.increment(1)}`) out of the changes of
 /// rows: the other changes, and the number to add to each field.
-fn additions(m: &Model, input: &Record) -> Result<(Record, Vec<(String, Cell)>), Invalid> {
+fn additions<'a>(m: &Model, input: &'a Record) -> Result<Split<'a>, Invalid> {
+    use std::borrow::Cow;
+    // Most changes add nothing: they are used as they came.
     if !input.iter().any(|(_, v)| stepped(v).is_some()) {
-        return Ok((input.clone(), Vec::new()));
+        return Ok((Cow::Borrowed(input), Vec::new()));
     }
     let mut rest = Record::new();
     let mut adds = Vec::new();
@@ -1531,7 +1550,7 @@ fn additions(m: &Model, input: &Record) -> Result<(Record, Vec<(String, Cell)>),
         }
     }
     if errors.is_empty() {
-        Ok((rest, adds))
+        Ok((Cow::Owned(rest), adds))
     } else {
         Err(errors)
     }

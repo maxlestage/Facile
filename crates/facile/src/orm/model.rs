@@ -355,8 +355,10 @@ impl Model {
                 });
             }
         }
+        // The kind of `id` and the groups of fields: said by few models (see `model` in `host`).
+        let more = field(v, "more");
         let groups = |k: &str| -> Vec<Vec<String>> {
-            match field(v, k) {
+            match more.and_then(|m| field(m, k)) {
                 Some(Value::List(l)) => l
                     .iter()
                     .filter_map(|g| match g {
@@ -372,7 +374,7 @@ impl Model {
             fields,
             has_many,
             timestamps: !matches!(field(v, "timestamps"), Some(Value::Bool(false))),
-            key: field(v, "key").and_then(name_of).and_then(|k| Kind::parse(&k)).unwrap_or(Kind::Int),
+            key: more.and_then(|m| field(m, "key")).and_then(name_of).and_then(|k| Kind::parse(&k)).unwrap_or(Kind::Int),
             uniques: groups("uniques"),
             indexes: groups("indexes"),
             stored: None,

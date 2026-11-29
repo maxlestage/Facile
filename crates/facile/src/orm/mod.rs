@@ -563,12 +563,19 @@ pub fn insert(m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, Strin
 
 /// Changes the rows of the query; returns how many.
 pub fn update(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+    // The usual case, as it is: the model's own columns, conditions the database runs whole.
+    if m.stored.is_none() && !q.matches {
+        return with_db(|db| db.update(m, q, cols, cells));
+    }
     adjust(m, q, cols, cells, &[])
 }
 
 /// Changes the rows of the query, adding numbers to some of their columns
 /// in one step (see [`Backend::adjust`]); how many rows.
 pub fn adjust(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+    if m.stored.is_none() && !q.matches {
+        return with_db(|db| if adds.is_empty() { db.update(m, q, cols, cells) } else { db.adjust(m, q, cols, cells, adds) });
+    }
     let cols = columns_of(m, cols);
     let adds: Vec<(String, Cell)> = adds.iter().map(|(c, by)| (m.column_of(c).to_string(), by.clone())).collect();
     let write = |db: &mut dyn Backend, m: &Model, q: &Query, cells: Vec<Cell>| {
