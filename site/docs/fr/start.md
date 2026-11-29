@@ -31,7 +31,7 @@ facile dev                # http://localhost:3000, rechargé à chaque modificat
 | `tests/app_test.ry` | les tests, lancés par `facile test` |
 | `public/` | les fichiers servis tels quels (CSS, images) |
 | `.env.example` | les réglages, à copier dans `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/ci.yml` | le déploiement et l'intégration continue |
+| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/` | le déploiement et l'intégration continue : les branches vertes sont fusionnées et déployées (voir [Déployer](/docs/deploy#depuis-github-meme-depuis-un-telephone)) |
 
 Ouvrez http://localhost:3000 : la page liste deux tâches, gardées par [Nuage DB](/docs/nuage) dans le dossier `data/` (rien à installer), et montre un compteur qui vit dans le navigateur. Modifiez `app.ry` : le serveur redémarre et la page se recharge seule. Le dossier est déjà un dépôt Git (`git init` est fait quand `git` est installé et que le dossier n'est pas dans un dépôt), sans rien de commité. Le code écrit par `facile new` et par les générateurs est en anglais, noms et commentaires, comme la plupart du code ; renommez ce que vous voulez, c'est le vôtre.
 
@@ -93,4 +93,5 @@ app("Tâches")
 - [Authentification](/docs/authentication) et [Panneau d'administration](/docs/admin) : sessions, comptes, et un panneau pour vos modèles ;
 - [Sécurité](/docs/security), [Exploitation](/docs/operations) et [Déployer](/docs/deploy) : le bouclier, bilan de santé et métriques, Docker, Heroku, HTTPS sans proxy ;
 - [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile make:*`, `facile test`, `facile doctor` ;
-- [Référence](/docs/reference) : toutes les fonctions.
+- [Référence](/docs/reference) : toutes les fonctions ;
+- [Venir de Paquets](/docs/paquets) : les noms de Paquets dans Facile, et ce qui diffère.

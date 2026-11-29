@@ -31,7 +31,7 @@ facile dev                # http://localhost:3000, reloaded at each change
 | `tests/app_test.ry` | the tests, run by `facile test` |
 | `public/` | files served as they are (CSS, images) |
 | `.env.example` | the settings, to copy to `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/ci.yml` | deployment and continuous integration |
+| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/` | deployment and continuous integration: the green branches are merged and deployed (see [Deploying](/en/docs/deploy#from-github-even-from-a-phone)) |
 
 Open http://localhost:3000: the page lists two tasks, kept by [Nuage DB](/en/docs/nuage) in the folder `data/` (nothing to install), and shows a counter that lives in the browser. Change `app.ry`: the server starts again and the page reloads by itself. The folder is a Git repository already (`git init` is done when `git` is installed and the folder is not inside a repository), with nothing committed yet. What `facile new` and the generators write is in English, names and comments, like most code; rename what you like, it is yours.
 
@@ -93,4 +93,5 @@ app("Tasks")
 - [Authentication](/en/docs/authentication) and [Admin panel](/en/docs/admin): sessions, accounts, and a panel for your models;
 - [Security](/en/docs/security), [Operations](/en/docs/operations) and [Deploying](/en/docs/deploy): the shield, health checks and metrics, Docker, Heroku, HTTPS without a proxy;
 - [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile make:*`, `facile test`, `facile doctor`;
-- [Reference](/en/docs/reference): every function.
+- [Reference](/en/docs/reference): every function;
+- [Coming from Paquets](/en/docs/paquets): the names of Paquets in Facile, and what differs.
