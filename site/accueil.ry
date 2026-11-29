@@ -15,6 +15,8 @@ code_app = _fichier("exemples/app.ry")
 code_compteur = _fichier("exemples/compteur.ry")
 code_modele = _fichier("exemples/modele.ry")
 code_middleware = _fichier("exemples/middleware.ry")
+code_temps_reel = _fichier("exemples/temps_reel.ry")
+code_comptes = _fichier("exemples/comptes.ry")
 
 fn icone(nom) = match nom
   "eclair" -> icones.eclair
@@ -25,6 +27,14 @@ fn icone(nom) = match nom
   "loupe" -> icones.loupe
   "fusee" -> icones.fusee
   "memoire" -> icones.memoire
+  "cadenas" -> icones.cadenas
+  "cube" -> icones.cube
+  "ondes" -> icones.ondes
+  "cle" -> icones.cle
+  "tableau" -> icones.tableau
+  "pouls" -> icones.pouls
+  "coche" -> icones.coche
+  "terminal" -> icones.terminal
   _ -> icones.code
 end
 
@@ -72,12 +82,14 @@ fn vitrine(t) = section({class: "section" id: "code"} [
     ])
     div({class: "window" "data-tilt": 8 "data-tabs": true "data-reveal": 2} [
       div({class: "window-bar"} [h("i") h("i") h("i") div({class: "tabs" role: "tablist"} [
-        _onglet(0 "app.ry") _onglet(1 "client/compteur.ry") _onglet(2 "modeles.ry") _onglet(3 "middlewares.ry")
+        _onglet(0 "app.ry") _onglet(1 "client/compteur.ry") _onglet(2 "modeles.ry") _onglet(3 "middlewares.ry") _onglet(4 "temps_reel.ry") _onglet(5 "comptes.ry")
       ])])
       _panneau(0 code_app)
       _panneau(1 code_compteur)
       _panneau(2 code_modele)
       _panneau(3 code_middleware)
+      _panneau(4 code_temps_reel)
+      _panneau(5 code_comptes)
     ])
   ])
 ])

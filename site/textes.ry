@@ -3,7 +3,7 @@
 fr = {
   lang: "fr"
   titre: "Facile — le framework web de Rythme"
-  description: "Facile : le framework full-stack du langage Rythme. Un serveur aussi rapide que Vitesse, des middlewares, un ORM complet et un front-end en WebAssembly, le tout écrit en Rythme."
+  description: "Facile : le framework full-stack du langage Rythme. Un serveur aussi rapide que Vitesse, qui parle HTTPS, HTTP/2 et HTTP/3, des middlewares, un ORM complet, des comptes, des WebSockets et un front-end en WebAssembly, le tout écrit en Rythme."
   nav_fonctionnalites: "Fonctionnalités"
   nav_docs: "Documentation"
   nav_performances: "Performances"
@@ -13,22 +13,24 @@ fr = {
   menu: "Menu"
   aller_au_contenu: "Aller au contenu"
   badge: "Nouveau"
-  badge_texte: "Facile 0.1 pour Rythme 1.0"
+  badge_texte: "Facile 0.2 pour Rythme 1.0"
   hero_1: "Le web,"
   hero_2: "en Rythme."
-  hero_lead: "Facile est le framework full-stack du langage Rythme : <strong>un serveur aussi rapide que Vitesse</strong>, des middlewares, un ORM qui parle à toutes vos bases et un front-end qui tourne en <strong>WebAssembly</strong>. Une seule langue, du serveur au navigateur."
+  hero_lead: "Facile est le framework full-stack du langage Rythme : <strong>un serveur aussi rapide que Vitesse</strong>, qui parle HTTPS, HTTP/2 et HTTP/3, des middlewares, un ORM qui parle à toutes vos bases, des comptes, des WebSockets et un front-end qui tourne en <strong>WebAssembly</strong>. Une seule langue, du serveur au navigateur."
   lire_guide: "Lire le guide"
   voir_code: "Voir le code"
   stat_pipeline: "requêtes/s en pipeline sur 2 cœurs"
   stat_cache: "par réponse pure servie du cache"
   stat_js: "ligne de JavaScript à écrire"
   code_eyebrow: "Tout en Rythme"
-  code_titre: "Une application, trois fichiers."
+  code_titre: "Une application, quelques fichiers."
   code_lead: "Le serveur, les données et les composants du navigateur s'écrivent dans le même langage, purement fonctionnel, avec des messages d'erreur qui expliquent quoi faire."
   code_points: [
     ["Routes et pages" "Une page est une fonction de la requête vers une vue. Le serveur la rend en HTML fini, avec son SEO."]
     ["Un modèle, une API" "`resource(app \"/api/taches\" taches)` donne GET, POST, PUT, PATCH et DELETE, validés par les règles des champs."]
     ["Des îlots vivants" "Un composant (`init`, `update`, `view`) est calculé sur le serveur puis animé dans le navigateur par Rythme compilé en WebAssembly."]
+    ["Du temps réel" "`on_ws(app \"/salon/:nom\" discussion)` : le handler reçoit chaque événement d'un socket et renvoie ce qu'il faut faire."]
+    ["Des comptes, un panneau" "`auth.accounts()` et `admin_panel(\{...\})` : l'inscription, la connexion et l'administration des modèles, en deux lignes."]
   ]
   feat_eyebrow: "Fonctionnalités"
   feat_titre: "Tout ce qu'il faut, rien à configurer."
@@ -36,22 +38,30 @@ fr = {
   features: [
     ["eclair" "Aussi rapide que Vitesse" "Un thread par cœur, epoll, pipelining, aucun verrou sur le chemin d'une requête : au coude-à-coude avec Vitesse sur son propre banc d'essai, loin devant actix-web et axum."]
     ["memoire" "Le cache de la pureté" "Rythme est purement fonctionnel : une réponse qui ne dépend que de son chemin est gardée et redonnée en quelques dizaines de nanosecondes, sans rien configurer."]
-    ["couches" "Middlewares" "Écrivez les vôtres en Rythme, `fn(req next)`, ou prenez ceux de `mw` en Rust : CORS, limite de débit, authentification, compression, journaux."]
-    ["base" "Un ORM qui gère tout" "Modèles, requêtes composables, validation, relations, agrégats, pagination, transactions, migrations automatiques. En mémoire, SQLite ou PostgreSQL."]
-    ["puce" "Front en WebAssembly" "Les composants s'écrivent en Rythme et tournent dans le navigateur. Le serveur envoie leur première vue en HTML : rapide, et lisible par les moteurs de recherche."]
+    ["cadenas" "HTTPS, HTTP/2 et HTTP/3" "Donnez un certificat : le serveur parle HTTPS lui-même, HTTP/2 et `wss://` sur le même port, et HTTP/3 sur QUIC avec `--features http3`. Sans proxy, avec les limites dont un serveur a besoin."]
+    ["couches" "Middlewares" "Écrivez les vôtres en Rythme, `fn(req next)`, ou prenez ceux de `mw` en Rust : CORS, limite de débit, authentification, idempotence, compression, journaux. Pour toute l'application, un groupe ou une seule route."]
+    ["base" "Un ORM, toutes vos bases" "Modèles, requêtes composables, validation, relations, transactions, migrations automatiques et versionnées, stockage clé-valeur. En mémoire, SQLite, PostgreSQL, MySQL, Redis, MongoDB ou Nuage DB : la base est une URL."]
+    ["puce" "Front en WebAssembly" "Les composants s'écrivent en Rythme et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; les îlots partagent leurs données avec `query` et `mutate`."]
+    ["cube" "De la 3D, avec de la physique" "`scene3d(\{...\})` dans la vue d'un îlot : une scène décrite comme des données, dessinée avec WebGL 2, avec des corps qui tombent, se heurtent et se poussent."]
+    ["ondes" "WebSocket" "`on_ws` : le handler reçoit chaque événement et renvoie ce qu'il faut faire. Des salons partagés entre les workers, `ws.publish` depuis une route ordinaire, un îlot qui vit sur un socket."]
+    ["cle" "Sessions et comptes" "`auth.accounts()` ajoute l'inscription, la connexion, le mot de passe oublié et les codes à deux facteurs : Argon2id, échecs comptés, liens signés. `req.session()` tient dans un cookie signé."]
+    ["tableau" "Panneau d'administration" "`admin_panel(\{models: [...]\})` : un tableau de bord, des listes avec recherche, tri et filtres, des formulaires vérifiés par les règles des champs. Rien d'autre à écrire."]
     ["bouclier" "Sécurisé par défaut" "`mw.shield()` : pare-feu applicatif, robots d'attaque bloqués, en-têtes de sécurité et CSP, protection CSRF, limite de débit, identifiants de requête."]
-    ["loupe" "Pages et SEO" "Titre, description, URL canonique, Open Graph, Twitter, JSON-LD, hreflang : `page(\{...\})` écrit tout le `<head>` pour vous."]
+    ["loupe" "Pages et SEO" "Titre, description, URL canonique, Open Graph, JSON-LD, hreflang : `page(\{...\})` écrit tout le `<head>`. Avec un thème intégré, des transitions entre les pages, et `pwa()` pour une application installable."]
+    ["pouls" "Prêt pour l'exploitation" "`health()`, `metrics()` pour Prometheus et `api_docs()` : un bilan de santé, des métriques et une documentation OpenAPI faite à partir de vos routes, chacun en une ligne."]
+    ["coche" "Des tests écrits en Rythme" "`facile test` lance vos tests contre l'application, en mémoire, sans ouvrir de port : `client.get`, `client.post`, `client.login`. Chaque test part d'une base vide."]
+    ["terminal" "Une commande pour le reste" "`facile new`, des générateurs (`make:model`, `make:api`, `make:page`, `make:auth`...), `routes`, `db:migrate`, et `doctor`, qui vérifie ce dont le projet a besoin."]
     ["fusee" "Déploiement en un clic" "Un Dockerfile, `heroku.yml`, `app.json` : `facile new` crée une application prête à partir en production."]
   ]
   pile_eyebrow: "La pile"
   pile_titre: "Six faces, un seul framework."
   pile_lead: "Faites tourner le cube : chaque face est une partie de Facile, et toutes parlent Rythme."
   faces: [
-    ["eclair" "Moteur" "HTTP/1.1, keep-alive, pipelining"]
+    ["eclair" "Moteur" "HTTP/1.1, HTTP/2, HTTP/3, WebSocket"]
     ["couches" "Middlewares" "Rythme et Rust, en chaîne"]
-    ["base" "ORM" "mémoire, SQLite, PostgreSQL"]
-    ["puce" "WebAssembly" "Rythme dans le navigateur"]
-    ["bouclier" "Sécurité" "WAF, CSP, CSRF, limites"]
+    ["base" "ORM" "SQL, Redis, MongoDB, Nuage DB"]
+    ["puce" "WebAssembly" "Rythme et 3D dans le navigateur"]
+    ["bouclier" "Sécurité" "WAF, CSP, CSRF, comptes"]
     ["loupe" "SEO" "HTML rendu par le serveur"]
   ]
   perf_eyebrow: "Performances"
@@ -117,7 +127,7 @@ fr = {
 en = {
   lang: "en"
   titre: "Facile — the web framework of Rythme"
-  description: "Facile: the full-stack framework of the Rythme language. A server as fast as Vitesse, middlewares, a complete ORM and a WebAssembly front end, all written in Rythme."
+  description: "Facile: the full-stack framework of the Rythme language. A server as fast as Vitesse that speaks HTTPS, HTTP/2 and HTTP/3, middlewares, a complete ORM, accounts, WebSockets and a WebAssembly front end, all written in Rythme."
   nav_fonctionnalites: "Features"
   nav_docs: "Docs"
   nav_performances: "Performance"
@@ -127,22 +137,24 @@ en = {
   menu: "Menu"
   aller_au_contenu: "Skip to content"
   badge: "New"
-  badge_texte: "Facile 0.1 for Rythme 1.0"
+  badge_texte: "Facile 0.2 for Rythme 1.0"
   hero_1: "The web,"
   hero_2: "in Rythme."
-  hero_lead: "Facile is the full-stack framework of the Rythme language: <strong>a server as fast as Vitesse</strong>, middlewares, an ORM that talks to all your databases and a front end that runs in <strong>WebAssembly</strong>. One language, from the server to the browser."
+  hero_lead: "Facile is the full-stack framework of the Rythme language: <strong>a server as fast as Vitesse</strong> that speaks HTTPS, HTTP/2 and HTTP/3, middlewares, an ORM that talks to all your databases, accounts, WebSockets and a front end that runs in <strong>WebAssembly</strong>. One language, from the server to the browser."
   lire_guide: "Read the guide"
   voir_code: "See the code"
   stat_pipeline: "requests/s pipelined on 2 cores"
   stat_cache: "per pure response served from the cache"
   stat_js: "lines of JavaScript to write"
   code_eyebrow: "All in Rythme"
-  code_titre: "One application, three files."
+  code_titre: "One application, a few files."
   code_lead: "The server, the data and the browser's components are written in the same purely functional language, with error messages that tell what to do."
   code_points: [
     ["Routes and pages" "A page is a function from the request to a view. The server renders finished HTML, with its SEO."]
     ["One model, one API" "`resource(app \"/api/taches\" taches)` gives GET, POST, PUT, PATCH and DELETE, checked by the rules of the fields."]
     ["Living islands" "A component (`init`, `update`, `view`) is computed on the server, then brought to life in the browser by Rythme compiled to WebAssembly."]
+    ["Real time" "`on_ws(app \"/salon/:nom\" discussion)`: the handler gets each event of a socket and returns what to do."]
+    ["Accounts, and a panel" "`auth.accounts()` and `admin_panel(\{...\})`: sign-up, login and the administration of the models, in two lines."]
   ]
   feat_eyebrow: "Features"
   feat_titre: "Everything you need, nothing to configure."
@@ -150,22 +162,30 @@ en = {
   features: [
     ["eclair" "As fast as Vitesse" "One thread per core, epoll, pipelining, no lock on the way of a request: neck and neck with Vitesse on its own benchmark, far ahead of actix-web and axum."]
     ["memoire" "The cache of purity" "Rythme is purely functional: a response that only depends on its path is kept and given again in tens of nanoseconds, with nothing to configure."]
-    ["couches" "Middlewares" "Write your own in Rythme, `fn(req next)`, or take the ones of `mw`, in Rust: CORS, rate limits, authentication, compression, logs."]
-    ["base" "An ORM that does it all" "Models, composable queries, validation, relations, aggregates, pages, transactions, automatic migrations. In memory, SQLite or PostgreSQL."]
-    ["puce" "A WebAssembly front end" "Components are written in Rythme and run in the browser. The server sends their first view as HTML: fast, and readable by search engines."]
+    ["cadenas" "HTTPS, HTTP/2 and HTTP/3" "Give it a certificate: the server speaks HTTPS itself, HTTP/2 and `wss://` on the same port, and HTTP/3 over QUIC with `--features http3`. No proxy, and the limits a server needs."]
+    ["couches" "Middlewares" "Write your own in Rythme, `fn(req next)`, or take the ones of `mw`, in Rust: CORS, rate limits, authentication, idempotency, compression, logs. For the whole application, a group or one route."]
+    ["base" "One ORM, all your databases" "Models, composable queries, validation, relations, transactions, automatic and versioned migrations, a key-value store. In memory, SQLite, PostgreSQL, MySQL, Redis, MongoDB or Nuage DB: the database is a URL."]
+    ["puce" "A WebAssembly front end" "Components are written in Rythme and run in the browser. The server sends their first view as HTML; islands share their data with `query` and `mutate`."]
+    ["cube" "3D, with physics" "`scene3d(\{...\})` in the view of an island: a scene described as data, drawn with WebGL 2, with bodies that fall, collide and are pushed."]
+    ["ondes" "WebSocket" "`on_ws`: the handler gets each event and returns what to do. Rooms shared by the workers, `ws.publish` from an ordinary route, an island that lives on a socket."]
+    ["cle" "Sessions and accounts" "`auth.accounts()` adds sign-up, login, password resets and two-factor codes: Argon2id, counted failures, signed links. `req.session()` lives in a signed cookie."]
+    ["tableau" "Admin panel" "`admin_panel(\{models: [...]\})`: a dashboard, lists with search, sorting and filters, forms checked by the rules of the fields. Nothing else to write."]
     ["bouclier" "Secure by default" "`mw.shield()`: a web application firewall, attack robots blocked, security headers and CSP, CSRF protection, rate limits, request ids."]
-    ["loupe" "Pages and SEO" "Title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang: `page(\{...\})` writes the whole `<head>` for you."]
+    ["loupe" "Pages and SEO" "Title, description, canonical URL, Open Graph, JSON-LD, hreflang: `page(\{...\})` writes the whole `<head>`. With a built-in theme, transitions between pages, and `pwa()` for an installable application."]
+    ["pouls" "Ready for operations" "`health()`, `metrics()` for Prometheus and `api_docs()`: a health check, metrics and an OpenAPI documentation built from your routes, one line each."]
+    ["coche" "Tests written in Rythme" "`facile test` runs your tests against the application, in memory, without a port: `client.get`, `client.post`, `client.login`. Each test starts on an empty database."]
+    ["terminal" "One command for the rest" "`facile new`, generators (`make:model`, `make:api`, `make:page`, `make:auth`...), `routes`, `db:migrate`, and `doctor`, which checks what the project needs."]
     ["fusee" "One-click deploys" "A Dockerfile, `heroku.yml`, `app.json`: `facile new` creates an application ready for production."]
   ]
   pile_eyebrow: "The stack"
   pile_titre: "Six faces, one framework."
   pile_lead: "Turn the cube: each face is a part of Facile, and all of them speak Rythme."
   faces: [
-    ["eclair" "Engine" "HTTP/1.1, keep-alive, pipelining"]
+    ["eclair" "Engine" "HTTP/1.1, HTTP/2, HTTP/3, WebSocket"]
     ["couches" "Middlewares" "Rythme and Rust, chained"]
-    ["base" "ORM" "memory, SQLite, PostgreSQL"]
-    ["puce" "WebAssembly" "Rythme in the browser"]
-    ["bouclier" "Security" "WAF, CSP, CSRF, limits"]
+    ["base" "ORM" "SQL, Redis, MongoDB, Nuage DB"]
+    ["puce" "WebAssembly" "Rythme and 3D in the browser"]
+    ["bouclier" "Security" "WAF, CSP, CSRF, accounts"]
     ["loupe" "SEO" "HTML rendered by the server"]
   ]
   perf_eyebrow: "Performance"

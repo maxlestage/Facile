@@ -1,0 +1,16 @@
+## Un salon : chaque message est envoyé à tous les autres.
+fn discussion(evenement)
+  nom = evenement.req.params.nom
+  match evenement.type
+    :open -> [ws.join("salon") ws.broadcast("salon" "* {nom} est là")]
+    :message -> [ws.broadcast("salon" "{nom} : {evenement.text}")]
+    :close -> [ws.broadcast("salon" "* {nom} est parti")]
+  end
+end
+
+## Une route ordinaire parle au salon.
+fn annoncer(req) = {envoye_a: ws.publish("salon" req.body())}
+
+app("Discussion")
+  |> on_ws("/salon/:nom" discussion)
+  |> on_post("/annonce" annoncer)

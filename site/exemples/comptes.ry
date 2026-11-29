@@ -1,0 +1,12 @@
+fn tableau_de_bord(req)
+  utilisateur = unwrap(req.user())
+  page({title: "Tableau de bord" theme: true} h1("Bonjour {utilisateur.name}"))
+end
+
+app("Tâches")
+  |> auth.accounts({admins: ["moi@example.com"]})  # /register, /login, /account...
+  |> on_get("/tableau-de-bord" tableau_de_bord [auth.login_required])
+  |> admin_panel({models: [taches auth.users]})  # /admin
+  |> health()                                    # GET /health
+  |> metrics()                                   # GET /metrics
+  |> api_docs("API des tâches")                  # /openapi.json, /docs

@@ -24,7 +24,7 @@ fn entete(lang actuel) = do
   t = textes.textes(lang)
   header({class: "site-header"} [
     div({class: "wrap"} [
-      a({class: "brand" href: textes.lien(lang "/") "aria-label": "Facile"} [span({class: "brand-mark"} "F") "Facile" small(["0.1"])])
+      a({class: "brand" href: textes.lien(lang "/") "aria-label": "Facile"} [span({class: "brand-mark"} "F") "Facile" small(["0.2"])])
       button({class: "menu-toggle" type: "button" "aria-expanded": "false" "aria-controls": "navigation" "aria-label": t.menu} [span([])])
       nav({class: "site-nav" id: "navigation" "aria-label": "Navigation"} [
         a({href: textes.lien(lang "/") + "#fonctionnalites"} [t.nav_fonctionnalites])
