@@ -1066,7 +1066,7 @@ const COUNTED: [&str; 14] = [
 const ZERO: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static COUNTS: [[AtomicU64; 2]; COUNTED.len()] = [ZERO; COUNTED.len()];
 
-fn count(guard: &str, enforced: bool) {
+pub(crate) fn count(guard: &str, enforced: bool) {
     if let Some(i) = COUNTED.iter().position(|g| *g == guard) {
         COUNTS[i][usize::from(!enforced)].fetch_add(1, Ordering::Relaxed);
     }

@@ -320,6 +320,20 @@ mod tests {
     }
 
     #[test]
+    fn refusals_are_counted_by_middleware() {
+        crate::natives::count("waf", true);
+        crate::natives::count("waf", true);
+        crate::natives::count("csrf", false);
+        let text = prometheus();
+        assert!(text.contains("# TYPE facile_refusals_total counter\n"), "{text}");
+        let count = |line: &str| text.lines().find_map(|l| l.strip_prefix(line)).and_then(|n| n.trim().parse::<u64>().ok());
+        assert!(count("facile_refusals_total{guard=\"waf\",mode=\"refused\"}").is_some_and(|n| n >= 2), "{text}");
+        assert!(count("facile_refusals_total{guard=\"csrf\",mode=\"monitored\"}").is_some_and(|n| n >= 1), "{text}");
+        // A middleware that refused nothing has no line.
+        assert!(!text.contains("guard=\"maintenance\""), "{text}");
+    }
+
+    #[test]
     fn the_status_of_a_written_response() {
         assert_eq!(status_written(b"HTTP/1.1 404 Not Found\r\n\r\n"), 404);
         assert_eq!(status_written(b"HTTP/1.1 200 OK\r\n"), 200);

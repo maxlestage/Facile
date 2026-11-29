@@ -492,6 +492,103 @@ app("Octets") |> on_get("/direct" image) |> on_get("/tagged" image [tag]) |> on_
     });
 }
 
+// ----- the function told of refusals -------------------------------------------------
+
+#[test]
+fn a_function_that_fails_changes_nothing_to_the_refusal() {
+    const APP: &str = r#"
+fn ok(req) = "ok"
+fn dit(req) = unwrap_or(kv.get("dit") "rien")
+fn note(event)
+  kv.set("dit" "{event.guard} {event.enforced} {event.request_id}")
+  event.nothing
+end
+app("Raconte")
+  |> on_get("/" ok)
+  |> on_get("/dit" dit)
+  |> middleware(mw.shield({on_event: note without: [:request_id :rate_limit]}))
+"#;
+    with_app("guards-events", &[("app.ry", APP)], |rt| {
+        assert_eq!(get(rt, "/dit").body, "rien");
+        // The function stops on an error after it wrote: the refusal is what it would have been.
+        let a = get(rt, "/?q=%3Cscript%3E");
+        assert_eq!((a.status, a.body.as_str()), (403, "{\"error\":\"request refused by the firewall\"}"));
+        // Without request ids, there is none to tell.
+        assert_eq!(get(rt, "/dit").body, ":waf true None");
+        assert_eq!(get(rt, "/").body, "ok");
+    });
+}
+
+// ----- mw.idempotency({store: :kv}) on the databases servers share ------------------
+
+/// Loads `tests/apps/idempotency/partage.ry` on a database, as one server of several would.
+fn a_server(url: &str, f: impl FnOnce(&mut Runtime) + Send + 'static) {
+    let entry = support::apps().join("idempotency/partage.ry");
+    let url = url.to_string();
+    support::on_worker(move || {
+        let mut rt = Runtime::load(&entry, false).expect("the application loads");
+        rt.settings.database = Some(url);
+        rt.start(true).expect("it starts");
+        f(&mut rt);
+    });
+}
+
+#[test]
+fn the_answers_are_in_the_database_the_servers_share() {
+    let dir = std::env::temp_dir().join(format!("facile-test-guards-idempotency-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bases = vec![("sqlite".to_string(), format!("sqlite://{}", dir.join("base.db").display()))];
+    for (name, variable) in [("postgres", "FACILE_TEST_POSTGRES"), ("mysql", "FACILE_TEST_MYSQL"), ("redis", "FACILE_TEST_REDIS")] {
+        if let Some(url) = std::env::var(variable).ok().filter(|u| !u.is_empty()) {
+            bases.push((name.to_string(), url));
+        }
+    }
+    // A key no earlier run of the tests used.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    for (name, url) in bases {
+        let key = format!("partage-{name}-{now}");
+        let headers = move |key: &str| {
+            vec![("idempotency-key".to_string(), key.to_string()), ("content-type".to_string(), "application/json".to_string())]
+        };
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let (k, h, n) = (key.clone(), headers, name.clone());
+        a_server(&url, move |rt| {
+            let hs = h(&k);
+            let hs: Vec<(&str, &str)> = hs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            let first = send(rt, "POST", "/payer", &hs, "{}");
+            assert_eq!((first.status, first.header("idempotent-replayed")), (201, None), "{n}: {}", first.body);
+            tx.send(first.body).unwrap();
+        });
+        let first = rx.recv().unwrap();
+        // Another server: nothing of the first one's memory, the same database.
+        facile::idempotency::forget();
+        let (k, n) = (key.clone(), name.clone());
+        a_server(&url, move |rt| {
+            let hs = headers(&k);
+            let hs: Vec<(&str, &str)> = hs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            let again = send(rt, "POST", "/payer", &hs, "{}");
+            assert_eq!(
+                (again.status, again.body.as_str(), again.header("idempotent-replayed")),
+                (201, first.as_str(), Some("true")),
+                "{n}"
+            );
+            assert_eq!(again.header("x-caisse"), Some("1"), "{n}");
+            // The same key for another request, there too.
+            assert_eq!(send(rt, "POST", "/payer", &hs, "{\"autre\": 1}").status, 422, "{n}");
+            // An image comes back byte for byte from the store.
+            let image = std::fs::read(support::apps().join("idempotency/octets.bin")).unwrap();
+            let image_key = format!("{k}-image");
+            let ask = |rt: &mut Runtime| rt.respond(&request("POST", "/image", &[("idempotency-key", &image_key)], ""));
+            assert!(ask(rt).ends_with(&image), "{n}");
+            facile::idempotency::forget();
+            let again = ask(rt);
+            assert!(again.ends_with(&image) && String::from_utf8_lossy(&again).contains("idempotent-replayed: true"), "{n}");
+        });
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ----- the cache of pure responses -------------------------------------------------
 
 #[test]
