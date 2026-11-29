@@ -118,3 +118,16 @@ pub fn page_500(message: Option<&str>) -> String {
         None => shell("500 · Erreur", "<p class=\"facile-code\">500</p><h1>Une erreur est survenue</h1><p>Réessayez dans un instant.</p>"),
     }
 }
+
+/// The page of `mw.maintenance`, in the language of the application.
+pub fn page_503(message: Option<&str>) -> String {
+    let (title, heading, text) = (
+        facile_core::util::tr("503 · Maintenance", "503 · Maintenance"),
+        facile_core::util::tr("Back soon", "De retour bientôt"),
+        facile_core::util::tr(
+            "The site is down for maintenance. Try again in a moment.",
+            "Le site est en maintenance. Réessayez dans un instant.",
+        ),
+    );
+    shell(&title, &format!("<p class=\"facile-code\">503</p><h1>{heading}</h1><p>{}</p>", escaped(message.unwrap_or(&text))))
+}

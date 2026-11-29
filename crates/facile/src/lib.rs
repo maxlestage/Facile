@@ -8,6 +8,7 @@ pub mod admin;
 pub mod assets;
 pub mod auth;
 pub mod csp;
+pub mod guards;
 pub mod host;
 pub mod http;
 pub mod idempotency;

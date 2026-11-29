@@ -92,20 +92,25 @@ impl Request {
         self.with_client_ip(source, |ip| ip.to_string())
     }
 
-    /// Gives `f` the client's address, without making a `String` for an
-    /// IPv4 address (the rate limit reads it at each request).
-    pub fn with_client_ip<R>(&self, source: IpSource, f: impl FnOnce(&str) -> R) -> R {
+    /// The client's address, read where `source` says: `None` when the
+    /// request came without a connection (a request made by hand).
+    pub fn client_addr(&self, source: IpSource) -> Option<std::net::IpAddr> {
         let named = match source {
             IpSource::Direct => None,
             IpSource::Forwarded => self.last_header("x-forwarded-for").and_then(|v| v.rsplit(',').next()).and_then(parse_ip),
             IpSource::Header(name) => self.last_header(name).and_then(parse_ip),
         };
         // An address that came as IPv4 inside IPv6 (`::ffff:1.2.3.4`) is that IPv4 address.
-        let ip = named.or(self.peer).map(|ip| match ip {
+        named.or(self.peer).map(|ip| match ip {
             std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, std::net::IpAddr::V4),
             v4 => v4,
-        });
-        match ip {
+        })
+    }
+
+    /// Gives `f` the client's address, without making a `String` for an
+    /// IPv4 address (the rate limit reads it at each request).
+    pub fn with_client_ip<R>(&self, source: IpSource, f: impl FnOnce(&str) -> R) -> R {
+        match self.client_addr(source) {
             Some(std::net::IpAddr::V4(a)) => {
                 let mut buf = [0u8; 15];
                 let n = write_ipv4(a, &mut buf);
@@ -336,6 +341,7 @@ pub fn reason(status: u16) -> &'static str {
         413 => "Content Too Large",
         414 => "URI Too Long",
         415 => "Unsupported Media Type",
+        421 => "Misdirected Request",
         422 => "Unprocessable Content",
         426 => "Upgrade Required",
         429 => "Too Many Requests",

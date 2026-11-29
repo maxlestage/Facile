@@ -1,0 +1,13 @@
+# A shield that only watches: nothing is refused, everything is told.
+
+fn ok(req) = "ok"
+
+fn note(event) = kv.incr("vu:{event.code}:{event.enforced}")
+
+fn vus(req) = json(kv.keys("vu:"))
+
+app("Observe")
+  |> on_get("/" ok)
+  |> on_post("/ecrire" ok)
+  |> on_get("/vus" vus)
+  |> middleware(mw.shield({monitor: true log: true rate_limit: 3 body_limit: 10 on_event: note}))

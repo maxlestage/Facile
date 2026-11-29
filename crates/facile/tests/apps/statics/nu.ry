@@ -1,0 +1,3 @@
+# The same folder without a security middleware: no policy to complete.
+
+app("Fichiers nus") |> assets("/static" "public")

@@ -185,9 +185,13 @@ struct Cached {
     gz: Option<Rc<[u8]>>,
     /// Its Content-Security-Policy is in `head` (a page with inline code).
     own_policy: bool,
+    /// Its `ETag`, which is in `head` too (`mw.etag`).
+    etag: Option<Box<str>>,
 }
 
 const CACHE_MAX_ENTRIES: usize = 8192;
+/// How the head of a kept response starts: they are all `200`.
+const KEPT_STATUS_LINE: &[u8] = b"HTTP/1.1 200 OK\r\n";
 const CACHE_MAX_BODY: usize = 1 << 20;
 
 pub struct Settings {
@@ -365,6 +369,12 @@ pub struct Runtime {
     natives: Natives,
     statics: Statics,
     app_middlewares: Rc<[Value]>,
+    /// The middlewares of the groups (`mount`), each with the prefix it
+    /// guards: around what is below it and is not a route.
+    scoped: Vec<(String, Value)>,
+    /// What the shield found in the request being answered, for the
+    /// function the application gave to be told (`on_event`).
+    events: Vec<crate::natives::Event>,
     not_found: Option<Value>,
     on_error: Option<Value>,
     cache: rustc_hash::FxHashMap<Box<[u8]>, Cached>,
@@ -514,6 +524,8 @@ impl Runtime {
             }
         };
         let app_middlewares: Rc<[Value]> = list("middlewares").into();
+        let scoped: Vec<(String, Value)> =
+            list("scoped").iter().filter_map(|g| Some((field(g, "scope")?.display(), field(g, "middleware")?.clone()))).collect();
         // The same on every worker of this application, and only on them.
         let seed = entry.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
         let mut router = Router::default();
@@ -636,6 +648,8 @@ impl Runtime {
             natives,
             statics,
             app_middlewares,
+            scoped,
+            events: Vec::new(),
             cache: Default::default(),
             log: Vec::new(),
             production,
@@ -792,7 +806,26 @@ impl Runtime {
     }
 
     fn write(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
+        if self.natives.etag && resp.status == 200 && matches!(req.method(), "GET" | "HEAD") {
+            if let Some(tag) = etag_of(resp) {
+                if not_modified(req, &tag) {
+                    let unchanged = Response { status: 304, headers: resp.headers.clone(), body: http::Body::Empty };
+                    self.own_policy = self.natives.write_head(req.path(), self.route, &unchanged, out);
+                    write_etag(resp, &tag, out);
+                    return self.finish(req, 304, &[], None, started, out);
+                }
+                self.own_policy = self.natives.write_head(req.path(), self.route, resp, out);
+                write_etag(resp, &tag, out);
+                return self.write_body(req, resp, started, out);
+            }
+        }
         self.own_policy = self.natives.write_head(req.path(), self.route, resp, out);
+        self.write_body(req, resp, started, out)
+    }
+
+    /// The rest of a response whose head is written: compressed when the
+    /// application and the client both want it.
+    fn write_body(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
         let ct = resp.header("content-type").unwrap_or("");
         let gz = if self.natives.compress
             && req.accepts_gzip()
@@ -826,7 +859,8 @@ impl Runtime {
             out.extend_from_slice(b"x-request-id: ");
             match id {
                 Some(i) => out.extend_from_slice(i.as_bytes()),
-                None => write_new_id(out),
+                // The id a refusal already told, or a new one.
+                None => out.extend_from_slice(&self.natives.issued_id().unwrap_or_else(new_id)),
             }
             out.extend_from_slice(b"\r\n");
         }
@@ -864,22 +898,119 @@ impl Runtime {
             self.finish(req, 304, &[], None, started, out);
             return;
         }
-        // What `write_head` writes for these three headers, without making the response.
-        for part in [
-            "HTTP/1.1 200 OK\r\ncontent-type: ",
-            asset.content_type,
-            "\r\netag: ",
-            &asset.etag,
-            "\r\ncache-control: ",
-            asset.cache_control,
-            "\r\n",
-        ] {
-            out.extend_from_slice(part.as_bytes());
+        if asset.policy.is_some() && self.natives.has_policy() {
+            // An HTML file with a script of its own: the policy allows it, by its hash.
+            self.asset_head_with_policy(req, asset, out);
+        } else {
+            // What `write_head` writes for these three headers, without making the response.
+            for part in [
+                "HTTP/1.1 200 OK\r\ncontent-type: ",
+                asset.content_type,
+                "\r\netag: ",
+                &asset.etag,
+                "\r\ncache-control: ",
+                asset.cache_control,
+                "\r\n",
+            ] {
+                out.extend_from_slice(part.as_bytes());
+            }
+            out.extend_from_slice(self.natives.static_headers());
         }
-        out.extend_from_slice(self.natives.static_headers());
         let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip());
         let body = asset.body.clone();
         self.finish(req, 200, &body, gz, started, out);
+    }
+
+    /// The head of a static HTML file whose policy names its own scripts:
+    /// written once for the file, as long as the policy depends on the path alone.
+    fn asset_head_with_policy(&mut self, req: &Request, asset: &Asset, out: &mut Vec<u8>) {
+        let head = |natives: &Natives, route: Option<usize>| {
+            let mut r = Response::empty(200);
+            r.headers.push(("content-type".into(), asset.content_type.into()));
+            r.headers.push(("etag".into(), asset.etag.clone().into()));
+            r.headers.push(("cache-control".into(), asset.cache_control.into()));
+            r.headers.push((crate::csp::ADD.into(), asset.policy.as_deref().unwrap_or("").to_string().into()));
+            let mut head = Vec::with_capacity(1024);
+            natives.write_head(req.path(), route, &r, &mut head);
+            head
+        };
+        if self.natives.by_route {
+            out.extend_from_slice(&head(&self.natives, self.route));
+        } else {
+            out.extend_from_slice(asset.head.get_or_init(|| head(&self.natives, None).into_boxed_slice()));
+        }
+        self.own_policy = true;
+    }
+
+    /// The middlewares written in Rythme that see what is not a route at
+    /// this path (a static file, a path without a route): those of the
+    /// application, then those of the groups whose prefix holds the path.
+    fn outside_chain(&self, path: &str) -> Rc<[Value]> {
+        if self.scoped.is_empty() {
+            return self.app_middlewares.clone();
+        }
+        let below = self.scoped.iter().filter(|(scope, _)| crate::natives::under(path, scope)).map(|(_, m)| m.clone());
+        self.app_middlewares.iter().cloned().chain(below).collect()
+    }
+
+    /// Serves a static file through the middlewares of the application:
+    /// the file as it is (with the headers they add) when they let it
+    /// through, their answer otherwise.
+    fn serve_asset_through(
+        &mut self,
+        req: &Request,
+        path: &str,
+        asset: &Rc<Asset>,
+        mws: &Rc<[Value]>,
+        started: Option<Instant>,
+        out: &mut Vec<u8>,
+    ) {
+        let rv = request::request_value(req, path, util::record(vec![]));
+        respond::serving(Some(asset.clone()));
+        let (it, ip) = (&mut self.driver.interp, self.ip);
+        let end = Value::Builtin(&respond::SERVE_ASSET);
+        let returned = request::with_request(req, ip, || chain::run(it, mws, &end, 0, rv, Span::default()));
+        // Read while the file is the one being served: its content is not copied.
+        let answered = returned.map(|v| (respond::is_served_file(&v), respond::from_value(&v)));
+        respond::serving(None);
+        let (resp, file) = match answered {
+            Ok((file, resp)) => {
+                // Left as it was to be sent: the file itself, with the headers they added.
+                let file = file && resp.status == 200;
+                (resp, file)
+            }
+            Err(d) => (self.failure(req, &d.render(false)), false),
+        };
+        if !file {
+            return self.answer(req, &resp, started, out);
+        }
+        if req.header("if-none-match").is_some_and(|t| t.split(',').any(|x| x.trim() == asset.etag)) {
+            let unchanged = Response { status: 304, headers: resp.headers.clone(), body: http::Body::Empty };
+            self.own_policy = self.natives.write_head(path, self.route, &unchanged, out);
+            return self.finish(req, 304, &[], None, started, out);
+        }
+        self.own_policy = self.natives.write_head(path, self.route, &resp, out);
+        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip() && resp.header("content-encoding").is_none());
+        let body = asset.body.clone();
+        self.finish(req, 200, &body, gz, started, out);
+    }
+
+    /// Gives an answer of Facile itself (404, 405) through the middlewares
+    /// that see this path: what they return, or the answer when there is none.
+    fn through(&mut self, req: &Request, path: &str, mws: &Rc<[Value]>, answer: Response) -> Response {
+        if mws.is_empty() {
+            return answer;
+        }
+        let rv = request::request_value(req, path, util::record(vec![]));
+        respond::giving(Some(respond::to_value(&answer)));
+        let (it, ip) = (&mut self.driver.interp, self.ip);
+        let end = Value::Builtin(&respond::GIVE);
+        let returned = request::with_request(req, ip, || chain::run(it, mws, &end, 0, rv, Span::default()));
+        respond::giving(None);
+        match returned {
+            Ok(v) => respond::from_value(&v),
+            Err(d) => self.failure(req, &d.render(false)),
+        }
     }
 
     /// Facile's own files: the browser's runtime and the components' sources.
@@ -906,6 +1037,8 @@ impl Runtime {
 
     fn not_found_response(&mut self, req: &Request, path: &str) -> Response {
         let allowed = self.router.methods_for(path);
+        // The middlewares of the application see these answers too.
+        let mws = self.outside_chain(path);
         if !allowed.is_empty() {
             // `OPTIONS` asks which methods the path takes: the same list, without an error.
             let mut r = if req.method() == "OPTIONS" {
@@ -914,11 +1047,10 @@ impl Runtime {
                 respond::error_response(405, "method not allowed", "méthode non permise")
             };
             r.set_header("allow", allowed.join(", "));
-            return r;
+            return self.through(req, path, &mws, r);
         }
         if let Some(h) = self.not_found.clone() {
             let rv = request::request_value(req, path, util::record(vec![]));
-            let mws = self.app_middlewares.clone();
             let (it, ip) = (&mut self.driver.interp, self.ip);
             match request::with_request(req, ip, || chain::run(it, &mws, &h, 0, rv, Span::default())) {
                 Ok(v) => {
@@ -932,10 +1064,37 @@ impl Runtime {
             }
         }
         let wants_html = req.header("accept").is_some_and(|a| a.contains("text/html"));
-        if wants_html {
+        let r = if wants_html {
             Response::html(404, crate::assets::page_404(path))
         } else {
             respond::error_response(404, "not found", "introuvable")
+        };
+        self.through(req, path, &mws, r)
+    }
+
+    /// Tells the application what its shield found in this request
+    /// (`mw.shield({on_event: fn(event)})`). What the function returns is
+    /// not read; an error in it is printed, and changes nothing.
+    fn tell_events(&mut self, req: &Request) {
+        for e in std::mem::take(&mut self.events) {
+            let (it, ip) = (&mut self.driver.interp, self.ip);
+            let request_id = match &e.request_id {
+                Some(id) => it.some(Value::text(id)),
+                None => it.none(),
+            };
+            let event = util::record(vec![
+                ("guard", util::sym(e.guard)),
+                ("code", Value::text(e.code)),
+                ("status", Value::Int(e.status as i64)),
+                ("enforced", Value::Bool(e.enforced)),
+                ("ip", Value::text(&e.ip)),
+                ("method", util::sym(&req.method().to_ascii_lowercase())),
+                ("path", Value::text(req.path())),
+                ("request_id", request_id),
+            ]);
+            if let Err(d) = request::with_request(req, ip, || it.call(e.callback, vec![event], Span::default())) {
+                eprintln!("facile: on_event:\n{}", d.render(false));
+            }
         }
     }
 
@@ -1076,8 +1235,8 @@ fn ends_with_app() -> String {
     )
 }
 
-/// Writes 16 hexadecimal digits, different at each call (not a secret).
-fn write_new_id(out: &mut Vec<u8>) {
+/// 16 hexadecimal digits, different at each call (not a secret).
+pub(crate) fn new_id() -> [u8; 16] {
     thread_local! {
         static STATE: std::cell::Cell<u64> = std::cell::Cell::new(
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
@@ -1090,8 +1249,41 @@ fn write_new_id(out: &mut Vec<u8>) {
         x ^= x >> 7;
         x ^= x << 17;
         s.set(x);
-        out.extend_from_slice(&hex16(x));
+        hex16(x)
     })
+}
+
+/// The largest response `mw.etag` reads to name it.
+const ETAG_MAX_BODY: usize = 4 << 20;
+
+/// The `ETag` of a response of a handler, when it has none and is not too
+/// large: its length and a hash of its content (FNV-1a), as text.
+fn etag_of(resp: &Response) -> Option<String> {
+    if let Some(own) = resp.header("etag") {
+        return Some(own.to_string());
+    }
+    let body = resp.body.as_slice();
+    if body.len() > ETAG_MAX_BODY {
+        return None;
+    }
+    let hash = body.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    Some(format!("\"{:x}-{hash:016x}\"", body.len()))
+}
+
+/// Writes the `ETag` line, unless the response carries its own.
+fn write_etag(resp: &Response, tag: &str, out: &mut Vec<u8>) {
+    if resp.header("etag").is_none() {
+        out.extend_from_slice(b"etag: ");
+        out.extend_from_slice(tag.as_bytes());
+        out.extend_from_slice(b"\r\n");
+    }
+}
+
+/// Whether the client already holds this version (`If-None-Match`); a
+/// weak tag (`W/"..."`) names the same content.
+fn not_modified(req: &Request, tag: &str) -> bool {
+    let tag = tag.trim_start_matches("W/");
+    req.header("if-none-match").is_some_and(|given| given.split(',').map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == tag))
 }
 
 /// What `format!("{x:016x}")` writes, without making a `String`.
@@ -1133,7 +1325,11 @@ impl Service for Runtime {
             self.route = self.router.find(method, path).or_else(|| self.router.find(asked()?, path)).map(|f| f.index);
         }
         if self.natives.checks {
-            if let Some(r) = self.natives.before(req, self.route, self.production, &mut self.log) {
+            let refusal = self.natives.before(req, self.route, self.production, &mut self.log, &mut self.events);
+            if !self.events.is_empty() {
+                self.tell_events(req);
+            }
+            if let Some(r) = refusal {
                 return self.write(req, &r, started, out);
             }
         }
@@ -1142,6 +1338,13 @@ impl Service for Runtime {
         // A response given before, for the same path and query.
         if kept {
             if let Some(c) = self.cache.get(req.target_bytes()) {
+                if c.etag.as_deref().is_some_and(|tag| not_modified(req, tag)) {
+                    // The same head, for a response without its body.
+                    out.extend_from_slice(b"HTTP/1.1 304 Not Modified\r\n");
+                    out.extend_from_slice(&c.head[KEPT_STATUS_LINE.len()..]);
+                    self.own_policy = c.own_policy;
+                    return self.finish(req, 304, &[], None, started, out);
+                }
                 out.extend_from_slice(&c.head);
                 let body = c.body.clone();
                 let gz = c.gz.clone().filter(|_| self.natives.compress && req.accepts_gzip());
@@ -1151,10 +1354,23 @@ impl Service for Runtime {
         }
         let path = req.path();
         if get {
-            if let Some(asset) = self.internal(path).or_else(|| if self.statics.is_empty() { None } else { self.statics.find(path) }) {
+            // Facile's own files are everyone's: the middlewares of the application do not see them.
+            if let Some(asset) = self.internal(path) {
                 // What the pages of `facile dev` ask every second is not a line of the log.
                 let started = started.filter(|_| path != LIVE_PATH);
                 return self.serve_asset(req, &asset, started, out);
+            }
+            if let Some(asset) = if self.statics.is_empty() { None } else { self.statics.find(path) } {
+                // Decided when the application was loaded: without a middleware
+                // written in Rythme, a file is served straight away.
+                if self.app_middlewares.is_empty() && self.scoped.is_empty() {
+                    return self.serve_asset(req, &asset, started, out);
+                }
+                let mws = self.outside_chain(path);
+                if mws.is_empty() {
+                    return self.serve_asset(req, &asset, started, out);
+                }
+                return self.serve_asset_through(req, path, &asset, &mws, started, out);
             }
         }
         let Some(found) = self.router.find(method, path) else {
@@ -1204,6 +1420,12 @@ impl Service for Runtime {
         if keep {
             let mut head = Vec::with_capacity(256);
             let own_policy = self.natives.write_head(path, self.route, &resp, &mut head);
+            // Named once, for every time it is given again.
+            let etag = if self.natives.etag { etag_of(&resp) } else { None };
+            if let Some(tag) = &etag {
+                write_etag(&resp, tag, &mut head);
+            }
+            let unchanged = etag.as_deref().is_some_and(|tag| not_modified(req, tag));
             let ct = resp.header("content-type").unwrap_or("");
             let body: Rc<[u8]> = Rc::from(resp.body.as_slice());
             let gz = (self.natives.compress && body.len() > 1024 && http::compressible(ct)).then(|| Rc::from(http::gzip(&body)));
@@ -1211,9 +1433,17 @@ impl Service for Runtime {
                 self.cache.clear();
             }
             let send_gz = gz.clone().filter(|_| req.accepts_gzip());
-            out.extend_from_slice(&head);
-            self.cache.insert(req.target_bytes().into(), Cached { head, body: body.clone(), gz, own_policy });
+            if unchanged {
+                out.extend_from_slice(b"HTTP/1.1 304 Not Modified\r\n");
+                out.extend_from_slice(&head[KEPT_STATUS_LINE.len()..]);
+            } else {
+                out.extend_from_slice(&head);
+            }
+            self.cache.insert(req.target_bytes().into(), Cached { head, body: body.clone(), gz, own_policy, etag: etag.map(Into::into) });
             self.own_policy = own_policy;
+            if unchanged {
+                return self.finish(req, 304, &[], None, started, out);
+            }
             return self.finish(req, 200, &body, send_gz.as_deref(), started, out);
         }
         self.answer(req, &resp, started, out)
@@ -1328,6 +1558,8 @@ impl Runtime {
             out.extend_from_slice(protocol.as_bytes());
         }
         out.extend_from_slice(b"\r\n\r\n");
+        // This answer carries no request id: one told to the application for it is not kept for the next request.
+        let _ = self.natives.issued_id();
         if let (true, Some(t)) = (self.natives.logger, started) {
             let _ = writeln!(self.log, "GET {} 101 {:.2}ms", req.target(), t.elapsed().as_secs_f64() * 1000.0);
         }

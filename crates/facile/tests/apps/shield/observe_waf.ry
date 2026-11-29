@@ -1,0 +1,8 @@
+# The strict shield whose firewall only watches: the rest still refuses.
+
+fn ok(req) = "ok"
+
+app("Observe le pare-feu")
+  |> on_get("/" ok)
+  |> on_post("/ecrire" ok)
+  |> middleware(mw.shield({preset: :strict monitor: [:waf] log: true}))

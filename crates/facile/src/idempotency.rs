@@ -14,7 +14,9 @@
 //!
 //! The answers are kept in the memory of the process, shared by the workers,
 //! within bounds: a number of answers and a number of bytes, the oldest
-//! leaving first.
+//! leaving first. With `{store: :kv}` they are kept in the key-value store
+//! of the application instead ([`crate::kv`]): every server that shares its
+//! database then knows them, and they outlive a restart.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
@@ -101,6 +103,8 @@ pub struct Pending {
     slot: Slot,
     fingerprint: u64,
     ttl: Duration,
+    /// The key of the answer in the key-value store, when it is kept there.
+    shared: Option<String>,
 }
 
 pub enum Check {
@@ -118,7 +122,7 @@ fn refusal(status: u16, en: &str, fr: &str) -> Response {
 
 /// What to do with a request: `None` when it is not concerned (another
 /// method, no key).
-pub fn check(id: usize, ttl: Duration, req: &Request) -> Option<Check> {
+pub fn check(id: usize, ttl: Duration, shared: Option<u64>, req: &Request) -> Option<Check> {
     if !matches!(req.method(), "POST" | "PATCH") {
         return None;
     }
@@ -136,18 +140,13 @@ pub fn check(id: usize, ttl: Duration, req: &Request) -> Option<Check> {
     let credentials = fnv(&[req.header("authorization").unwrap_or("").as_bytes(), req.header("x-api-key").unwrap_or("").as_bytes()]);
     let slot: Slot = (id, credentials, key.into());
     let fingerprint = fnv(&[req.method().as_bytes(), req.target_bytes(), &req.body]);
+    if let Some(number) = shared {
+        return Some(check_shared(number, slot, fingerprint, ttl));
+    }
     let now = Instant::now();
     let mut store = store();
     match store.entries.get(&slot) {
-        Some(Entry::Running(since)) if now.duration_since(*since) < STALE => {
-            let mut r = refusal(
-                409,
-                "a request with this idempotency key is still being processed: retry shortly",
-                "une requête avec cette clé d'idempotence est encore en cours : réessayez dans un instant",
-            );
-            r.set_header("retry-after", "1");
-            return Some(Check::Answer(r));
-        }
+        Some(Entry::Running(since)) if now.duration_since(*since) < STALE => return Some(Check::Answer(in_progress())),
         Some(Entry::Done { fingerprint: first, until, status, headers, body, .. }) if now < *until => {
             if *first != fingerprint {
                 return Some(Check::Answer(refusal(
@@ -169,7 +168,110 @@ pub fn check(id: usize, ttl: Duration, req: &Request) -> Option<Check> {
     // Taken under the lock that looked: two requests with the same key never both run.
     store.forget(&slot);
     store.entries.insert(slot.clone(), Entry::Running(now));
-    Some(Check::Run(Pending { slot, fingerprint, ttl }))
+    Some(Check::Run(Pending { slot, fingerprint, ttl, shared: None }))
+}
+
+fn in_progress() -> Response {
+    let mut r = refusal(
+        409,
+        "a request with this idempotency key is still being processed: retry shortly",
+        "une requête avec cette clé d'idempotence est encore en cours : réessayez dans un instant",
+    );
+    r.set_header("retry-after", "1");
+    r
+}
+
+// ----- the answers in the key-value store ------------------------------------
+
+/// What the key of a request holds in the store while the request runs.
+const RUNNING: &str = "running";
+
+/// An answer as the store keeps it: JSON, its body in base64 (it may be
+/// anything).
+fn stored(fingerprint: u64, resp: &Response) -> String {
+    let headers: Vec<[&str; 2]> = resp.headers.iter().map(|(k, v)| [&**k, &**v]).collect();
+    serde_json::json!({
+        "f": format!("{fingerprint:016x}"),
+        "s": resp.status,
+        "h": headers,
+        "b": crate::secure::b64url(resp.body.as_slice()),
+    })
+    .to_string()
+}
+
+/// The answer read back from the store, with the fingerprint of its request.
+fn read_stored(text: &str) -> Option<(u64, Response)> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let fingerprint = u64::from_str_radix(v.get("f")?.as_str()?, 16).ok()?;
+    let status = u16::try_from(v.get("s")?.as_u64()?).ok().filter(|s| (100..600).contains(s))?;
+    let mut headers = Vec::new();
+    for h in v.get("h")?.as_array()? {
+        let (k, value) = (h.get(0)?.as_str()?, h.get(1)?.as_str()?);
+        // Written by this code, read back with the same care as any header.
+        if k.is_empty() || crate::http::bad_in_name(k) || crate::http::breaks_line(value) {
+            return None;
+        }
+        headers.push((HeaderText::Owned(k.to_string()), HeaderText::Owned(value.to_string())));
+    }
+    let body = crate::secure::b64url_decode(v.get("b")?.as_str()?)?;
+    Some((fingerprint, Response { status, headers, body: Body::Bytes(body) }))
+}
+
+/// The same decisions as in memory, taken in the store: the key is claimed
+/// in one step (`set` only when absent), so that of two servers that get
+/// the same request at once, one runs it.
+fn check_shared(number: u64, slot: Slot, fingerprint: u64, ttl: Duration) -> Check {
+    let key = format!("facile:idempotency:{number}:{:016x}:{}", slot.1, slot.2);
+    let unavailable = |e: String| {
+        eprintln!("facile: mw.idempotency: {e}");
+        let mut r = refusal(
+            503,
+            "the idempotency store does not answer: retry shortly",
+            "le stockage des clés d'idempotence ne répond pas : réessayez dans un instant",
+        );
+        r.set_header("retry-after", "1");
+        Check::Answer(r)
+    };
+    // An answer may expire between the two questions: asked once more then.
+    for _ in 0..2 {
+        match crate::kv::set_if_absent(&key, RUNNING, Some(STALE.as_millis() as u64)) {
+            Ok(true) => return Check::Run(Pending { slot, fingerprint, ttl, shared: Some(key) }),
+            Ok(false) => {}
+            Err(e) => return unavailable(e),
+        }
+        match crate::kv::get(&key) {
+            Ok(Some(value)) if value == RUNNING => return Check::Answer(in_progress()),
+            Ok(Some(value)) => {
+                return match read_stored(&value) {
+                    Some((first, _)) if first != fingerprint => Check::Answer(refusal(
+                        422,
+                        "this idempotency key was already used for a different request",
+                        "cette clé d'idempotence a déjà servi pour une autre requête",
+                    )),
+                    Some((_, mut r)) => {
+                        r.set_header("idempotent-replayed", "true");
+                        Check::Answer(r)
+                    }
+                    // Not an answer this code wrote: the request runs, and its answer takes the place.
+                    None => Check::Run(Pending { slot, fingerprint, ttl, shared: Some(key) }),
+                };
+            }
+            Ok(None) => {}
+            Err(e) => return unavailable(e),
+        }
+    }
+    Check::Answer(in_progress())
+}
+
+fn settle_shared(key: &str, fingerprint: u64, ttl: Duration, resp: Option<&Response>) {
+    let done = match resp.filter(|r| storable(r.status) && r.body.len() <= MAX_BODY) {
+        Some(resp) => crate::kv::set_for(key, &stored(fingerprint, resp), (ttl.as_millis() as u64).max(1)),
+        // Not an answer to keep: the key is free again.
+        None => crate::kv::delete(key).map(|_| ()),
+    };
+    if let Err(e) = done {
+        eprintln!("facile: mw.idempotency: {e}");
+    }
 }
 
 /// Whether a response of this status is an answer to keep: not one the
@@ -181,6 +283,9 @@ fn storable(status: u16) -> bool {
 /// The response to a request let through (`None`: it never came): kept
 /// for the next requests with its key, or the key is free again.
 pub fn settle(p: Pending, resp: Option<&Response>) {
+    if let Some(key) = &p.shared {
+        return settle_shared(key, p.fingerprint, p.ttl, resp);
+    }
     let mut store = store();
     store.entries.remove(&p.slot);
     let Some(resp) = resp.filter(|r| storable(r.status) && r.body.len() <= MAX_BODY) else { return };
@@ -203,7 +308,7 @@ mod tests {
     use crate::testing::request;
 
     fn run(id: usize, ttl: u64, req: &Request) -> Result<Pending, Response> {
-        match check(id, Duration::from_secs(ttl), req).expect("a request with a key") {
+        match check(id, Duration::from_secs(ttl), None, req).expect("a request with a key") {
             Check::Run(p) => Ok(p),
             Check::Answer(r) => Err(r),
         }
@@ -215,10 +320,10 @@ mod tests {
 
     #[test]
     fn only_requests_that_write_and_carry_a_key() {
-        assert!(check(7001, Duration::from_secs(60), &request("POST", "/pay", &[], "{}")).is_none());
-        assert!(check(7001, Duration::from_secs(60), &request("GET", "/pay", &[("idempotency-key", "k")], "")).is_none());
-        assert!(check(7001, Duration::from_secs(60), &request("PUT", "/pay", &[("idempotency-key", "k")], "")).is_none());
-        assert!(check(7001, Duration::from_secs(60), &request("PATCH", "/pay", &[("idempotency-key", "k")], "")).is_some());
+        assert!(check(7001, Duration::from_secs(60), None, &request("POST", "/pay", &[], "{}")).is_none());
+        assert!(check(7001, Duration::from_secs(60), None, &request("GET", "/pay", &[("idempotency-key", "k")], "")).is_none());
+        assert!(check(7001, Duration::from_secs(60), None, &request("PUT", "/pay", &[("idempotency-key", "k")], "")).is_none());
+        assert!(check(7001, Duration::from_secs(60), None, &request("PATCH", "/pay", &[("idempotency-key", "k")], "")).is_some());
         let bad = "x".repeat(256);
         for key in ["", "deux mots", "cl\u{e9}", bad.as_str()] {
             assert_eq!(run(7001, 60, &post(key, "")).err().map(|r| r.status), Some(400), "{key:?}");
@@ -269,7 +374,7 @@ mod tests {
         settle(run(7004, 60, &post("lost", "")).ok().unwrap(), None);
         settle(run(7004, 60, &post("lost", "")).ok().expect("free again"), None);
         // Kept for its time only.
-        let p = check(7004, Duration::ZERO, &post("short", "")).and_then(|c| match c {
+        let p = check(7004, Duration::ZERO, None, &post("short", "")).and_then(|c| match c {
             Check::Run(p) => Some(p),
             Check::Answer(_) => None,
         });

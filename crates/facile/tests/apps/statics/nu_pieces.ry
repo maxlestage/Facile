@@ -1,0 +1,6 @@
+# A path that comes from the request, kept inside a folder, without any
+# middleware in front of it.
+
+fn piece(req) = send_file(req.params.chemin {root: "prive"})
+
+app("Pièces") |> on_get("/pieces/*chemin" piece)

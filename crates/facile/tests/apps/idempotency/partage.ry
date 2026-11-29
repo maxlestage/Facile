@@ -1,0 +1,12 @@
+# `mw.idempotency({store: :kv})`: the answers are in the key-value store of
+# the application, shared by the servers that share its database.
+
+fn payer(req) = json({id: uuid()} 201) |> with_header("x-caisse" "1")
+fn echoue(req) = problem(503 "plus tard")
+fn image(req) = send_file("octets.bin")
+
+app("Paiements partagés")
+  |> on_post("/payer" payer)
+  |> on_post("/echoue" echoue)
+  |> on_post("/image" image)
+  |> middleware(mw.idempotency({store: :kv ttl: 2}))

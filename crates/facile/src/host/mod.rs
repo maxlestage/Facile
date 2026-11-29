@@ -31,6 +31,7 @@ pub fn install(it: &mut Interp) {
     auth::install(it);
     facile_core::util::define(it, page::PAGE);
     facile_core::util::namespace(it, "mw", mw::MW);
+    facile_core::util::define(it, mw::FUNCTIONS);
     crate::orm::host::install(it);
     store::install(it);
     ws::install(it);

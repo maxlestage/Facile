@@ -1,14 +1,17 @@
 //! The middlewares of `mw`, run by the engine.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::Write as _;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use facile_core::util::{field, name_of};
 use rythme::value::Value;
 
+use crate::guards::{self, Hosts, IpSet, Signature};
 use crate::http::{IpSource, Request, Response};
 use crate::idempotency;
 
@@ -25,7 +28,7 @@ enum Kind {
         max_age: i64,
     },
     RateLimit {
-        per_minute: u32,
+        limit: Limit,
         id: usize,
     },
     BasicAuth {
@@ -42,7 +45,7 @@ enum Kind {
         headers: bool,
     },
     BlockBots,
-    Csrf,
+    Csrf(Rc<CsrfRules>),
     /// Bodies must say they are JSON (or, without `json_only`, a form).
     ContentType {
         json_only: bool,
@@ -54,7 +57,29 @@ enum Kind {
     Idempotency {
         id: usize,
         ttl: Duration,
+        /// The answers are kept in the key-value store of the application
+        /// (`{store: :kv}`), under this number: the same on every instance.
+        shared: Option<u64>,
     },
+    /// `mw.ip_filter`: the addresses let in, and those kept out.
+    IpFilter {
+        allow: Rc<IpSet>,
+        deny: Rc<IpSet>,
+    },
+    /// `mw.host_filter`: the names a request may be addressed to.
+    HostFilter(Rc<Hosts>),
+    /// `mw.api_key`: the keys, and where a request carries its own.
+    ApiKey {
+        keys: Rc<Vec<Vec<u8>>>,
+        header: Rc<str>,
+        query: Option<Rc<str>>,
+    },
+    /// `mw.maintenance`: 503 for everyone, but these addresses and paths.
+    Maintenance(Rc<Maintenance>),
+    /// `mw.signature`: the body is signed by who sent it.
+    Signature(Rc<Signature>),
+    /// `mw.etag`: an `ETag` for the responses of the handlers.
+    Etag,
     /// Cookies are `SameSite=Strict` unless they say otherwise.
     StrictCookies,
     Logger,
@@ -76,7 +101,13 @@ impl Kind {
             Kind::Https => "https",
             Kind::Waf { .. } => "waf",
             Kind::BlockBots => "block_bots",
-            Kind::Csrf => "csrf",
+            Kind::Csrf(_) => "csrf",
+            Kind::IpFilter { .. } => "ip_filter",
+            Kind::HostFilter(_) => "host_filter",
+            Kind::ApiKey { .. } => "api_key",
+            Kind::Maintenance(_) => "maintenance",
+            Kind::Signature(_) => "signature",
+            Kind::Etag => "etag",
             Kind::ContentType { .. } => "content_type",
             Kind::AutoBan { .. } => "auto_ban",
             Kind::Idempotency { .. } => "idempotency",
@@ -89,6 +120,70 @@ impl Kind {
     }
 }
 
+/// How many requests an address may send.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Limit {
+    /// This many in each minute, counted from the first one.
+    PerMinute(u32),
+    /// One every `interval`, and `burst` at once after a pause.
+    Bucket { interval: Duration, burst: u32 },
+}
+
+/// What `mw.csrf` lets through besides the requests of the site itself.
+#[derive(Default)]
+struct CsrfRules {
+    /// The origins of other sites allowed to write (`https://app.example.com`), in lowercase.
+    trusted: Vec<String>,
+    /// The paths (and what is below them) that are not checked.
+    exempt: Vec<String>,
+}
+
+/// What `mw.maintenance` says, and who it still lets in.
+struct Maintenance {
+    allow: IpSet,
+    exempt: Vec<String>,
+    retry_after: u64,
+    message: Option<String>,
+}
+
+/// How a shield answers the requests it refuses (`{error_format: :problem}`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Format {
+    /// `{"error": "..."}`, as the rest of Facile answers.
+    #[default]
+    Json,
+    /// `application/problem+json` (RFC 9457), with `code` and `request_id`.
+    Problem,
+    /// A line of text.
+    Text,
+    /// The status alone.
+    Empty,
+}
+
+/// What a shield does with what its protections find (`mw.shield({...})`).
+#[derive(Default)]
+struct Report {
+    /// A line is printed for each refusal (`{log: true}`).
+    log: bool,
+    format: Format,
+    /// The function called for each refusal (`{on_event: fn(event)}`).
+    on_event: Option<Value>,
+}
+
+/// A refusal told to the application (`mw.shield({on_event: fn(event)})`).
+pub struct Event {
+    /// The protection, by the name `without` gives it.
+    pub guard: &'static str,
+    pub code: &'static str,
+    pub status: u16,
+    /// False when the protection only watches (`{monitor: ...}`): the request went on.
+    pub enforced: bool,
+    pub ip: String,
+    pub request_id: Option<String>,
+    /// The function to call with it.
+    pub callback: Value,
+}
+
 #[derive(Clone)]
 struct Native {
     kind: Kind,
@@ -96,8 +191,10 @@ struct Native {
     scope: String,
     /// The one route it was given to, by its number in the router.
     route: Option<usize>,
-    /// Whether a line is printed when it refuses a request (`mw.shield({log: true})`).
-    log: bool,
+    /// The shield it is part of: how its refusals are answered and told.
+    report: Option<Rc<Report>>,
+    /// It only watches: what it would refuse is counted and told, and goes on.
+    monitor: bool,
 }
 
 impl Native {
@@ -116,7 +213,7 @@ impl Native {
 
 /// Whether `path` is `prefix` or below it: `/admin` holds `/admin` and
 /// `/admin/users`, not `/administrators`.
-fn under(path: &str, prefix: &str) -> bool {
+pub(crate) fn under(path: &str, prefix: &str) -> bool {
     path.starts_with(prefix) && matches!(path.as_bytes().get(prefix.len()), None | Some(b'/'))
 }
 
@@ -145,10 +242,16 @@ pub struct Natives {
     pub after: bool,
     /// Whether cookies are `SameSite=Strict` by default (the strict shield).
     pub strict_cookies: bool,
+    /// Whether the responses of the handlers get an `ETag` (`mw.etag`).
+    pub etag: bool,
     /// Where the client's address is read.
     pub ip: IpSource,
     /// The request `mw.idempotency` let through, until its response is known.
     pending: RefCell<Option<idempotency::Pending>>,
+    /// The id given to the request being answered, when a refusal or an
+    /// event told it before the response was written: the response carries
+    /// the same one.
+    issued: Cell<Option<[u8; 16]>>,
 }
 
 /// The Content-Security-Policy one of the middlewares writes
@@ -210,7 +313,7 @@ fn security_headers(csp: &str, level: Level, production: bool) -> Vec<u8> {
     header_line(&mut out, "x-content-type-options", "nosniff");
     header_line(&mut out, "x-frame-options", if strict { "DENY" } else { "SAMEORIGIN" });
     header_line(&mut out, "referrer-policy", if strict { "no-referrer" } else { "strict-origin-when-cross-origin" });
-    header_line(&mut out, "permissions-policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()");
+    header_line(&mut out, "permissions-policy", "camera=(), microphone=(), geolocation=()");
     header_line(&mut out, "cross-origin-opener-policy", "same-origin");
     match level {
         Level::Recommended => {}
@@ -237,13 +340,70 @@ impl Ids {
     }
 }
 
-/// The protections of `mw.shield(options)`, in the order they run.
-fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
+/// The addresses and paths of an option: a text, or a list of texts.
+fn texts(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::List(l)) => l.iter().map(|x| name_of(x).unwrap_or_else(|| x.display())).collect(),
+        Some(Value::Unit) | None => Vec::new(),
+        Some(one) => vec![name_of(one).unwrap_or_else(|| one.display())],
+    }
+}
+
+/// A path as a prefix: without its last `/`.
+fn prefix_of(path: &str) -> String {
+    match path.trim_end_matches('/') {
+        "" => "/".to_string(),
+        p => p.to_string(),
+    }
+}
+
+/// Whether one of the prefixes holds the path.
+fn exempted(path: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|p| p == "/" || under(path, p))
+}
+
+/// `{trusted_origins: [...] exempt: [...]}` as the rules of the cross-site check.
+fn csrf_rules(options: Option<&Value>) -> Rc<CsrfRules> {
+    let Some(options) = options else { return Rc::new(CsrfRules::default()) };
+    Rc::new(CsrfRules {
+        trusted: texts(field(options, "trusted_origins")).iter().map(|o| o.trim_end_matches('/').to_ascii_lowercase()).collect(),
+        exempt: texts(field(options, "exempt")).iter().map(|p| prefix_of(p)).collect(),
+    })
+}
+
+/// `600` (a minute, counted from the first request) or `{per_second: 20 burst: 100}`.
+fn limit_of(v: Option<&Value>) -> Option<Limit> {
+    let positive = |x: Option<&Value>| match x {
+        Some(Value::Int(n)) if *n > 0 => Some((*n).min(u32::MAX as i64) as u32),
+        _ => None,
+    };
+    match v? {
+        Value::Int(n) if *n > 0 => Some(Limit::PerMinute((*n).min(u32::MAX as i64) as u32)),
+        r @ Value::Record(_) => {
+            let (rate, period) = match (positive(field(r, "per_second")), positive(field(r, "per_minute"))) {
+                (Some(n), _) => (n, Duration::from_secs(1)),
+                (None, Some(n)) => (n, Duration::from_secs(60)),
+                (None, None) => return None,
+            };
+            Some(Limit::Bucket { interval: period / rate, burst: positive(field(r, "burst")).unwrap_or(rate) })
+        }
+        _ => None,
+    }
+}
+
+/// The protections of `mw.shield(options)`, in the order they run, each
+/// with whether it only watches (`{monitor: true}`, `{monitor: [:waf]}`).
+fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<(Kind, bool)> {
     let opt = |k: &str| field(options, k);
     let preset = opt("preset").and_then(name_of).unwrap_or_default();
     let without: Vec<String> = match opt("without") {
         Some(Value::List(l)) => l.iter().filter_map(name_of).collect(),
         _ => Vec::new(),
+    };
+    let (watch_all, watched): (bool, Vec<String>) = match opt("monitor") {
+        Some(Value::Bool(b)) => (*b, Vec::new()),
+        Some(Value::List(l)) => (false, l.iter().filter_map(name_of).collect()),
+        _ => (false, Vec::new()),
     };
     let int = |k: &str| match opt(k) {
         Some(Value::Int(n)) if *n > 0 => Some(*n),
@@ -255,7 +415,7 @@ fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
         _ => (Level::Recommended, DEFAULT_CSP, 300, None),
     };
     let csp = opt("csp").map(|c| c.display()).unwrap_or_else(|| default_csp.into());
-    let per_minute = int("rate_limit").map_or(per_minute, |n| n.clamp(1, u32::MAX as i64) as u32);
+    let limit = limit_of(opt("rate_limit")).unwrap_or(Limit::PerMinute(per_minute));
     let body = int("body_limit").map(|n| n as usize).or(body);
     let keep = |name: &str| !without.iter().any(|w| w == name);
     let mut kinds = Vec::new();
@@ -266,7 +426,7 @@ fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
         kinds.push(Kind::Https);
     }
     if keep("waf") {
-        kinds.push(Kind::Waf { headers: level == Level::Strict });
+        kinds.push(Kind::Waf { headers: true });
     }
     if keep("block_bots") {
         kinds.push(Kind::BlockBots);
@@ -275,10 +435,10 @@ fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
         kinds.push(Kind::Headers(security_headers(&csp, level, production)));
     }
     if level != Level::Api && keep("csrf") {
-        kinds.push(Kind::Csrf);
+        kinds.push(Kind::Csrf(csrf_rules(opt("csrf"))));
     }
     if keep("rate_limit") {
-        kinds.push(Kind::RateLimit { per_minute, id: ids.take() });
+        kinds.push(Kind::RateLimit { limit, id: ids.take() });
     }
     if let (Some(max), true) = (body, keep("body_limit")) {
         kinds.push(Kind::BodyLimit(max));
@@ -296,7 +456,17 @@ fn shield(options: &Value, production: bool, ids: &mut Ids) -> Vec<Kind> {
         kinds.push(Kind::RequestId);
     }
     kinds
+        .into_iter()
+        .map(|k| {
+            // What only watches is what could refuse; a redirection to HTTPS is no refusal.
+            let watches = (watch_all || watched.iter().any(|w| w == k.name())) && MONITORED.contains(&k.name());
+            (k, watches)
+        })
+        .collect()
 }
+
+/// The protections of the shield that can only watch (`{monitor: [...]}`).
+pub const MONITORED: [&str; 7] = ["waf", "block_bots", "csrf", "rate_limit", "body_limit", "content_type", "auto_ban"];
 
 impl Natives {
     /// The middlewares of the application (`values`) and those given to
@@ -312,8 +482,7 @@ impl Natives {
             let kind = field(v, "native").and_then(name_of).unwrap_or_default();
             let options = field(v, "options").cloned().unwrap_or(Value::Unit);
             let opt = |k: &str| field(&options, k).cloned();
-            let log = kind == "shield" && matches!(opt("log"), Some(Value::Bool(true)));
-            let mut push = |k: Kind| list.push(Native { kind: k, scope: scope.clone(), route, log });
+            let mut push = |k: Kind| list.push(Native { kind: k, scope: scope.clone(), route, report: None, monitor: false });
             match kind.as_str() {
                 "security_headers" => {
                     let csp = opt("csp").map(|c| c.display()).unwrap_or_else(|| DEFAULT_CSP.into());
@@ -336,12 +505,9 @@ impl Natives {
                     })
                 }
                 "rate_limit" => {
-                    let n = match field(v, "per_minute") {
-                        Some(Value::Int(n)) => (*n).clamp(1, u32::MAX as i64) as u32,
-                        _ => 60,
-                    };
+                    let limit = limit_of(field(v, "limit")).unwrap_or(Limit::PerMinute(60));
                     let id = ids.take();
-                    push(Kind::RateLimit { per_minute: n, id })
+                    push(Kind::RateLimit { limit, id })
                 }
                 "basic_auth" => {
                     let user = field(v, "user").map(|x| x.display()).unwrap_or_default();
@@ -366,24 +532,67 @@ impl Natives {
                     push(Kind::Headers(lines))
                 }
                 "https" => push(Kind::Https),
-                "waf" => push(Kind::Waf { headers: false }),
+                "waf" => push(Kind::Waf { headers: !matches!(opt("headers"), Some(Value::Bool(false))) }),
                 "block_bots" => push(Kind::BlockBots),
-                "csrf" => push(Kind::Csrf),
+                "csrf" => push(Kind::Csrf(csrf_rules(Some(&options)))),
                 "logger" => push(Kind::Logger),
                 "compress" => push(Kind::Compress),
                 "request_id" => push(Kind::RequestId),
                 "timing" => push(Kind::Timing),
+                "etag" => push(Kind::Etag),
                 "idempotency" => {
                     let ttl = match opt("ttl") {
                         Some(Value::Int(n)) if n > 0 => n as u64,
                         _ => idempotency::DEFAULT_TTL,
                     };
                     let id = ids.take();
-                    push(Kind::Idempotency { id, ttl: Duration::from_secs(ttl) })
+                    // In the store, the middleware is known by its place in the
+                    // application: the same on every instance, wherever it is installed.
+                    let shared = (opt("store").as_ref().and_then(name_of).as_deref() == Some("kv")).then_some(ids.next);
+                    push(Kind::Idempotency { id, ttl: Duration::from_secs(ttl), shared })
+                }
+                "ip_filter" => {
+                    let set = |k: &str| Rc::new(IpSet::parse(&texts(field(&options, k))).unwrap_or_default());
+                    push(Kind::IpFilter { allow: set("allow"), deny: set("deny") })
+                }
+                "host_filter" => {
+                    let names = texts(field(v, "hosts"));
+                    let localhost = names.iter().any(|n| n == "localhost");
+                    push(Kind::HostFilter(Rc::new(Hosts::parse(&names, localhost).unwrap_or_default())))
+                }
+                "api_key" => {
+                    let keys = texts(field(v, "keys")).into_iter().map(String::into_bytes).collect();
+                    let header = opt("header").map_or_else(|| "x-api-key".to_string(), |h| h.display().to_ascii_lowercase());
+                    push(Kind::ApiKey { keys: Rc::new(keys), header: header.into(), query: opt("query").map(|q| q.display().into()) })
+                }
+                // Decided when the application is loaded: off, it is not in the list at all.
+                "maintenance" if matches!(field(v, "on"), Some(Value::Bool(true))) => push(Kind::Maintenance(Rc::new(Maintenance {
+                    allow: IpSet::parse(&texts(field(&options, "allow"))).unwrap_or_default(),
+                    exempt: texts(field(&options, "exempt")).iter().map(|p| prefix_of(p)).collect(),
+                    retry_after: match opt("retry_after") {
+                        Some(Value::Int(n)) if n > 0 => n as u64,
+                        _ => 300,
+                    },
+                    message: opt("message").map(|m| m.display()),
+                }))),
+                "signature" => {
+                    if let Some(s) = signature_of(v, &options) {
+                        push(Kind::Signature(Rc::new(s)))
+                    }
                 }
                 "shield" => {
-                    for k in shield(&options, production, &mut ids) {
-                        push(k);
+                    let report = Rc::new(Report {
+                        log: matches!(opt("log"), Some(Value::Bool(true))),
+                        format: match opt("error_format").as_ref().and_then(name_of).as_deref() {
+                            Some("problem") => Format::Problem,
+                            Some("text") => Format::Text,
+                            Some("empty") => Format::Empty,
+                            _ => Format::Json,
+                        },
+                        on_event: opt("on_event").filter(|f| f.is_callable()),
+                    });
+                    for (kind, monitor) in shield(&options, production, &mut ids) {
+                        list.push(Native { kind, scope: scope.clone(), route, report: Some(report.clone()), monitor });
                     }
                 }
                 _ => {}
@@ -398,6 +607,7 @@ impl Natives {
                 Kind::Logger => n.logger = true,
                 Kind::RequestId => n.request_id = true,
                 Kind::Timing => n.timing = true,
+                Kind::Etag => n.etag = true,
                 Kind::StrictCookies => n.strict_cookies = true,
                 Kind::Headers(lines) => {
                     let policy = split_policy(lines);
@@ -424,6 +634,13 @@ impl Natives {
         n
     }
 
+    /// Whether a middleware writes a Content-Security-Policy on the
+    /// responses of this path: a file that names sources for its policy
+    /// (a static HTML page with a script of its own) then gets them in it.
+    pub fn has_policy(&self) -> bool {
+        !self.policies.is_empty()
+    }
+
     /// Headers for every response of every path.
     pub fn static_headers(&self) -> &[u8] {
         &self.static_headers
@@ -432,28 +649,33 @@ impl Natives {
     /// Looks at a request before anything else: an answer when it is refused
     /// (or when it is a CORS preflight). `route` is the route found for the
     /// request, when middlewares were given to routes; a line is written to
-    /// `log` for a refusal the application asked to see.
-    pub fn before(&self, req: &Request, route: Option<usize>, production: bool, log: &mut Vec<u8>) -> Option<Response> {
+    /// `log` for a refusal the application asked to see, and an event is
+    /// added to `events` for each one it asked to be told.
+    pub fn before(
+        &self,
+        req: &Request,
+        route: Option<usize>,
+        production: bool,
+        log: &mut Vec<u8>,
+        events: &mut Vec<Event>,
+    ) -> Option<Response> {
         let path = req.path();
-        // The automatic bans that count the refusals below them.
-        let mut ban = None;
+        // The automatic bans that count the refusals below them, and whether they only watch.
+        let mut ban: Option<(usize, bool)> = None;
         let mut idempotent = None;
         for n in &self.list {
             if !n.applies(path, route) {
                 continue;
             }
-            let refused = match &n.kind {
+            let format = n.report.as_ref().map_or(Format::Json, |r| r.format);
+            let refused: Option<Refusal> = match &n.kind {
                 Kind::AutoBan { id } => {
                     let wait = req.with_client_ip(self.ip, |ip| banned(*id, ip));
-                    ban = ban.or(Some(*id));
-                    wait.map(|wait| {
-                        let mut r = Response::json(403, "{\"error\":\"too many refused requests: try again later\"}");
-                        r.set_header("retry-after", wait.to_string());
-                        r
-                    })
+                    ban = ban.or(Some((*id, n.monitor)));
+                    wait.map(|wait| BANNED.with("retry-after", wait.to_string()))
                 }
-                Kind::Waf { headers } => waf(req, *headers),
-                Kind::BlockBots => is_bot(req).then(|| Response::text(404, "Not Found")),
+                Kind::Waf { headers } => waf(req, *headers).then_some(Refusal::of(&WAF_BLOCKED)),
+                Kind::BlockBots => is_bot(req).then_some(Refusal::of(&BOT_BLOCKED)),
                 // A request that came over the server's own HTTPS is where it should be,
                 // whatever its headers say.
                 Kind::Https if production && !req.secure => {
@@ -465,16 +687,17 @@ impl Natives {
                     }
                     None
                 }
-                Kind::RateLimit { per_minute, id } => req.with_client_ip(self.ip, |ip| limited(*id, *per_minute, ip)).map(|wait| {
-                    let mut r = Response::json(429, "{\"error\":\"too many requests\"}");
-                    r.set_header("retry-after", wait.to_string());
-                    r
-                }),
-                Kind::BodyLimit(max) => (req.body.len() > *max).then(|| Response::json(413, "{\"error\":\"body too large\"}")),
+                Kind::RateLimit { limit, id } => req
+                    .with_client_ip(self.ip, |ip| match limit {
+                        Limit::PerMinute(n) => limited(*id, *n, ip),
+                        Limit::Bucket { interval, burst } => over_rate(*id, *interval, *burst, ip),
+                    })
+                    .map(|wait| RATE_LIMITED.with("retry-after", wait.to_string())),
+                Kind::BodyLimit(max) => (req.body.len() > *max).then_some(Refusal::of(&BODY_TOO_LARGE)),
                 Kind::ContentType { json_only } => {
                     let checked = matches!(req.method(), "POST" | "PUT" | "PATCH" | "DELETE") && !req.body.is_empty();
                     (checked && !body_type_allowed(req.header("content-type").unwrap_or(""), *json_only))
-                        .then(|| Response::json(415, "{\"error\":\"unsupported content type\"}"))
+                        .then_some(Refusal::of(&UNSUPPORTED_TYPE))
                 }
                 Kind::BasicAuth { expected, realm } => {
                     let ok = req
@@ -482,26 +705,52 @@ impl Natives {
                         .and_then(|h| h.strip_prefix("Basic ").or_else(|| h.strip_prefix("basic ")))
                         .and_then(|b| base64_decode(b.trim()))
                         .is_some_and(|got| constant_eq(&got, expected.as_bytes()));
-                    (!ok).then(|| {
-                        let mut r = Response::text(401, "Unauthorized");
-                        r.set_header("www-authenticate", format!("Basic realm=\"{realm}\", charset=\"UTF-8\""));
-                        r
-                    })
+                    (!ok).then(|| BASIC_REQUIRED.with("www-authenticate", format!("Basic realm=\"{realm}\", charset=\"UTF-8\"")))
                 }
                 Kind::Bearer { token } => {
                     let ok = req
                         .header("authorization")
                         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
                         .is_some_and(|t| constant_eq(t.trim().as_bytes(), token.as_bytes()));
-                    (!ok).then(|| {
-                        let mut r = Response::json(401, "{\"error\":\"unauthorized\"}");
-                        r.set_header("www-authenticate", "Bearer");
-                        r
-                    })
+                    (!ok).then(|| UNAUTHORIZED.with("www-authenticate", "Bearer".into()))
                 }
-                Kind::Csrf => (!matches!(req.method(), "GET" | "HEAD" | "OPTIONS") && cross_site(req))
-                    .then(|| Response::json(403, "{\"error\":\"cross-site request refused\"}")),
-                Kind::Cors { origins, methods, headers, credentials, max_age }
+                Kind::ApiKey { keys, header, query } => {
+                    let ok = match (req.header(header), query) {
+                        (Some(given), _) => guards::one_of(keys, given.trim().as_bytes()),
+                        (None, Some(name)) => {
+                            guards::query_value(req.query(), name).is_some_and(|given| guards::one_of(keys, given.as_bytes()))
+                        }
+                        (None, None) => false,
+                    };
+                    (!ok).then(|| API_KEY_REQUIRED.with("www-authenticate", format!("ApiKey header=\"{header}\"")))
+                }
+                Kind::Csrf(rules) => (!matches!(req.method(), "GET" | "HEAD" | "OPTIONS")
+                    && cross_site(req)
+                    && !exempted(path, &rules.exempt)
+                    && !trusted_origin(req, &rules.trusted))
+                .then_some(Refusal::of(&CSRF_REJECTED)),
+                Kind::IpFilter { allow, deny } => {
+                    // An address that is not known is no one's: only an empty list lets it in.
+                    let ok = match req.client_addr(self.ip) {
+                        Some(ip) => !deny.contains(ip) && (allow.is_empty() || allow.contains(ip)),
+                        None => allow.is_empty(),
+                    };
+                    (!ok).then_some(Refusal::of(&IP_BLOCKED))
+                }
+                Kind::HostFilter(hosts) => match req.header("host") {
+                    Some(host) if hosts.allows(host) => None,
+                    Some(_) => Some(Refusal::of(&INVALID_HOST)),
+                    None => Some(Refusal::of(&MISSING_HOST)),
+                },
+                Kind::Maintenance(m) => {
+                    let open = exempted(path, &m.exempt) || req.client_addr(self.ip).is_some_and(|ip| m.allow.contains(ip));
+                    if !open {
+                        return Some(maintenance_response(req, m));
+                    }
+                    None
+                }
+                Kind::Signature(s) => (!s.verify(req, crate::secure::now())).then_some(Refusal::of(&INVALID_SIGNATURE)),
+                Kind::Cors { origins, methods, headers, credentials: _, max_age }
                     if req.method() == "OPTIONS" && req.header("access-control-request-method").is_some() =>
                 {
                     let mut r = Response::empty(204);
@@ -514,38 +763,85 @@ impl Natives {
                     }
                     return Some(r);
                 }
-                Kind::Idempotency { id, ttl } => {
+                Kind::Idempotency { id, ttl, shared } => {
                     // After all the others: a request they refuse is not one that ran.
-                    idempotent = idempotent.or(Some((*id, *ttl)));
+                    idempotent = idempotent.or(Some((*id, *ttl, *shared)));
                     None
                 }
                 _ => None,
             };
-            if let Some(r) = refused {
-                if let (Some(id), false) = (ban, matches!(n.kind, Kind::AutoBan { .. })) {
+            let Some(refusal) = refused else { continue };
+            let enforced = !n.monitor;
+            let name = n.kind.name();
+            count(name, enforced);
+            // A refusal counts for the bans; what is only watched counts for a ban that only watches.
+            if let (Some((id, watching)), false) = (ban, matches!(n.kind, Kind::AutoBan { .. })) {
+                if enforced || watching {
                     req.with_client_ip(self.ip, |ip| strike(id, ip));
                 }
-                if n.log {
+            }
+            if let Some(report) = &n.report {
+                let status = refusal.kind.status;
+                if report.log {
                     req.with_client_ip(self.ip, |ip| {
-                        let _ =
-                            writeln!(log, "shield: {} refused {} {} ({}) from {ip}", n.kind.name(), req.method(), req.target(), r.status);
+                        let verb = if enforced { "refused" } else { "would refuse" };
+                        let _ = writeln!(log, "shield: {name} {verb} {} {} ({status}) from {ip}", req.method(), req.target());
                     });
                 }
-                return Some(r);
+                if let Some(callback) = &report.on_event {
+                    events.push(Event {
+                        guard: name,
+                        code: refusal.kind.code,
+                        status,
+                        enforced,
+                        ip: req.client_ip(self.ip),
+                        request_id: self.id_of(req),
+                        callback: callback.clone(),
+                    });
+                }
+            }
+            if enforced {
+                let id = if format == Format::Problem { self.id_of(req) } else { None };
+                return Some(refusal.response(format, id.as_deref()));
             }
         }
-        let (id, ttl) = idempotent?;
+        let (id, ttl, shared) = idempotent?;
         // A request let through before, whose response never came: forgotten.
         if let Some(stale) = self.pending.borrow_mut().take() {
             idempotency::settle(stale, None);
         }
-        match idempotency::check(id, ttl, req)? {
+        match idempotency::check(id, ttl, shared, req)? {
             idempotency::Check::Answer(r) => Some(r),
             idempotency::Check::Run(p) => {
                 *self.pending.borrow_mut() = Some(p);
                 None
             }
         }
+    }
+
+    /// The id of the request being answered, when responses carry one
+    /// (`mw.request_id`): the one received, or a new one, which the response
+    /// will carry too.
+    fn id_of(&self, req: &Request) -> Option<String> {
+        if !self.request_id {
+            return None;
+        }
+        if let Some(given) = given_request_id(req) {
+            return Some(given.to_string());
+        }
+        let id = self.issued.get().unwrap_or_else(|| {
+            let id = crate::runtime::new_id();
+            self.issued.set(Some(id));
+            id
+        });
+        Some(String::from_utf8_lossy(&id).into_owned())
+    }
+
+    /// The id a refusal or an event gave to the request being answered,
+    /// for the response to carry the same; taken once.
+    #[inline]
+    pub fn issued_id(&self) -> Option<[u8; 16]> {
+        self.issued.take()
     }
 
     /// Looks at the response of a handler (called when `after` is set):
@@ -635,6 +931,204 @@ impl Natives {
     }
 }
 
+/// The `X-Request-Id` a request came with, when it can be given back as it is.
+pub fn given_request_id(req: &Request) -> Option<&str> {
+    req.header("x-request-id")
+        .filter(|i| !i.is_empty() && i.len() <= 64 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+}
+
+// ----- refusals -------------------------------------------------------------
+
+/// A kind of refusal: its status, and its words in each format.
+struct RefusalKind {
+    status: u16,
+    /// What a program reads (`code` of the problem format, and of the events).
+    code: &'static str,
+    /// The `{"error": "..."}` of the default format.
+    error: &'static str,
+    /// The sentence of the problem and text formats: nothing that helps an attacker.
+    detail: &'static str,
+    /// In the default format, the body is a text, not JSON (the answers
+    /// that were so before the formats).
+    plain: Option<&'static str>,
+}
+
+const fn kind(status: u16, code: &'static str, error: &'static str, detail: &'static str) -> RefusalKind {
+    RefusalKind { status, code, error, detail, plain: None }
+}
+
+static WAF_BLOCKED: RefusalKind =
+    kind(403, "waf_blocked", "request refused by the firewall", "Request blocked by the web application firewall.");
+/// A robot is answered like a page that does not exist, in every format.
+static BOT_BLOCKED: RefusalKind =
+    RefusalKind { status: 404, code: "bot_blocked", error: "not found", detail: "Not found.", plain: Some("Not Found") };
+static CSRF_REJECTED: RefusalKind = kind(403, "csrf_rejected", "cross-site request refused", "Cross-site request rejected.");
+static RATE_LIMITED: RefusalKind = kind(429, "rate_limited", "too many requests", "Too many requests, slow down.");
+static BANNED: RefusalKind = kind(403, "banned", "too many refused requests: try again later", "Your address is temporarily banned.");
+static BODY_TOO_LARGE: RefusalKind = kind(413, "body_too_large", "body too large", "Request body too large.");
+static UNSUPPORTED_TYPE: RefusalKind = kind(415, "unsupported_media_type", "unsupported content type", "Unsupported Content-Type.");
+static BASIC_REQUIRED: RefusalKind = RefusalKind {
+    status: 401,
+    code: "unauthorized",
+    error: "unauthorized",
+    detail: "Authentication required.",
+    plain: Some("Unauthorized"),
+};
+static UNAUTHORIZED: RefusalKind = kind(401, "unauthorized", "unauthorized", "Authentication required.");
+static API_KEY_REQUIRED: RefusalKind = kind(401, "unauthorized", "unauthorized", "Authentication required.");
+static IP_BLOCKED: RefusalKind = kind(403, "ip_blocked", "access denied", "Access denied.");
+static INVALID_HOST: RefusalKind = kind(421, "invalid_host", "unknown host", "Unknown host.");
+static MISSING_HOST: RefusalKind = kind(400, "missing_host", "missing Host header", "Missing Host header.");
+static INVALID_SIGNATURE: RefusalKind = kind(401, "invalid_signature", "invalid webhook signature", "Invalid webhook signature.");
+
+/// A request refused: what kind, and the header that goes with it.
+struct Refusal {
+    kind: &'static RefusalKind,
+    header: Option<(&'static str, String)>,
+}
+
+impl RefusalKind {
+    fn with(&'static self, name: &'static str, value: String) -> Refusal {
+        Refusal { kind: self, header: Some((name, value)) }
+    }
+}
+
+impl Refusal {
+    fn of(kind: &'static RefusalKind) -> Refusal {
+        Refusal { kind, header: None }
+    }
+
+    /// The response, in the format of the shield (the default one elsewhere).
+    fn response(self, format: Format, request_id: Option<&str>) -> Response {
+        let k = self.kind;
+        let mut r = match format {
+            Format::Json => match k.plain {
+                Some(text) => Response::text(k.status, text),
+                None => Response::json(k.status, format!("{{\"error\":\"{}\"}}", k.error)),
+            },
+            Format::Problem => {
+                // The words are written here, in the code: nothing in them needs escaping.
+                let mut body = format!(
+                    "{{\"type\":\"about:blank\",\"title\":\"{}\",\"status\":{},\"code\":\"{}\",\"detail\":\"{}\"",
+                    crate::http::reason(k.status),
+                    k.status,
+                    if k.plain.is_some() && k.status == 404 { "not_found" } else { k.code },
+                    k.detail
+                );
+                if let Some(id) = request_id {
+                    body.push_str(",\"request_id\":\"");
+                    body.push_str(id);
+                    body.push('"');
+                }
+                body.push('}');
+                let mut r = Response::new(k.status, "application/problem+json", body);
+                r.set_header("cache-control", "no-store");
+                r
+            }
+            Format::Text => {
+                let mut r = Response::text(k.status, format!("{} {}: {}", k.status, crate::http::reason(k.status), k.detail));
+                r.set_header("cache-control", "no-store");
+                r
+            }
+            Format::Empty => {
+                let mut r = Response::empty(k.status);
+                r.set_header("cache-control", "no-store");
+                r
+            }
+        };
+        if let Some((name, value)) = self.header {
+            r.set_header(name, value);
+        }
+        r
+    }
+}
+
+/// What each middleware of `mw` refused, and what it would have refused
+/// while it only watched, since the server started: `metrics(app)` shows them.
+const COUNTED: [&str; 14] = [
+    "waf",
+    "block_bots",
+    "csrf",
+    "rate_limit",
+    "auto_ban",
+    "body_limit",
+    "content_type",
+    "basic_auth",
+    "bearer",
+    "api_key",
+    "ip_filter",
+    "host_filter",
+    "signature",
+    "maintenance",
+];
+
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static COUNTS: [[AtomicU64; 2]; COUNTED.len()] = [ZERO; COUNTED.len()];
+
+fn count(guard: &str, enforced: bool) {
+    if let Some(i) = COUNTED.iter().position(|g| *g == guard) {
+        COUNTS[i][usize::from(!enforced)].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// `(middleware, refused, watched)` for each one that found something.
+pub fn refusals() -> Vec<(&'static str, u64, u64)> {
+    COUNTED
+        .iter()
+        .zip(&COUNTS)
+        .map(|(g, c)| (*g, c[0].load(Ordering::Relaxed), c[1].load(Ordering::Relaxed)))
+        .filter(|(_, refused, watched)| refused + watched > 0)
+        .collect()
+}
+
+/// The answer of `mw.maintenance`: a page for a browser, JSON for a program.
+fn maintenance_response(req: &Request, m: &Maintenance) -> Response {
+    count("maintenance", true);
+    let wants_html = req.header("accept").is_some_and(|a| a.contains("text/html"));
+    let mut r = if wants_html {
+        Response::html(503, crate::assets::page_503(m.message.as_deref()))
+    } else {
+        let message = m.message.clone().unwrap_or_else(|| {
+            facile_core::util::tr("the site is down for maintenance: try again later", "le site est en maintenance : réessayez plus tard")
+        });
+        Response::json(503, facile_core::json::to_json_text(&facile_core::util::record(vec![("error", Value::text(&message))])))
+    };
+    r.set_header("retry-after", m.retry_after.to_string());
+    r.set_header("cache-control", "no-store");
+    r
+}
+
+/// `mw.signature(secret options)` as the check it asks for.
+fn signature_of(v: &Value, options: &Value) -> Option<Signature> {
+    let secret = field(v, "secret").map(|s| s.display())?;
+    let text = |k: &str| field(options, k).map(|x| name_of(x).unwrap_or_else(|| x.display()));
+    let mut s = match text("provider") {
+        Some(provider) => Signature::of_provider(&provider, secret.as_bytes())?,
+        None => Signature {
+            secret: secret.into_bytes(),
+            header: text("header")?.to_ascii_lowercase(),
+            prefix: String::new(),
+            encoding: guards::Encoding::Hex,
+            signed: guards::Signed::Body,
+            tolerance: 300,
+        },
+    };
+    if let Some(prefix) = text("prefix") {
+        s.prefix = prefix;
+    }
+    if text("encoding").as_deref() == Some("base64") {
+        s.encoding = guards::Encoding::Base64;
+    }
+    if let Some(header) = text("timestamp") {
+        s.signed = guards::Signed::Timed { header: header.to_ascii_lowercase() };
+    }
+    if let Some(Value::Int(n)) = field(options, "tolerance") {
+        s.tolerance = (*n).max(0) as u64;
+    }
+    Some(s)
+}
+
 /// Whether a body of this content type is one the shield lets in: JSON,
 /// and without `json_only` the forms browsers send.
 fn body_type_allowed(content_type: &str, json_only: bool) -> bool {
@@ -673,6 +1167,14 @@ pub(crate) fn cross_site(req: &Request) -> bool {
         (Some("null"), _) => true,
         _ => false,
     }
+}
+
+/// Whether the request says it comes from one of the origins allowed to
+/// write (`mw.csrf({trusted_origins: [...]})`). A browser writes `Origin`
+/// itself on every request that writes from another site: a page cannot
+/// choose it.
+fn trusted_origin(req: &Request, trusted: &[String]) -> bool {
+    !trusted.is_empty() && req.header("origin").is_some_and(|o| trusted.iter().any(|t| t.eq_ignore_ascii_case(o.trim_end_matches('/'))))
 }
 
 const WAF_PATTERNS: &[&str] = &[
@@ -826,6 +1328,7 @@ fn waf_refuses(target: &str) -> bool {
 const WAF_SKIPPED_HEADERS: &[&str] = &[
     "authorization",
     "proxy-authorization",
+    "x-api-key",
     "cookie",
     "accept",
     "accept-encoding",
@@ -841,10 +1344,9 @@ const WAF_SKIPPED_HEADERS: &[&str] = &[
 
 /// A web application firewall on the path and the query, and on the
 /// headers too with `headers` (Log4Shell came in a `User-Agent`).
-fn waf(req: &Request, headers: bool) -> Option<Response> {
-    let refused = waf_refuses(req.target())
-        || (headers && req.header_pairs().any(|(k, v)| !WAF_SKIPPED_HEADERS.iter().any(|s| k.eq_ignore_ascii_case(s)) && waf_refuses(v)));
-    refused.then(|| Response::json(403, "{\"error\":\"request refused by the firewall\"}"))
+fn waf(req: &Request, headers: bool) -> bool {
+    waf_refuses(req.target())
+        || (headers && req.header_pairs().any(|(k, v)| !WAF_SKIPPED_HEADERS.iter().any(|s| k.eq_ignore_ascii_case(s)) && waf_refuses(v)))
 }
 
 const BOT_PATHS: &[&str] = &[
@@ -1017,6 +1519,41 @@ fn limited(id: usize, per_minute: u32, ip: &str) -> Option<u64> {
         Some(60u64.saturating_sub(now.duration_since(start).as_secs()).max(1))
     } else {
         None
+    }
+}
+
+/// `Some(seconds to wait)` when this address sends faster than one request
+/// every `interval`, beyond the `burst` it may send at once (a token bucket,
+/// counted as the time at which the bucket will be full again).
+fn over_rate(id: usize, interval: Duration, burst: u32, ip: &str) -> Option<u64> {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in ip.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    let shard = &windows()[(h as usize) % SHARDS];
+    let mut map = shard.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    if map.len() > 100_000 {
+        // A bucket left alone for a minute is taken as full again.
+        map.retain(|_, (_, start)| now.duration_since(*start) < Duration::from_secs(60));
+    }
+    let room = interval * burst;
+    match map.get_mut(&(id, ip) as &dyn WindowKey) {
+        Some((_, full_at)) => {
+            // Each request moves the time the bucket is full by one interval.
+            let next = (*full_at).max(now) + interval;
+            let ahead = next.duration_since(now);
+            if ahead > room {
+                let wait = ahead - room;
+                return Some((wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1));
+            }
+            *full_at = next;
+            None
+        }
+        None => {
+            map.insert((id, ip.to_string()), (0, now + interval));
+            None
+        }
     }
 }
 
@@ -1215,8 +1752,8 @@ mod tests {
     fn firewall_refuses_what_it_refused() {
         for t in TARGETS {
             assert_eq!(waf_refuses(t), waf_before(t), "{t}");
-            assert_eq!(waf(&request(t, None), false).is_some(), waf_before(t), "{t}");
-            assert_eq!(waf(&request(t, None), true).is_some(), waf_before(t), "{t}");
+            assert_eq!(waf(&request(t, None), false), waf_before(t), "{t}");
+            assert_eq!(waf(&request(t, None), true), waf_before(t), "{t}");
         }
         assert!(waf_refuses("/?q=UNION%20SELECT"));
         assert!(waf_refuses("/?q=benchmar\u{212A}(1)"));

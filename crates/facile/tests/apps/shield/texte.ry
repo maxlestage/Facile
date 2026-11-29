@@ -1,0 +1,5 @@
+# Refusals as a line of text.
+
+fn ok(req) = "ok"
+
+app("Texte") |> on_get("/" ok) |> middleware(mw.shield({error_format: :text rate_limit: 2}))

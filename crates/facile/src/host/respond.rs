@@ -82,11 +82,81 @@ fn typed(status: u16, kind: usize, body: Value) -> Value {
     record_of(status, TYPED.with(|t| t[kind].clone()), body)
 }
 
+thread_local! {
+    /// The static file being served through the middlewares of the application.
+    static SERVED: std::cell::RefCell<Option<Rc<crate::statics::Asset>>> = const { std::cell::RefCell::new(None) };
+    /// The answer of Facile itself (404, 405) being given through them.
+    static GIVEN: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The `file` of the response that stands for the static file being
+/// served: no path of a real file holds a NUL.
+const SERVED_FILE: &str = "\0facile-asset";
+
+/// Says which static file the middlewares of the application are looking
+/// at (`None` once they are done).
+pub fn serving(asset: Option<Rc<crate::statics::Asset>>) {
+    SERVED.with(|s| *s.borrow_mut() = asset);
+}
+
+/// Whether what the middlewares returned is still the static file they were given.
+pub fn is_served_file(v: &Value) -> bool {
+    matches!(field(v, "file"), Some(Value::Text(f)) if &**f == SERVED_FILE)
+}
+
+/// What ends the chain of middlewares around a static file: its response,
+/// with its headers and without a copy of its content.
+fn serve_asset(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
+    let Some(asset) = SERVED.with(|s| s.borrow().clone()) else { return Ok(Value::Unit) };
+    let mut headers = vec![
+        ("content-type".to_string(), asset.content_type.to_string()),
+        ("etag".to_string(), asset.etag.clone()),
+        ("cache-control".to_string(), asset.cache_control.to_string()),
+    ];
+    if let Some(policy) = &asset.policy {
+        headers.push((crate::csp::ADD.to_string(), policy.to_string()));
+    }
+    let r = response_value(200, headers, "");
+    Ok(match &r {
+        Value::Record(rec) => util::with_field(rec, "file", Value::text(SERVED_FILE)),
+        _ => r,
+    })
+}
+
+pub static SERVE_ASSET: Builtin = host!("serve_asset", "serve_asset(req)", 1, 1, serve_asset, "", "");
+
+/// Says what Facile answers by itself to the request the middlewares of
+/// the application are looking at (`None` once they are done).
+pub fn giving(response: Option<Value>) {
+    GIVEN.with(|g| *g.borrow_mut() = response);
+}
+
+/// What ends the chain of middlewares around a path without a route.
+fn give(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
+    Ok(GIVEN.with(|g| g.borrow().clone()).unwrap_or(Value::Unit))
+}
+
+pub static GIVE: Builtin = host!("give", "give(req)", 1, 1, give, "", "");
+
+/// What `next(req)` gives a middleware: the response of the rest of the
+/// chain as a record `{status headers body}`. A response made from a file
+/// (`send_file`, a static file) keeps its file: its content is sent as it
+/// is, bytes that are not text included.
+pub fn as_seen(v: &Value) -> Value {
+    let seen = to_value(&from_value(v));
+    match (field(v, "file"), &seen) {
+        (Some(f), Value::Record(r)) => util::with_field(r, "file", f.clone()),
+        _ => seen,
+    }
+}
+
 /// A response as the record middlewares see (`next(req)` returns it).
 pub fn to_value(r: &Response) -> Value {
     // A text made by Rythme code is given back as it is, without a copy.
     let body = match &r.body {
         Body::Text(t) => Value::Text(t.clone()),
+        // The content of a static file stays where it is.
+        Body::Shared(_) => Value::text(""),
         b => Value::text(&String::from_utf8_lossy(b.as_slice())),
     };
     // Only the content type of JSON, HTML or text: the list made once.
@@ -224,6 +294,11 @@ pub fn error_response(status: u16, en: &str, fr: &str) -> Response {
 }
 
 fn file_response(status: u16, mut headers: Vec<(HeaderText, HeaderText)>, path: &str) -> Response {
+    if path == SERVED_FILE {
+        if let Some(asset) = SERVED.with(|s| s.borrow().clone()) {
+            return Response { status, headers, body: Body::Shared(asset.body.clone()) };
+        }
+    }
     match std::fs::read(crate::runtime::resolve(path)) {
         Ok(bytes) => {
             if !headers.iter().any(|(k, _)| k == "content-type") {
@@ -381,15 +456,30 @@ fn cookie_encode(v: &str) -> String {
 fn send_file(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     util::mark_impure();
     let path = text_arg(a, 0, "send_file", span)?;
-    if path.split(['/', '\\']).any(|p| p == "..") {
+    // In a folder (`{root: ...}`), the path may come from the request: what
+    // it must not reach is not an error of the application, but a file that is not there.
+    let rooted = matches!(a.get(1), Some(Value::Record(o)) if o.get("root").is_some());
+    if !rooted && path.split(['/', '\\']).any(|p| p == "..") {
         return Err(error("send_file", tr("a path with `..` is refused", "un chemin avec `..` est refusé"), span));
     }
     let mut headers = vec![("content-type".to_string(), crate::http::content_type(path).to_string())];
+    let mut root = None;
     match a.get(1) {
         None => {}
         Some(Value::Record(o)) => {
             for (k, v) in o.iter() {
                 match (&**k, v) {
+                    ("root", Value::Text(folder)) if !folder.is_empty() => root = Some(folder.to_string()),
+                    ("root", _) => {
+                        return Err(error(
+                            "send_file",
+                            tr(
+                                "`root` is the folder the path is looked for in, for a path that comes from the request: `send_file(req.params.path {root: \"uploads\"})`",
+                                "`root` est le dossier où le chemin est cherché, pour un chemin qui vient de la requête : `send_file(req.params.path {root: \"uploads\"})`",
+                            ),
+                            span,
+                        ))
+                    }
                     ("download", Value::Text(name)) if file_name(name) => headers.push(("content-disposition".into(), attachment(name))),
                     ("download", Value::Bool(true)) => headers.push(("content-disposition".into(), "attachment".into())),
                     ("download", Value::Bool(false)) => {}
@@ -406,7 +496,10 @@ fn send_file(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
                     _ => {
                         return Err(error(
                             "send_file",
-                            tr("the only option is `download`: `send_file(path {download: \"invoice.pdf\"})`", "la seule option est `download` : `send_file(chemin {download: \"facture.pdf\"})`"),
+                            tr(
+                                "the options are `download` (`send_file(path {download: \"invoice.pdf\"})`) and `root` (`send_file(req.params.path {root: \"uploads\"})`)",
+                                "les options sont `download` (`send_file(chemin {download: \"facture.pdf\"})`) et `root` (`send_file(req.params.path {root: \"uploads\"})`)",
+                            ),
                             span,
                         ))
                     }
@@ -424,9 +517,17 @@ fn send_file(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             ))
         }
     }
+    let file = match root {
+        None => path.to_string(),
+        // As a served folder does: no way out of it, no hidden file.
+        Some(folder) => match crate::statics::inside(&crate::runtime::resolve(&folder), path) {
+            Some(file) => file.to_string_lossy().into_owned(),
+            None => return Ok(to_value(&error_response(404, "file not found", "fichier introuvable"))),
+        },
+    };
     let mut r = response_value(200, headers, "");
     if let Value::Record(rec) = &r {
-        r = util::with_field(rec, "file", Value::text(path));
+        r = util::with_field(rec, "file", Value::text(&file));
     }
     Ok(r)
 }
@@ -540,8 +641,8 @@ pub static RESPOND: &[Builtin] =
             1,
             2,
             send_file,
-            "The content of a file, with its media type. `{download: \"invoice.pdf\"}` asks the browser to save it under that name.",
-            "Le contenu d'un fichier, avec son type. `{download: \"facture.pdf\"}` demande au navigateur de l'enregistrer sous ce nom."
+            "The content of a file, with its media type. `{download: \"invoice.pdf\"}` asks the browser to save it under that name. For a path that comes from the request, name the folder it must stay in: `send_file(req.params.path {root: \"uploads\"})` answers 404 to `..` and to hidden files (`.env`), as `assets` does.",
+            "Le contenu d'un fichier, avec son type. `{download: \"facture.pdf\"}` demande au navigateur de l'enregistrer sous ce nom. Pour un chemin qui vient de la requête, nommez le dossier où il doit rester : `send_file(req.params.path {root: \"uploads\"})` répond 404 à `..` et aux fichiers cachés (`.env`), comme `assets`."
         ),
         host!("no_content", "no_content()", 0, 0, no_content, "An empty response (204).", "Une réponse vide (204)."),
         host!(

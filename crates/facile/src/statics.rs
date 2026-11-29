@@ -18,6 +18,12 @@ pub struct Asset {
     pub etag: String,
     pub content_type: &'static str,
     pub cache_control: &'static str,
+    /// What the Content-Security-Policy must allow for this file: the hash
+    /// of each script an HTML file writes itself (`script-src 'sha256-...'`),
+    /// computed once for this version of the file.
+    pub policy: Option<Box<str>>,
+    /// The head of its response with that policy, written at its first request.
+    pub head: std::cell::OnceCell<Box<[u8]>>,
 }
 
 impl Asset {
@@ -26,9 +32,34 @@ impl Asset {
         let digest = Sha256::digest(&bytes);
         let etag = format!("\"{}\"", digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>());
         let gz = (compressible(ct) && bytes.len() > 1024).then(|| gzip(&bytes)).filter(|g| g.len() < bytes.len()).map(Rc::from);
-        Asset { body: Rc::from(bytes), gz, etag, content_type: ct, cache_control }
+        let policy = if ct.starts_with("text/html") { inline_policy(&bytes) } else { None };
+        Asset { body: Rc::from(bytes), gz, etag, content_type: ct, cache_control, policy, head: std::cell::OnceCell::new() }
     }
 }
+
+/// `script-src 'sha256-...' ...` for the scripts an HTML file writes itself.
+fn inline_policy(html: &[u8]) -> Option<Box<str>> {
+    let html = std::str::from_utf8(html).ok()?;
+    let mut sources = String::new();
+    for script in crate::csp::inline_scripts(html) {
+        let source = crate::csp::hash_source(script);
+        if !sources.contains(&source) {
+            sources.push(' ');
+            sources.push_str(&source);
+        }
+    }
+    (!sources.is_empty()).then(|| format!("script-src{sources}").into_boxed_str())
+}
+
+/// Whether a file or a folder is hidden: its name starts with a dot
+/// (`.env`, `.git`, `.htpasswd`). Such names are never served.
+fn hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+/// The one folder with a dot that a site serves: what certificate tools,
+/// `security.txt` and application links are looked for in.
+const WELL_KNOWN: &str = ".well-known";
 
 /// A folder served under a prefix.
 struct Mount {
@@ -71,6 +102,12 @@ impl Statics {
                 let Ok(entries) = std::fs::read_dir(&dir) else { continue };
                 for e in entries.flatten() {
                     let p = e.path();
+                    // Hidden files and folders are not read: nothing serves them.
+                    let name = e.file_name();
+                    let name = name.to_string_lossy();
+                    if hidden(&name) && !(name == WELL_KNOWN && dir == folder) {
+                        continue;
+                    }
                     if p.is_dir() {
                         stack.push(p);
                     } else if let Ok(rel) = p.strip_prefix(&folder) {
@@ -112,16 +149,29 @@ impl Statics {
     }
 }
 
-/// `folder/rest`, unless `rest` tries to leave the folder.
+/// `folder/rest`, unless `rest` tries to leave the folder or names a
+/// hidden file. `rest` is a part of a URL, decoded here.
 pub fn safe_join(folder: &Path, rest: &str) -> Option<PathBuf> {
-    let decoded = crate::http::percent_decode(rest);
+    inside(folder, &crate::http::percent_decode(rest))
+}
+
+/// The file `rest` of `folder`: `None` when it does not exist, when `rest`
+/// tries to leave the folder (`..`, an absolute path, a drive), or when one
+/// of its names is hidden (it starts with a dot: `.env`, `.git/config`) —
+/// but `.well-known/`, right in the folder, which sites are meant to serve.
+pub fn inside(folder: &Path, rest: &str) -> Option<PathBuf> {
     let mut p = folder.to_path_buf();
-    for part in decoded.split(['/', '\\']) {
+    let mut depth = 0;
+    for part in rest.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => return None,
             part if part.contains('\0') || part.contains(':') => return None,
-            part => p.push(part),
+            part if hidden(part) && !(part == WELL_KNOWN && depth == 0) => return None,
+            part => {
+                p.push(part);
+                depth += 1;
+            }
         }
     }
     p.is_file().then_some(p)
@@ -137,5 +187,69 @@ mod tests {
         assert!(!fingerprinted("site.css"));
         assert!(safe_join(Path::new("."), "../etc/passwd").is_none());
         assert!(safe_join(Path::new("."), "%2e%2e/x").is_none());
+    }
+
+    #[test]
+    fn hidden_files_are_not_served() {
+        let dir = std::env::temp_dir().join(format!("facile-statics-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, content) in [
+            ("a.txt", "a"),
+            (".env", "SECRET=1"),
+            (".git/config", "[core]"),
+            ("docs/.htpasswd", "ada:x"),
+            ("docs/page.html", "<p>ok</p>"),
+            (".well-known/security.txt", "Contact: mailto:a@example.com"),
+            (".well-known/.secret", "x"),
+            ("docs/.well-known/x.txt", "x"),
+        ] {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, content).unwrap();
+        }
+        let served = ["a.txt", "docs/page.html", ".well-known/security.txt"];
+        let refused = [
+            ".env",
+            ".git/config",
+            "docs/.htpasswd",
+            ".well-known/.secret",
+            "docs/.well-known/x.txt",
+            "%2eenv",
+            "docs/%2ehtpasswd",
+            "./.env",
+            "docs//.htpasswd",
+        ];
+        // While developing: each file is looked for when asked.
+        for path in served {
+            assert!(safe_join(&dir, path).is_some(), "{path}");
+        }
+        for path in refused {
+            assert!(safe_join(&dir, path).is_none(), "{path}");
+        }
+        for (dev, name) in [(true, "dev"), (false, "production")] {
+            let mut statics = Statics::new(dev);
+            statics.mount("/static", dir.clone());
+            for path in served {
+                assert!(statics.find(&format!("/static/{path}")).is_some(), "{name}: {path}");
+            }
+            for path in refused {
+                assert!(statics.find(&format!("/static/{path}")).is_none(), "{name}: {path}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_html_file_names_its_own_scripts() {
+        let page = Asset::new(
+            "page.html",
+            b"<script>let a = 1</script><script src=\"/a.js\"></script><script>let a = 1</script>".to_vec(),
+            "no-cache",
+        );
+        assert_eq!(page.policy.as_deref(), Some(format!("script-src {}", crate::csp::hash_source("let a = 1")).as_str()));
+        assert!(Asset::new("plain.html", b"<p>no script</p>".to_vec(), "no-cache").policy.is_none());
+        assert!(Asset::new("data.html", b"<script type=\"application/ld+json\">{}</script>".to_vec(), "no-cache").policy.is_none());
+        // Only HTML files: a script in a text is a text.
+        assert!(Asset::new("note.txt", b"<script>let a = 1</script>".to_vec(), "no-cache").policy.is_none());
     }
 }

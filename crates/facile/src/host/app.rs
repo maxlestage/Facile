@@ -63,7 +63,7 @@ const METHODS: [&str; 8] = ["get", "post", "put", "patch", "delete", "head", "op
 
 /// The middlewares of `mw` that are switches of the whole application:
 /// they cannot be given to one route.
-const WHOLE_APP: [&str; 5] = ["logger", "compress", "request_id", "timing", "shield"];
+const WHOLE_APP: [&str; 6] = ["logger", "compress", "request_id", "timing", "shield", "etag"];
 
 /// The middlewares given to one route (`on_get(app "/admin" page [only_admins])`):
 /// the functions written in Rythme, and those of `mw`.
@@ -202,6 +202,18 @@ fn mount(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         nr.set(Rc::from("middlewares"), Value::list(mws));
         let Value::Record(cur) = &out else { unreachable!() };
         out = push(cur, "routes", Value::Record(Rc::new(nr)));
+    }
+    // Its middlewares written in Rythme also guard what is below the prefix
+    // and is not a route: static files, paths without a route.
+    let below = |scope: &str| Value::text(&format!("{prefix}{scope}"));
+    let guards = sub_mws.iter().map(|m| util::record(vec![("scope", below("")), ("middleware", m.clone())]));
+    let nested = list_of(sub, "scoped").iter().filter_map(|g| match g {
+        Value::Record(gr) => Some(util::with_field(gr, "scope", below(&field(g, "scope").map(|s| s.display()).unwrap_or_default()))),
+        _ => None,
+    });
+    for g in guards.chain(nested).collect::<Vec<_>>() {
+        let Value::Record(cur) = &out else { unreachable!() };
+        out = push(cur, "scoped", g);
     }
     for n in list_of(sub, "natives") {
         let Value::Record(nr) = n else { continue };
@@ -479,14 +491,14 @@ pub static APP: &[Builtin] = &[
     host!("on_any", "on_any(app path handler middlewares)", 3, 4, on_any,
         "`route(app :any path handler)`: every method.", "`route(app :any chemin handler)` : toutes les méthodes."),
     host!("middleware", "middleware(app middleware)", 2, 2, middleware,
-        "The application with a middleware around every route: a function `fn(req next)`, or one of `mw`. For one route, give it to the route; for a group, to an application put under a prefix by `mount`.",
-        "L'application avec un middleware autour de chaque route : une fonction `fn(req next)`, ou l'un de `mw`. Pour une seule route, donnez-le à la route ; pour un groupe, à une application placée sous un préfixe par `mount`."),
+        "The application with a middleware around every request: a function `fn(req next)`, or one of `mw`. It sees the routes, the static files of `assets`, and the paths without a route (404, 405). For one route, give it to the route; for a group, to an application put under a prefix by `mount`.",
+        "L'application avec un middleware autour de chaque requête : une fonction `fn(req next)`, ou l'un de `mw`. Il voit les routes, les fichiers statiques d'`assets`, et les chemins sans route (404, 405). Pour une seule route, donnez-le à la route ; pour un groupe, à une application placée sous un préfixe par `mount`."),
     host!("mount", "mount(app prefix other_app)", 3, 3, mount,
         "The routes of another application under a prefix, with its middlewares: `mount(app \"/admin\" admin)`.",
         "Les routes d'une autre application sous un préfixe, avec ses middlewares : `mount(app \"/admin\" admin)`."),
     host!("assets", "assets(app prefix folder)", 3, 3, assets,
-        "Serves the files of a folder: `assets(app \"/static\" \"public\")`, with gzip, ETag and cache headers.",
-        "Sert les fichiers d'un dossier : `assets(app \"/static\" \"public\")`, avec gzip, ETag et en-têtes de cache."),
+        "Serves the files of a folder: `assets(app \"/static\" \"public\")`, with gzip, ETag and cache headers. Hidden files and folders (a name that starts with a dot: `.env`, `.git/`) are never served, but `.well-known/`; an HTML file gets a Content-Security-Policy that allows the scripts it writes itself.",
+        "Sert les fichiers d'un dossier : `assets(app \"/static\" \"public\")`, avec gzip, ETag et en-têtes de cache. Les fichiers et dossiers cachés (un nom qui commence par un point : `.env`, `.git/`) ne sont jamais servis, sauf `.well-known/` ; un fichier HTML reçoit une Content-Security-Policy qui permet les scripts qu'il écrit lui-même."),
     host!("models", "models(app models)", 2, 2, models,
         "The models whose tables the server creates or completes when it starts.",
         "Les modèles dont le serveur crée ou complète les tables au démarrage."),

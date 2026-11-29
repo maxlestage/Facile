@@ -292,7 +292,7 @@ fn reference() -> String {
         "",
     );
     section(&mut out, "Middlewares", &[&chain::NEXT], "");
-    section(&mut out, "mw", &all(mw::MW), "");
+    section(&mut out, "mw", &[all(mw::MW), all(mw::FUNCTIONS)].concat(), "");
     section(&mut out, "WebSocket", &[all(ws::ON_WS), vec![&ws::EVENT_JSON], all(ws::WS)].concat(), "");
     section(
         &mut out,

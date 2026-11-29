@@ -1,0 +1,5 @@
+# Refusals without a body, and without request ids.
+
+fn ok(req) = "ok"
+
+app("Muet") |> on_get("/" ok) |> on_post("/" ok) |> middleware(mw.shield({error_format: :empty without: [:request_id]}))

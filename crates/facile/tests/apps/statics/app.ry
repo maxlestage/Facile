@@ -1,0 +1,13 @@
+# A served folder behind the shield: hidden files, and HTML files with
+# scripts of their own.
+
+fn ok(req) = "ok"
+
+## A path that comes from the request, kept inside a folder.
+fn piece(req) = send_file(req.params.chemin {root: "prive"})
+
+app("Fichiers")
+  |> on_get("/" ok)
+  |> on_get("/pieces/*chemin" piece)
+  |> assets("/static" "public")
+  |> middleware(mw.shield({without: [:block_bots :rate_limit]}))

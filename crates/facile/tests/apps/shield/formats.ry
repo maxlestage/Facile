@@ -1,0 +1,27 @@
+# The shield with its other options: refusals as problem+json, the origins
+# and paths its cross-site check lets through, a limit per second with a
+# burst, and a function told of each refusal.
+
+fn ok(req) = "ok"
+
+## Keeps the last thing it is told of each address, for the test to read.
+fn note(event) = kv.set("event:{event.ip}" "{event.guard} {event.code} {event.status} {event.enforced} {event.method} {event.path} {event.request_id}")
+
+fn told(req) = match kv.get("event:{req.params.ip}")
+  Some(line) -> line
+  None -> "rien"
+end
+
+app("Formats")
+  |> on_get("/" ok)
+  |> on_post("/ecrire" ok)
+  |> on_post("/webhooks/paiement" ok)
+  |> on_post("/webhooksuite" ok)
+  |> on_get("/dit/:ip" told)
+  |> middleware(mw.shield({
+    error_format: :problem
+    csrf: {trusted_origins: ["https://app.exemple.fr"] exempt: ["/webhooks"]}
+    rate_limit: {per_second: 1 burst: 5}
+    on_event: note
+  }))
+  |> middleware(mw.cors(["https://app.exemple.fr" "https://autre.exemple.fr"]))

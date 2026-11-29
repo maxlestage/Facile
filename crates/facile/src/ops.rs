@@ -237,6 +237,19 @@ pub fn prometheus() -> String {
     let _ = writeln!(out, "facile_request_duration_seconds_bucket{{le=\"+Inf\"}} {total}");
     let _ = writeln!(out, "facile_request_duration_seconds_sum {}", sum(&|s| &s.micros) as f64 / 1e6);
     let _ = writeln!(out, "facile_request_duration_seconds_count {total}");
+    // What the middlewares of `mw` refused, and what they only watched (`mw.shield({monitor: ...})`).
+    let refusals = crate::natives::refusals();
+    if !refusals.is_empty() {
+        out.push_str("# HELP facile_refusals_total Requests refused by a middleware of mw, or only reported in monitor mode.\n# TYPE facile_refusals_total counter\n");
+        for (guard, refused, watched) in refusals {
+            if refused > 0 {
+                let _ = writeln!(out, "facile_refusals_total{{guard=\"{guard}\",mode=\"refused\"}} {refused}");
+            }
+            if watched > 0 {
+                let _ = writeln!(out, "facile_refusals_total{{guard=\"{guard}\",mode=\"monitored\"}} {watched}");
+            }
+        }
+    }
     out.push_str("# HELP facile_uptime_seconds Time since the server started.\n# TYPE facile_uptime_seconds gauge\n");
     let _ = writeln!(out, "facile_uptime_seconds {}", uptime_seconds());
     out

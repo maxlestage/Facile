@@ -49,7 +49,7 @@ fn next(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     // The frame of this middleware stays below while the rest runs: a
     // middleware that calls `next` twice runs the rest twice.
     let v = run(it, &mws, &handler, index, a[0].clone(), span)?;
-    Ok(respond::to_value(&respond::from_value(&v)))
+    Ok(respond::as_seen(&v))
 }
 
 pub static NEXT: Builtin = host!(
