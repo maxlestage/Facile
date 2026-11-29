@@ -373,7 +373,7 @@ fn save_upload(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         _ => return (SAVE_EFFECT.with(|f| *f))(it, a, span),
     };
     let path = text_arg(a, 1, "save", span)?;
-    if path.is_empty() || path.split(['/', '\\']).any(|p| p == "..") || path.contains('\0') {
+    if a.len() > 2 || path.is_empty() || path.split(['/', '\\']).any(|p| p == "..") || path.contains('\0') {
         return Err(error(
             "save",
             tr(
@@ -482,10 +482,10 @@ pub static BODIES: &[Builtin] = &[
         "save",
         "file.save(path)",
         2,
-        2,
+        3,
         save_upload,
-        "Writes a file of `req.multipart()` under a path of the application's folder (its folders are made): `Ok(path)` or `Err(message)`. Choose the name yourself (`\"uploads/{uuid()}.png\"`): the one the browser gave is the visitor's. (`save(key value)` stays the effect of islands.)",
-        "Écrit un fichier de `req.multipart()` sous un chemin du dossier de l'application (ses dossiers sont créés) : `Ok(chemin)` ou `Err(message)`. Choisissez le nom vous-même (`\"uploads/{uuid()}.png\"`) : celui donné par le navigateur est celui du visiteur. (`save(clé valeur)` reste l'effet des îlots.)"
+        "Writes a file of `req.multipart()` under a path of the application's folder (its folders are made): `Ok(path)` or `Err(message)`. Choose the name yourself (`\"uploads/{uuid()}.png\"`): the one the browser gave is the visitor's. (`save(key value options)` stays the effect of islands.)",
+        "Écrit un fichier de `req.multipart()` sous un chemin du dossier de l'application (ses dossiers sont créés) : `Ok(chemin)` ou `Err(message)`. Choisissez le nom vous-même (`\"uploads/{uuid()}.png\"`) : celui donné par le navigateur est celui du visiteur. (`save(clé valeur options)` reste l'effet des îlots.)"
     ),
 ];
 
