@@ -332,8 +332,10 @@ mod tests {
             // The counter ends with the window its first failure started.
             assert!(matches!(crate::kv::ttl(&keys[0]), Ok(Some(ms)) if ms > 50_000 && ms <= 60_000));
         }));
-        // What this process remembers is not what counts.
-        forget();
+        // What this process remembers is not what counts: another server is
+        // another scope (the memory of the process is not wiped, other
+        // tests count there at the same time).
+        let t = Throttle { scope: 99, ..t };
         on_a_connection(Box::new(move || {
             let wait = t.attempt(key, || panic!("not checked")).unwrap().unwrap_err();
             assert!((1..=60).contains(&wait), "{wait}");

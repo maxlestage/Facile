@@ -1220,8 +1220,10 @@ fn the_failures_are_counted_in_the_store_of_a_shared_database() {
         let keys = facile::kv::keys("").unwrap();
         assert!(matches!(facile::kv::ttl(&keys[0]), Ok(Some(ms)) if ms > 890_000 && ms <= 900_000));
     });
-    // Another server on that database, with nothing of the first one's memory.
-    facile::secure::throttle::forget();
+    // Another server on that database (a runtime loaded again: another scope in
+    // the memory of the process). What this process remembers is not wiped:
+    // the tests that count in memory run beside this one, and
+    // `the_instances_that_share_a_database_count_failures_together` shows two processes.
     with_folder("accounts", Some(format!("sqlite://{}", file.display())), move |rt| {
         let mut b = Browser::from("203.0.113.40");
         let a = log_in(&mut b, rt, &email, "long enough");
