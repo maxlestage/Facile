@@ -31,6 +31,7 @@ pub mod resource;
 pub mod sql;
 #[cfg(feature = "tls")]
 pub mod tls;
+pub mod words;
 
 use std::cell::RefCell;
 
@@ -160,6 +161,13 @@ pub trait Backend {
 
     /// Ends the transaction or the savepoint of this depth: kept with `commit`, undone otherwise.
     fn finish(&mut self, depth: usize, commit: bool) -> Result<(), String>;
+
+    /// Whether the database tells whole words itself when a condition is
+    /// `:matches` (the ones that run conditions on rows here do); the
+    /// others are helped by [`words`].
+    fn matches_words(&self) -> bool {
+        false
+    }
 
     /// Whether the database answers (for `health`).
     fn ping(&mut self) -> Result<(), String> {
@@ -336,25 +344,39 @@ fn columns_of(m: &Model, cols: &[String]) -> Vec<String> {
     cols.iter().map(|c| m.column_of(c).to_string()).collect()
 }
 
-pub fn select(m: &Model, q: &Query) -> Result<Vec<Row>, String> {
+/// Runs `plain` on the database, with the model and the query as it holds
+/// them; a query that has a `:matches` goes to `helped` on the databases
+/// that cannot tell whole words themselves.
+fn on<R>(
+    m: &Model,
+    q: &Query,
+    plain: impl FnOnce(&mut dyn Backend, &Model, &Query) -> Result<R, String>,
+    helped: impl FnOnce(&mut dyn Backend, &Model, &Query) -> Result<R, String>,
+) -> Result<R, String> {
+    let run = |db: &mut dyn Backend, m: &Model, q: &Query| {
+        if q.matches && !db.matches_words() {
+            helped(db, m, q)
+        } else {
+            plain(db, m, q)
+        }
+    };
     match &m.stored {
-        None => with_db(|db| db.select(m, q)),
+        None => with_db(|db| run(db, m, q)),
         Some(s) => {
             let q = q.renamed(m);
-            with_db(|db| db.select(s, &q))
+            with_db(|db| run(db, s, &q))
         }
     }
 }
 
+pub fn select(m: &Model, q: &Query) -> Result<Vec<Row>, String> {
+    on(m, q, |db, m, q| db.select(m, q), words::select)
+}
+
 /// `count`, `sum`, `avg`, `min` or `max` of a column (`*` for count).
 pub fn aggregate(m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
-    match &m.stored {
-        None => with_db(|db| db.aggregate(m, q, func, column)),
-        Some(s) => {
-            let q = q.renamed(m);
-            with_db(|db| db.aggregate(s, &q, func, m.column_of(column)))
-        }
-    }
+    let column = m.column_of(column);
+    on(m, q, |db, m, q| db.aggregate(m, q, func, column), |db, m, q| words::aggregate(db, m, q, func, column))
 }
 
 pub fn insert(m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
@@ -369,37 +391,32 @@ pub fn insert(m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, Strin
 
 /// Changes the rows of the query; returns how many.
 pub fn update(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
-    match &m.stored {
-        None => with_db(|db| db.update(m, q, cols, cells)),
-        Some(s) => {
-            let (q, cols) = (q.renamed(m), columns_of(m, cols));
-            with_db(|db| db.update(s, &q, &cols, cells))
-        }
-    }
+    adjust(m, q, cols, cells, &[])
 }
 
 /// Changes the rows of the query, adding numbers to some of their columns
 /// in one step (see [`Backend::adjust`]); how many rows.
 pub fn adjust(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
-    match &m.stored {
-        None => with_db(|db| db.adjust(m, q, cols, cells, adds)),
-        Some(s) => {
-            let (q, cols) = (q.renamed(m), columns_of(m, cols));
-            let adds: Vec<(String, Cell)> = adds.iter().map(|(c, by)| (m.column_of(c).to_string(), by.clone())).collect();
-            with_db(|db| db.adjust(s, &q, &cols, cells, &adds))
+    let cols = columns_of(m, cols);
+    let adds: Vec<(String, Cell)> = adds.iter().map(|(c, by)| (m.column_of(c).to_string(), by.clone())).collect();
+    let write = |db: &mut dyn Backend, m: &Model, q: &Query, cells: Vec<Cell>| {
+        if adds.is_empty() {
+            db.update(m, q, &cols, cells)
+        } else {
+            db.adjust(m, q, &cols, cells, &adds)
         }
-    }
+    };
+    on(
+        m,
+        q,
+        |db, m, q| write(db, m, q, cells.clone()),
+        |db, m, q| words::by_ids(db, m, q)?.iter().try_fold(0, |n, some| Ok(n + write(db, m, some, cells.clone())?)),
+    )
 }
 
 /// Removes the rows of the query, whatever refers to them.
 fn delete_rows(m: &Model, q: &Query) -> Result<i64, String> {
-    match &m.stored {
-        None => with_db(|db| db.delete(m, q)),
-        Some(s) => {
-            let q = q.renamed(m);
-            with_db(|db| db.delete(s, &q))
-        }
-    }
+    on(m, q, |db, m, q| db.delete(m, q), |db, m, q| words::by_ids(db, m, q)?.iter().try_fold(0, |n, some| Ok(n + db.delete(m, some)?)))
 }
 
 /// Why rows were not deleted.
@@ -443,7 +460,7 @@ pub fn delete_checked(m: &Model, q: &Query) -> Result<i64, Refusal> {
 }
 
 /// How many values a condition `IN (...)` is given at most: more go in several statements.
-const MANY: usize = 500;
+pub(crate) const MANY: usize = 500;
 
 fn among(column: &str, values: &[Cell]) -> Query {
     Query { filters: vec![query::Filter::One(query::Cond::among(column, query::Op::In, values.to_vec()))], ..Query::default() }

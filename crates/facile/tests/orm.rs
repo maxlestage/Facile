@@ -62,7 +62,7 @@ fn scenario(url: &str) {
         let (status, body) = get(rt, "/scenario");
         assert_eq!((status, body.as_str()), (200, "ok"), "{body}");
         // What a database must do the same as the others, one part at a time.
-        for part in ["/references", "/ensemble", "/ecritures", "/sortes", "/cles", "/plusieurs"] {
+        for part in ["/references", "/ensemble", "/ecritures", "/sortes", "/cles", "/plusieurs", "/mots"] {
             let (status, body) = get(rt, part);
             assert_eq!((status, body.as_str()), (200, "ok"), "{part}: {body}");
         }

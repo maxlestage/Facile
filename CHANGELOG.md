@@ -43,6 +43,11 @@ The database: what the models and the queries of an application can now say.
 - **Added: many to many.** `tags: has_many("tags" {through:
   "post_tags"})` reads the tags of a post across the model that links
   them; `include(posts :tags)` makes two more queries, however many posts.
+- **Added: `:matches`, a search by words.** `where(q :title :matches
+  "rust orm")` keeps the rows whose text holds every word, as whole words,
+  whatever the case ("An ORM for Rust!", not "Rusty nails"): the same rule
+  on every database. `field(:text {fulltext: true})` gives the field an
+  index for it on PostgreSQL. `search` and `:contains` are unchanged.
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

@@ -149,6 +149,23 @@ fn cond(m: &Model, c: &Cond, want: bool) -> Result<Json, String> {
         }
         (Op::Like, want) => matches(m, c, &c.pattern, false, want)?,
         (Op::ILike, want) => matches(m, c, &like_tokens(&c.value.as_text()), true, want)?,
+        // What every document that matches meets: its text holds each word
+        // (the whole words are told from the rows, see `orm::words`, which
+        // only sends this condition where it must hold).
+        (Op::Matches, true) => {
+            if c.words.is_empty() {
+                return Ok(never());
+            }
+            let mut all = vec![one(f, json!({"$ne": null}))];
+            for w in c.words.iter().filter(|w| w.is_ascii()) {
+                let mut pattern: Vec<Tok> = w.chars().map(Tok::Lit).collect();
+                pattern.insert(0, Tok::Many);
+                pattern.push(Tok::Many);
+                all.push(matches(m, c, &pattern, true, true)?);
+            }
+            json!({"$and": all})
+        }
+        (Op::Matches, false) => always(),
     })
 }
 

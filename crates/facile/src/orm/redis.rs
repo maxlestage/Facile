@@ -896,6 +896,10 @@ impl Backend for Redis {
         }
     }
 
+    fn matches_words(&self) -> bool {
+        true
+    }
+
     fn ping(&mut self) -> Result<(), String> {
         self.conn.call(&[b"PING"])?.ok().map(|_| ())
     }

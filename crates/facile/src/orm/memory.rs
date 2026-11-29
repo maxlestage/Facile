@@ -477,6 +477,10 @@ impl Backend for Memory {
         }
     }
 
+    fn matches_words(&self) -> bool {
+        true
+    }
+
     fn kv(&mut self) -> Option<&mut dyn crate::kv::Native> {
         Some(self)
     }

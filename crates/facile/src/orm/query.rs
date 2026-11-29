@@ -34,11 +34,53 @@ pub enum Op {
     Between,
     IsNull,
     NotNull,
+    /// The text holds every word of the value, as whole words (case ignored).
+    Matches,
 }
 
 /// The operators of `where`, as messages list them.
 pub const OPERATORS: &str =
-    "=, !=, <, <=, >, >=, :contains, :starts_with, :ends_with, :like, :ilike, :in, :not_in, :between, :is_null, :not_null";
+    "=, !=, <, <=, >, >=, :contains, :starts_with, :ends_with, :like, :ilike, :matches, :in, :not_in, :between, :is_null, :not_null";
+
+/// The words of a text, for `:matches`: its runs of letters and digits, in
+/// lowercase, each once.
+pub fn words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        let w = w.to_lowercase();
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// Whether a text holds every one of the words (see [`words`]) as a whole
+/// word, whatever the case. No word is never held.
+pub fn holds_words(wanted: &[String], text: &str) -> bool {
+    if wanted.is_empty() {
+        return false;
+    }
+    let mut found = vec![false; wanted.len()];
+    let mut missing = wanted.len();
+    for word in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        // A plain word is compared without making its lowercase.
+        let hit = if word.is_ascii() {
+            wanted.iter().position(|w| w.eq_ignore_ascii_case(word))
+        } else {
+            let lower = word.to_lowercase();
+            wanted.iter().position(|w| *w == lower)
+        };
+        if let Some(i) = hit.filter(|i| !found[*i]) {
+            found[i] = true;
+            missing -= 1;
+            if missing == 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 impl Op {
     pub fn parse(s: &str) -> Option<Op> {
@@ -57,6 +99,7 @@ impl Op {
             "in" | "is_in" => Op::In,
             "not_in" | "not in" => Op::NotIn,
             "between" => Op::Between,
+            "matches" => Op::Matches,
             "is_null" => Op::IsNull,
             "not_null" | "is_not_null" => Op::NotNull,
             _ => return None,
@@ -192,6 +235,8 @@ pub struct Cond {
     pub values: Vec<Cell>,
     /// For `like` and `ilike`: the pattern, read once (lowercase for `ilike`).
     pub pattern: Vec<Tok>,
+    /// For `matches`: the words to find, read once.
+    pub words: Vec<String>,
 }
 
 impl Cond {
@@ -202,12 +247,13 @@ impl Cond {
             Op::ILike => like_tokens(&value.as_text().to_lowercase()),
             _ => Vec::new(),
         };
-        Cond { column: column.to_string(), op, value, values: Vec::new(), pattern }
+        let words = if op == Op::Matches { words(&value.as_text()) } else { Vec::new() };
+        Cond { column: column.to_string(), op, value, values: Vec::new(), pattern, words }
     }
 
     /// `column IN (values)`, `NOT IN`, or `BETWEEN` its two values.
     pub fn among(column: &str, op: Op, values: Vec<Cell>) -> Cond {
-        Cond { column: column.to_string(), op, value: Cell::Null, values, pattern: Vec::new() }
+        Cond { column: column.to_string(), op, value: Cell::Null, values, pattern: Vec::new(), words: Vec::new() }
     }
 }
 
@@ -229,6 +275,9 @@ pub struct Query {
     pub offset: Option<i64>,
     pub includes: Vec<String>,
     pub pick: Vec<String>,
+    /// One of the conditions is a `:matches`: the databases that cannot
+    /// tell whole words themselves are helped (see `orm::words`).
+    pub matches: bool,
 }
 
 impl Query {
@@ -261,6 +310,15 @@ impl Query {
 }
 
 impl Filter {
+    /// Whether one of its conditions is a `:matches`.
+    pub fn has_matches(&self) -> bool {
+        match self {
+            Filter::One(c) => c.op == Op::Matches,
+            Filter::Any(fs) | Filter::All(fs) => fs.iter().any(Filter::has_matches),
+            Filter::Not(f) => f.has_matches(),
+        }
+    }
+
     /// The filter with its fields named by their columns.
     fn renamed(&self, m: &Model) -> Filter {
         match self {
@@ -283,6 +341,7 @@ impl Query {
             offset: self.offset,
             includes: self.includes.clone(),
             pick: self.pick.clone(),
+            matches: self.matches,
         }
     }
 }
@@ -365,7 +424,7 @@ impl Query {
                         "`between` prend les deux bornes dans une liste : `where(q :prix :between [10 20])`",
                     ));
                 }
-                (Op::Contains | Op::StartsWith | Op::EndsWith | Op::Like | Op::ILike, _) => {
+                (Op::Contains | Op::StartsWith | Op::EndsWith | Op::Like | Op::ILike | Op::Matches, _) => {
                     Cond::new(&column, op, Cell::Text(cell.as_text()))
                 }
                 (Op::IsNull | Op::NotNull, _) => Cond::new(&column, op, Cell::Null),
@@ -388,6 +447,7 @@ impl Query {
         for w in list("wheres") {
             q.filters.push(filter(&w, &cond)?);
         }
+        q.matches = q.filters.iter().any(Filter::has_matches);
         for o in list("order") {
             let c = check(&field(&o, "field").and_then(name_of).unwrap_or_default())?;
             let desc = field(&o, "dir").and_then(name_of).is_some_and(|d| d == "desc");
@@ -545,6 +605,25 @@ fn write_cond(sql: &mut Sql, c: &Cond) {
                 pattern.push(Tok::Many);
             }
             write_like(sql, &c.column, &pattern, true);
+        }
+        // What every row that matches meets: its text holds each word (the
+        // whole words are told from the rows, see `orm::words`). A word with
+        // letters outside ASCII is not asked for: databases do not agree on
+        // their lowercase.
+        Op::Matches => {
+            if c.words.is_empty() {
+                sql.push("1 = 0");
+                return;
+            }
+            sql.push("(").ident(&c.column).push(" IS NOT NULL");
+            for w in c.words.iter().filter(|w| w.is_ascii()) {
+                sql.push(" AND ");
+                let mut pattern = literal(w);
+                pattern.insert(0, Tok::Many);
+                pattern.push(Tok::Many);
+                write_like(sql, &c.column, &pattern, true);
+            }
+            sql.push(")");
         }
         Op::Like => write_like(sql, &c.column, &c.pattern, false),
         // The pattern was put in lowercase for the rows in memory: the database gets it as written.
@@ -709,6 +788,7 @@ fn holds(c: &Cond, get: &dyn Fn(&str) -> Cell) -> Option<bool> {
                 _ => hay.ends_with(&needle),
             }
         }
+        Op::Matches => holds_words(&c.words, &v.as_text()),
         Op::Like => like_matches(&c.pattern, &v.as_text()),
         Op::ILike => like_matches(&c.pattern, &v.as_text().to_lowercase()),
         Op::IsNull | Op::NotNull => unreachable!(),
@@ -755,7 +835,12 @@ fn truth(f: &Filter, get: &dyn Fn(&str) -> Cell) -> Option<bool> {
 
 /// Whether a row (read by `get`) is kept by the filters.
 pub fn keeps(q: &Query, get: &dyn Fn(&str) -> Cell) -> bool {
-    q.filters.iter().all(|f| truth(f, get) == Some(true))
+    keeps_all(&q.filters, get)
+}
+
+/// Whether a row (read by `get`) is kept by each of these filters.
+pub fn keeps_all(filters: &[Filter], get: &dyn Fn(&str) -> Cell) -> bool {
+    filters.iter().all(|f| truth(f, get) == Some(true))
 }
 
 #[cfg(test)]

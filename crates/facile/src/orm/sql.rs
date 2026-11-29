@@ -644,6 +644,39 @@ mod pg {
             Ok(Postgres(Box::new(client)))
         }
 
+        /// `field(:text {fulltext: true})`: an index of the trigrams of the
+        /// text, which serves the search of each word of a `:matches` (and
+        /// `:contains`). It needs the extension `pg_trgm`, made here when
+        /// the server allows it; without it the queries answer the same,
+        /// by reading the rows.
+        fn fulltext(&mut self, m: &Model) -> Result<(), String> {
+            let wanted: Vec<&Field> = m.fields.iter().filter(|f| f.fulltext).collect();
+            if wanted.is_empty() {
+                return Ok(());
+            }
+            let has = |c: &mut Client| c.query("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'", &[]).map(|r| !r.is_empty());
+            let mut ready = has(&mut self.0).map_err(err)?;
+            // Not tried inside a transaction, which a refusal would undo whole.
+            if !ready && !crate::orm::in_transaction() {
+                let _ = self.0.batch_execute("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+                ready = has(&mut self.0).map_err(err)?;
+            }
+            if !ready {
+                return Ok(());
+            }
+            for f in wanted {
+                let index = format!("{:.24}_{:.24}_fulltext", m.table, f.name);
+                let s = format!(
+                    "CREATE INDEX IF NOT EXISTS {} ON {} USING gin ({} gin_trgm_ops)",
+                    name(&index, Dialect::Postgres),
+                    name(&m.table, Dialect::Postgres),
+                    name(&f.name, Dialect::Postgres)
+                );
+                self.0.batch_execute(&s).map_err(|e| format!("{s}: {e}"))?;
+            }
+            Ok(())
+        }
+
         fn rows(&mut self, sql: &Sql) -> Result<Vec<Row>, String> {
             let st = self.0.prepare(&sql.text).map_err(err)?;
             let rs = self.0.query(&st, &params(&sql.params)).map_err(err)?;
@@ -677,7 +710,7 @@ mod pg {
             for s in statements {
                 self.0.batch_execute(&s).map_err(|e| format!("{s}: {e}"))?;
             }
-            Ok(())
+            self.fulltext(m)
         }
 
         fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String> {

@@ -51,7 +51,7 @@ Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {time
 
 Un champ `:uuid` que vous ne donnez pas en reçoit un nouveau (version 4, aléatoire) : un jeton, un identifiant public. Donné à `None`, un champ facultatif reste vide et un champ `required` est fait ; `field(:uuid {default: None})` n'en fait jamais. `min` et `max` sur un champ `:binary` comptent ses octets. Les trois sont gardés en texte par chaque base, et comparés comme ils sont gardés : un UUID quelle que soit sa casse, une heure avec ou sans ses secondes.
 
-Les règles de `field` : `required`, `unique`, `default`, `min` et `max` (valeur pour un nombre, longueur pour un texte), `email`, `one_of`, `index`. Un champ vide (`None`) vaut `None` à la lecture.
+Les règles de `field` : `required`, `unique`, `default`, `min` et `max` (valeur pour un nombre, longueur pour un texte), `email`, `one_of`, `index`, et `fulltext` pour un texte [cherché par mots](#chercher-des-mots). Un champ vide (`None`) vaut `None` à la lecture.
 
 **Plusieurs champs ensemble.** `unique` et `index` sur un champ ne parlent que de ce champ. Les options du modèle prennent des groupes de champs : deux lignes ne peuvent pas avoir les mêmes valeurs pour tous les champs d'un groupe `unique`, alors que chaque champ seul peut se répéter ; un groupe `index` est un seul index sur ses champs, pour les requêtes qui filtrent sur eux ensemble.
 
@@ -122,6 +122,7 @@ Les lignes sortent dans le même ordre de chaque base : selon leur `id` sans `or
 | vide, non vide | `where(q :echeance None)` ou `:is_null` ; `where(q :echeance "!=" None)` ou `:not_null` |
 | un texte dedans, au début, à la fin (sans la casse) | `:contains`, `:starts_with`, `:ends_with` |
 | un motif | `where(q :titre :like "Fact_re %")` : `%` est un texte quelconque, `_` un caractère ; `:ilike` ignore la casse |
+| chaque mot d'une recherche, en mot entier | `where(q :titre :matches "rust orm")` (voir [Chercher des mots](#chercher-des-mots)) |
 | l'une de plusieurs conditions | `where_any(q [[:priorite 5] [:fait true]])` |
 | le contraire d'une condition | `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])` |
 
@@ -141,6 +142,23 @@ taches |> where_not([[:statut "ouverte"] [:priorite 5]])
 ```
 
 Un champ vide n'est ni égal à une valeur ni différent d'elle, comme en SQL : `where(q :poids "!=" 1.5)` et `where_not(q :poids 1.5)` ne gardent pas les lignes sans poids. Ajoutez-les avec `where_any(q [[:poids "!=" 1.5] [:poids :is_null]])`.
+
+### Chercher des mots
+
+`:contains` cherche un texte n'importe où, à l'intérieur d'un mot aussi. `:matches` cherche des **mots** : les lignes dont le texte contient chaque mot de la recherche, en mot entier, quels que soient la casse et l'ordre.
+
+```rythme
+articles |> where(:titre :matches "rust orm") |> db.all    # "An ORM for Rust!", pas "Rusty nails"
+```
+
+Un mot est une suite de lettres et de chiffres (`l'été` donne `l` et `été`, `rust-orm_2` donne `rust`, `orm` et `2`) ; une recherche sans aucun mot ne trouve rien, et un champ vide ne correspond jamais. La règle est la même sur chaque base, et `:matches` va avec les autres conditions, dans `where_not` et dans `where_any`, avec `limit`, `db.count`, les agrégats et les écritures. `search` et `:contains` n'ont pas changé.
+
+`memory://` et Redis reconnaissent les mots eux-mêmes. Les autres bases reçoivent la demande des lignes qui contiennent chaque mot, et Facile reconnaît les mots entiers parmi ces lignes : une recherche va aussi vite qu'un `:contains` de ses mots. `field(:text {fulltext: true})` y prépare le champ là où la base le peut :
+
+| Base | `fulltext: true` |
+|---|---|
+| PostgreSQL | un index des trigrammes du texte (l'extension `pg_trgm`, faite quand le serveur le permet) : les lignes sont trouvées sans lire la table, pour `:matches` et pour `:contains` |
+| les autres | accepté, et rien de plus à faire : les lignes sont lues comme pour `:contains` |
 
 ## Lire
 

@@ -51,7 +51,7 @@ Each table has an `id` (an integer made by the database) and, unless `model(... 
 
 A `:uuid` field you do not give gets a new one (version 4, random): a token, a public identifier. Given as `None`, an optional one stays empty and a `required` one is made; `field(:uuid {default: None})` never makes one. `min` and `max` on a `:binary` field count its bytes. The three are kept as texts by every database, and compared as they are kept: a UUID whatever its case, a time with or without its seconds.
 
-The rules of `field`: `required`, `unique`, `default`, `min` and `max` (the value of a number, the length of a text), `email`, `one_of`, `index`. An empty field reads as `None`.
+The rules of `field`: `required`, `unique`, `default`, `min` and `max` (the value of a number, the length of a text), `email`, `one_of`, `index`, and `fulltext` for a text [searched by words](#searching-words). An empty field reads as `None`.
 
 **Several fields together.** `unique` and `index` on a field are about that field alone. The options of the model take groups of fields: no two rows may have the same values for all the fields of a `unique` group, while each field alone may repeat; an `index` group is one index over its fields, for the queries that filter on them together.
 
@@ -122,6 +122,7 @@ Rows come in the same order from every database: by their `id` without `order_by
 | empty, not empty | `where(q :due None)` or `:is_null`; `where(q :due "!=" None)` or `:not_null` |
 | a text inside, at the start, at the end (case ignored) | `:contains`, `:starts_with`, `:ends_with` |
 | a pattern | `where(q :title :like "Inv_ice %")`: `%` is any text, `_` one character; `:ilike` ignores the case |
+| every word of a search, as whole words | `where(q :title :matches "rust orm")` (see [Searching words](#searching-words)) |
 | one of several conditions | `where_any(q [[:priority 5] [:done true]])` |
 | the opposite of a condition | `where_not(q :status "closed")`, `where_not(q :price :between [10 20])` |
 
@@ -141,6 +142,23 @@ tasks |> where_not([[:status "open"] [:priority 5]])
 ```
 
 An empty field is neither equal to a value nor different from it, as in SQL: `where(q :weight "!=" 1.5)` and `where_not(q :weight 1.5)` do not keep the rows without a weight. Add them with `where_any(q [[:weight "!=" 1.5] [:weight :is_null]])`.
+
+### Searching words
+
+`:contains` looks for a text anywhere, inside a word too. `:matches` looks for **words**: the rows whose text holds every word of the search, each as a whole word, whatever the case and the order.
+
+```rythme
+posts |> where(:title :matches "rust orm") |> db.all    # "An ORM for Rust!", not "Rusty nails"
+```
+
+A word is a run of letters and digits (`l'été` is `l` and `été`, `rust-orm_2` is `rust`, `orm` and `2`); a search without any word finds nothing, and an empty field never matches. The rule is the same on every database, and `:matches` goes with the other conditions, in `where_not` and in `where_any`, with `limit`, `db.count`, the aggregates and the writes. `search` and `:contains` are unchanged.
+
+`memory://` and Redis tell the words themselves. The other databases are asked for the rows that contain each word, and Facile tells the whole words from those rows: a search is as fast as a `:contains` of its words. `field(:text {fulltext: true})` prepares the field for it where the database can:
+
+| Database | `fulltext: true` |
+|---|---|
+| PostgreSQL | an index of the trigrams of the text (the extension `pg_trgm`, made when the server allows it): the rows are found without reading the table, for `:matches` and for `:contains` |
+| the others | accepted, and nothing more to do: the rows are read as for `:contains` |
 
 ## Reading
 
