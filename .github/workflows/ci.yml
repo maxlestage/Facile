@@ -57,7 +57,7 @@ jobs:
       - name: MongoDB, which is only compiled when asked
         run: |
           cargo clippy -p facile --all-targets --features mongodb -- -D warnings
-          cargo test -p facile --features mongodb --test orm --test store
+          cargo test -p facile --features mongodb --test orm --test store --test accounts --test admin
           cargo test -p facile --features mongodb --lib mongo
         env:
           FACILE_TEST_MONGODB: mongodb://127.0.0.1:27017/facile_test

@@ -124,7 +124,7 @@ needs `wasm-bindgen-cli` at the version of `Cargo.lock`: `cargo install wasm-bin
 cargo test                                   # engine, ORM (memory, SQLite, Nuage DB in a folder), test applications
 FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # on PostgreSQL too
 FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL or MariaDB, Redis
-FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store
+FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store --test accounts --test admin
 FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=dev-token cargo test --test orm --test store   # a Nuage DB server
 cargo test --manifest-path crates/facile-scene/Cargo.toml    # the 3D of the islands: its scene and its physics, without a browser
 cargo test --features http3 --test http3 --test http3_stop   # HTTP/3, only compiled when asked

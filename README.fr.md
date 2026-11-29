@@ -125,7 +125,7 @@ demande `wasm-bindgen-cli` à la version de `Cargo.lock` : `cargo install wasm-b
 cargo test                                   # moteur, ORM (mémoire, SQLite, Nuage DB dans un dossier), applications de test
 FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # aussi sur PostgreSQL
 FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL ou MariaDB, Redis
-FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store
+FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store --test accounts --test admin
 FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=jeton-dev cargo test --test orm --test store   # un serveur Nuage DB
 cargo test --manifest-path crates/facile-scene/Cargo.toml    # la 3D des îlots : sa scène et sa physique, sans navigateur
 cargo test --features http3 --test http3 --test http3_stop   # HTTP/3, compilé seulement sur demande
