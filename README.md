@@ -69,7 +69,8 @@ cd my-app && facile dev
 ```
 
 `facile new` writes an application like the one above, with its tests, a `Dockerfile`, `heroku.yml`,
-`app.json` and a GitHub Actions CI; it keeps its data with Nuage DB in the folder `data/`, with
+`app.json` and GitHub Actions workflows (the branches whose tests pass are merged, then deployed to
+Heroku: from a phone too); it keeps its data with Nuage DB in the folder `data/`, with
 nothing to install (`facile new my-app --minimal`: one page and its test). `facile dev` serves it,
 starts again at each change and reloads the open pages; errors say where, why and how to fix it.
 
@@ -110,6 +111,11 @@ fn add(req) = match req.json()
   Err(e) -> problem(400 e)
 end
 
+fn upload(req)
+  photo = req.multipart()?.files[0]
+  {name: photo.filename size: photo.size saved: photo.save("uploads/{uuid()}.png")}
+end
+
 fn only_admins(req next) = match req.cookie("role")
   Some("admin") -> next(req)
   _ -> problem(403 "admins only")
@@ -123,16 +129,17 @@ app("Shop")
   |> on_get("/" fn(req) = "Hello, web!")
   |> on_get("/products/:id" show)
   |> on_post("/cart" add [mw.rate_limit(30)])  # middlewares for one route
+  |> on_post("/photos" upload)
   |> on_get("/stats" fn(req) = {visits: 3} [only_admins])
   |> mount("/office" back_office)  # a group, with its own middlewares
-  |> assets("/static" "public")    # files: gzip, ETag, cache headers
+  |> assets("/static" "public")    # files: Brotli, ETag, Range, cache headers
   |> not_found(fn(req) = page({title: "Not found" status: 404} h1("Nothing here")))
   |> settings({port: 8080 client_ip: :cloudflare})
 ```
 
-- **Routes**: `on_get`, `on_post`, `on_put`, `on_patch`, `on_delete`, `on_head`, `on_options`, `on_any`, or `route(app :get path handler)`; parameters (`:id`) and wildcards (`*path`); `mount` for a group under a prefix; `assets` for static files; `not_found`, `on_error` and `on_start`; `settings` for the port, the workers, the limits, the language, the client's address behind a proxy.
-- **The request** is a record (`req.method`, `req.path`, `req.params`, `req.query`), with `req.header(name)`, `req.cookie(name)`, `req.body()`, `req.json()`, `req.form()` and `req.ip()`.
-- **A handler returns** a text, a view, a `page(...)`, a record or a list (sent as JSON), `None` (404), `Err(:not_found)` or `Err({status: 422 ...})`; or builds a response: `html`, `json`, `status`, `redirect` (303, 301, 302, 307, 308), `send_file` (a download too), `no_content`, `problem`, `with_header`, `with_cookie`.
+- **Routes**: `on_get`, `on_post`, `on_put`, `on_patch`, `on_delete`, `on_head`, `on_options`, `on_any`, or `route(app :get path handler)`; parameters (`:id`) and wildcards (`*path`); `mount` for a group under a prefix; `assets` for static files (large ones read from the disk as they are sent, `Range`, `Last-Modified`); `not_found`, `on_error` (one format for every error response) and `on_start`; `settings` for the port, the workers, the limits, the language, the client's address behind a proxy.
+- **The request** is a record (`req.method`, `req.path`, `req.params`, `req.query`), with `req.header(name)`, `req.cookie(name)`, `req.body()`, `req.bytes()` (the body as it came), `req.json()`, `req.form()`, `req.multipart()` (a form with files, each with `save`) and `req.ip()`.
+- **A handler returns** a text, a view, a `page(...)`, a record or a list (sent as JSON), `None` (404), `Err(:not_found)` or `Err({status: 422 ...})`; or builds a response: `html`, `json`, `binary` (bytes), `status`, `redirect` (303, 301, 302, 307, 308), `send_file` (a download too), `stream` (a body made over time), `no_content`, `problem`, `with_header`, `with_cookie`.
 - **At the same time**: an `async fn` runs on another core, and `await_all` waits for several of them.
 
 **The cache of purity.** Rythme is purely functional: a response to a `GET` that read nothing but
@@ -151,14 +158,15 @@ app("API")
   |> middleware(mw.logger())
   |> middleware(signature)
   |> on_post("/payments" fn(req) = {paid: true} [mw.idempotency()])
+  |> on_get("/report" fn(req) = {rows: 0} [mw.timeout(10) mw.concurrency(2)])
 ```
 
 A middleware is a function `fn(req next)` written in Rythme, or one of `mw`, written in Rust and
 run in the engine before the cache. Both go around the whole application (its routes, its static
 files, its `404`), a group (`mount`) or one route.
 
-- **`mw.shield()`** is all the protections at once: a web application firewall (`mw.waf`), attack robots refused (`mw.block_bots`), security headers and a Content-Security-Policy (`mw.security_headers`), CSRF checks (`mw.csrf`), 300 requests a minute per address (`mw.rate_limit`), gzip (`mw.compress`) and request ids (`mw.request_id`). `{preset: :strict}` adds HTTPS, automatic bans and tighter limits, `{preset: :api}` is for JSON APIs; `without`, `rate_limit`, `body_limit`, `csp`, `csrf` (trusted origins, exempt paths), `error_format` (problem+json), `log`, `on_event` and `monitor` (watch without refusing) change it.
-- **The others**: `mw.cors`, `mw.basic_auth`, `mw.bearer` and `mw.api_key` (compared in constant time), `mw.ip_filter` and `mw.host_filter` (who gets in), `mw.signature` (signed webhooks), `mw.maintenance`, `mw.body_limit`, `mw.idempotency` (a `POST` sent twice with the same `Idempotency-Key` runs once), `mw.etag`, `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
+- **`mw.shield()`** is all the protections at once: a web application firewall (`mw.waf`), attack robots refused (`mw.block_bots`), security headers and a Content-Security-Policy (`mw.security_headers`), CSRF checks (`mw.csrf`), 300 requests a minute per address (`mw.rate_limit`), Brotli or gzip (`mw.compress`) and request ids (`mw.request_id`). `{preset: :strict}` adds HTTPS, automatic bans and tighter limits, `{preset: :api}` is for JSON APIs; `without`, `rate_limit`, `body_limit`, `csp`, `csrf` (trusted origins, exempt paths), `error_format` (problem+json), `log`, `on_event` and `monitor` (watch without refusing) change it.
+- **The others**: `mw.cors`, `mw.basic_auth`, `mw.bearer` and `mw.api_key` (compared in constant time), `mw.ip_filter` and `mw.host_filter` (who gets in), `mw.signature` (signed webhooks), `mw.maintenance`, `mw.body_limit`, `mw.decompress` (bodies sent compressed), `mw.timeout` and `mw.concurrency` (time and concurrency limits, `503`), `mw.idempotency` (a `POST` sent twice with the same `Idempotency-Key` runs once), `mw.etag`, `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
 - **Safe by default**, with or without the shield: parameterized SQL, escaped texts, checked headers, request smuggling refused, size and time limits, `HttpOnly`/`SameSite` cookies, a client address taken from the connection unless you name your proxy. Rate limits are counted by all the workers together.
 
 ### Models, queries and databases
@@ -174,7 +182,8 @@ tasks = model("tasks" {
   done: field(:bool {default: false})
   priority: field(:int {default: 1 min: 1 max: 5})
   due: :date
-  project: belongs_to("projects")
+  views: field(:int {default: 0})
+  project: belongs_to("projects" {on_delete: :cascade})  # a foreign key, kept true
 })
 
 fn urgent(req) = tasks
@@ -191,6 +200,8 @@ fn close(req) = db.transaction do
   Ok(task)
 end
 
+fn seen(req) = db.update(tasks req.params.id {views: db.increment()})
+
 fn figures(req) = {
   open: db.count(tasks |> where(:done false))
   by_priority: db.count_by(tasks :priority)
@@ -203,14 +214,15 @@ app("Projects")
   |> resource("/api/tasks" tasks)  # a REST API in one line
   |> on_get("/urgent" urgent)
   |> on_post("/tasks/:id/close" close)
+  |> on_post("/tasks/:id/seen" seen)
   |> on_get("/stats" figures)
   |> migrations([migration(1 "index_due" [tasks {sqlite: "CREATE INDEX tasks_due ON tasks (due)"}])])
   |> seed(fn() = db.insert(projects {name: "Home"}))
 ```
 
-- **Models** with rules (`required`, `unique`, `min`, `max`, `email`, `one_of`, `default`, `index`) and relations (`belongs_to`, `has_many`); their tables are made, and completed, when the server starts.
-- **Queries are values**: `where` (comparisons, `:contains`, `:like`, `:in`, `:between`, `:is_null`...), `where_not`, `where_any`, `search`, `order_by`, `limit`, `offset`, `include`, `pick`.
-- **`db`** reads (`all`, `first`, `find`, `count`, `exists`, `sum`, `avg`, `min`, `max`, `count_by`, `paginate`) and writes (`insert`, `insert_all`, `update`, `save`, `update_where`, `delete`, `delete_where`), each write checked by the rules of the fields (`validate` checks without writing); `db.transaction` (savepoints, run again on a conflict) and `db.sql` for SQL written by hand.
+- **Models** with rules (`required`, `unique`, `min`, `max`, `email`, `one_of`, `default`, `index`, and `unique` or `index` over several fields), ids that are numbers, texts or uuids, the kinds `:uuid`, `:binary` and `:time` beside the others, and relations (`belongs_to`, a foreign key kept true on every database, with `on_delete`; `has_many`, also across a model that links them: many to many); their tables are made, and completed, when the server starts, which a new field the rows cannot fill stops.
+- **Queries are values**: `where` (comparisons, `:contains`, `:like`, `:in`, `:between`, `:is_null`, `:matches` for whole words...), `where_not`, `where_any`, `search`, `order_by`, `limit`, `offset`, `include`, `pick`; `db.to_sql` shows their SQL.
+- **`db`** reads (`all`, `first`, `find`, `count`, `exists`, `sum`, `avg`, `min`, `max`, `count_by`, `paginate`) and writes (`insert`, `insert_all`, `update`, `save`, `upsert`, `update_where`, `delete`, `delete_where`, with `db.increment` and `db.decrement` counted by the database), each write checked by the rules of the fields (`validate` checks without writing); `db.transaction` (savepoints, run again on a conflict), `db.sql` for SQL written by hand, and `db.open` and `db.on` for a second database.
 - **`resource`** gives a model its REST API: lists that filter, search, sort and page, `201`, `404`, `409` for a `unique` value already taken, `422` with a message per field.
 - **Versioned migrations** (`migrations`, `migration`: SQL, a model, a function, a step per database; a list or one file each) next to the automatic ones, and **seeds** (`seed`, run by `facile db:seed`).
 - **A key-value store**, `kv`: `get`, `set` (with a `ttl`, or `if_absent` for a lock), `delete`, `exists`, `incr`, `expire`, `persist`, `ttl`, `keys`, `clear`, `remember` (a cache in one call).
@@ -218,7 +230,7 @@ app("Projects")
 | URL | Database |
 |---|---|
 | `memory://` (the default) | in memory, shared by the workers |
-| `memory://data/app.facile` | in memory, kept in a file |
+| `memory://data/app.facile` | in memory, kept in a file (encrypted with `MEMORY_ENCRYPTION_KEY`) |
 | `sqlite://app.db` | SQLite, compiled in |
 | `postgres://...` | PostgreSQL, over TLS |
 | `mysql://...`, `mariadb://...` | MySQL and MariaDB |
@@ -253,7 +265,7 @@ app("Shop")
 ```
 
 - **Views** are functions named after the HTML elements (`div`, `h1`, `a`, `form`, `table`..., `h("any-tag")`), with `fragment`, `raw`, `render`, `stylesheet`, `script` and `meta`; texts are always escaped.
-- **`page`** writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang, icon. `theme: true` gives a built-in theme, `transitions`, `prefetch` and `prerender` make page changes feel like an application.
+- **`page`** writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang, icon; `title_template`, `base_url`, `locale`, `twitter` and `site_name` are given once for every page by `settings`, `style` is CSS written in the page. A setting `page` does not know is said by `facile check`. `theme: true` gives a built-in theme, `transitions`, `prefetch` and `prerender` make page changes feel like an application.
 - **`markdown`** renders documentation, with Rythme code colored (`highlight`) and a table of contents (`toc`).
 - **`template(name values)`** renders a file of `templates/` in Jinja's language (minijinja: inheritance, includes, macros, loops, filters, values escaped).
 - **`pwa`** serves a web app manifest and a service worker: the application installs, and works offline.
@@ -288,12 +300,14 @@ fn view(state) = section([
 component = {name: "tasks" init update view}
 ```
 
-- **Effects**: `with_effects(state [...])` asks the browser for `fetch_json`, `send_json`, `after`, `save` and `load` (`localStorage`), `navigate`, `focus`; their results come back to `update` as messages. `evaluate` runs a Rythme program apart.
+- **Effects**: `with_effects(state [...])` asks the browser for `fetch_json`, `send_json`, `after`, `save` and `load` (`localStorage`, or the tab's `sessionStorage` with `{storage: :session}`), `navigate`, `focus`; their results come back to `update` as messages. `evaluate` runs a Rythme program apart.
+- **Records kept in the browser**: `browser.save`, `browser.find`, `browser.all` (`where`, `order_by`, `limit`), `browser.watch`, `browser.delete`, `browser.clear`, in IndexedDB, there offline too.
+- **Screens without loading a page**: `location(Moved)` gives the address now and at each change, `navigate(url {reload: false})` changes it, and so do the links of the island and the back button.
 - **Shared data**: every island that asks `query` for the same key shows the same data, fetched once; `mutate` sends a change and fetches again the queries it names, `invalidate`, `set_query` (an optimistic update) and `drop_query` do the rest. `watch` follows a value kept by `save`, in every island and every tab: a cart and its badge.
-- **A socket**: `ws_open`, `ws_send`, `ws_close`; a connection that drops is opened again.
+- **A socket and a feed**: `ws_open`, `ws_send`, `ws_close`, and `sse_open` for Server-Sent Events; a connection that drops is opened again.
 - **3D, with physics**: `scene3d({camera lights meshes})` in a view is a scene described as data, drawn with WebGL 2 (lights, shadows, textures) and moved by rigid-body physics (masses, gravity, forces, collisions; `push3d` gives a push), with the engines of [Active](https://github.com/maxlestage/Active). Its module is loaded only by the pages that have a scene.
 
-### WebSocket
+### WebSocket and Server-Sent Events
 
 ```rythme
 fn chat(event)
@@ -319,6 +333,24 @@ route talks to them with `ws.publish` and counts them with `ws.count`. The hands
 the shield and the middlewares, only your own pages may connect (`origins`), messages have a
 largest size and silent sockets are pinged, then closed.
 
+```rythme
+fn orders(req) = [sse.join("orders") sse.send("connected")]
+
+fn paid(req) = {reached: sse.publish("orders" {event: "paid" data: req.json()?})}
+
+fn upto(n) = if n < 3 then Some(["line {n}\n" n + 1]) else None
+
+app("Shop")
+  |> on_sse("/orders/events" orders)  # EventSource in the browser
+  |> on_post("/orders/paid" paid)
+  |> on_get("/export" fn(req) = stream(0 upto))
+```
+
+`on_sse` keeps a connection open for Server-Sent Events: its handler joins rooms and sends the
+first events, `sse.publish` reaches every client of a room from any handler of any worker, and
+keep-alive comments are sent for it. `stream(state step)` and `sse.stream` make a body step by
+step, as the client takes it: chunked over HTTP/1.1, frames over HTTP/2 and HTTP/3.
+
 ### Sessions, accounts and the admin panel
 
 ```rythme
@@ -338,7 +370,7 @@ app("Tasks")
   |> admin_panel({models: [tasks auth.users]})
 ```
 
-- **Sessions**: `req.session()` is a record kept in a signed cookie, `with_session` writes it, `clear_session` ends it. The key is `APP_KEY`.
+- **Sessions**: `req.session()` is a record kept in a signed cookie, `with_session` writes it, `clear_session` ends it. The key is `APP_KEY`. `settings(app {session: {store: :kv}})` keeps it on the server instead, in the key-value store: the cookie holds a signed id, the logins are kept there too, and `auth.logout_everywhere(user)` ends them all.
 - **Accounts**: `auth.accounts` adds the pages to sign up, log in, log out, reset a password and turn on two-factor codes, `req.user()`, the middlewares `auth.login_required` and `auth.admin_required`, the model `auth.users`, `auth.create_user` and `auth.set_password`. Passwords are hashed with Argon2id, failures are counted (by every instance together), reset links are signed and work once, two-factor secrets are encrypted in the database.
 - **The admin panel**: `admin_panel` gives the models a dashboard, lists with search, sorting, filters and pages, and forms checked by the rules of their fields. Administrators get in; fields named `password`, `secret` or `token` are never shown.
 
@@ -375,8 +407,11 @@ in a `facile` built with `--features http3`. Routes, middlewares and the cache s
 renewed certificate is read again on `SIGHUP`, and `facile doctor` reads the files as the server
 would. Behind Heroku's router, a proxy or a CDN, leave `tls` out: nothing to do.
 
-`facile serve` is the production server: one worker per core, a clean stop on `SIGTERM`. The
-`Dockerfile`, `heroku.yml` and `app.json` of `facile new` deploy the application as it is.
+`facile serve` is the production server: one worker per core, a clean stop on `SIGTERM` (what is
+being answered gets 10 seconds), a refusal to start on a port already taken, on two routes for one
+path, or on an `on_start` that returns `Err`. The `Dockerfile` (a user that is not root),
+`heroku.yml` and `app.json` of `facile new` deploy the application as it is, and its GitHub
+workflows merge the branches whose tests pass and deploy them to Heroku.
 
 ### Tests
 
@@ -403,7 +438,8 @@ facile test
 These are the tests of the application at the top of this page. `facile test` runs the tests
 written in Rythme against the application, without a port: each one starts on an empty database
 in memory, where the application started. `client.get`, `client.post`, `client.put`,
-`client.patch`, `client.delete` and `client.request` send requests and keep the cookies;
+`client.patch`, `client.delete` and `client.request` send requests (JSON, forms, bytes, forms with
+files) and keep the cookies;
 `client.login` logs a user in without the login page (`client.logout`, `client.forget`,
 `client.cookies`).
 
@@ -431,7 +467,7 @@ The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, s
 | | |
 |---|---|
 | Start | [getting started](site/docs/en/start.md), [coming from Paquets](site/docs/en/paquets.md) |
-| The server | [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [WebSocket](site/docs/en/websocket.md) |
+| The server | [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [WebSocket](site/docs/en/websocket.md), [streams and Server-Sent Events](site/docs/en/streaming.md) |
 | Data | [ORM and databases](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md) |
 | Pages and the browser | [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [3D in an island](site/docs/en/3d.md) |
 | Users | [authentication](site/docs/en/authentication.md), [admin panel](site/docs/en/admin.md) |
@@ -482,6 +518,9 @@ node tests/browser/scene.cjs http://localhost:3303           # 3D scenes: the pi
 node tests/browser/https.cjs https://localhost:3443          # HTTP/2 and wss:// over the server's own HTTPS (crates/facile/tests/apps/https)
 node tests/browser/cors.cjs http://localhost:3304 http://127.0.0.1:3305   # an API called from another origin: preflights, trusted origins (crates/facile/tests/apps/cors, twice)
 node tests/browser/statics.cjs http://localhost:3316         # a static HTML file behind the shield, hidden files (crates/facile/tests/apps/statics)
+node tests/browser/bodies.cjs http://localhost:3318          # a file sent from a form, Server-Sent Events in an island (crates/facile/tests/apps/bodies)
+node tests/browser/client.cjs http://localhost:3305          # screens without loading a page, IndexedDB, sessionStorage (crates/facile/tests/apps/browser)
+node tests/browser/new.cjs http://localhost:3316             # the application of `facile new`: nothing in the console
 ```
 
 ## License

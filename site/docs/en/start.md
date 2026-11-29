@@ -11,7 +11,7 @@ cargo install --git https://github.com/maxlestage/Facile facile --locked
 facile version
 ```
 
-The `facile` command holds everything, in one program of about 29 MB: the HTTP engine (with HTTPS, HTTP/2 and WebSocket), the Rythme interpreter, the ORM with its databases (in memory, SQLite, PostgreSQL, MySQL and MariaDB, Redis, Nuage DB), and the WebAssembly modules it serves to browsers. Two things are only compiled when asked, because they bring many dependencies: MongoDB (`--features mongodb`) and HTTP/3 (`--features http3`), added at the end of the `cargo install` line.
+The `facile` command holds everything, in one program of about 32 MB: the HTTP engine (with HTTPS, HTTP/2 and WebSocket), the Rythme interpreter, the ORM with its databases (in memory, SQLite, PostgreSQL, MySQL and MariaDB, Redis, Nuage DB), and the WebAssembly modules it serves to browsers. Two things are only compiled when asked, because they bring many dependencies: MongoDB (`--features mongodb`) and HTTP/3 (`--features http3`), added at the end of the `cargo install` line.
 
 ## A first application
 
@@ -88,8 +88,8 @@ app("Tasks")
 
 - [Routes and pages](/en/docs/routes), [Requests and responses](/en/docs/requests), [Middlewares](/en/docs/middlewares): paths, parameters, groups, what a handler reads and returns;
 - [ORM and databases](/en/docs/orm) and [Nuage DB](/en/docs/nuage): models, queries, relations, transactions, migrations;
-- [Views and SEO](/en/docs/views), [WebAssembly islands](/en/docs/islands) and [3D in an island](/en/docs/3d): pages, and Rythme components in the browser;
-- [WebSocket](/en/docs/websocket): sockets, rooms, live islands;
+- [Views and SEO](/en/docs/views), [WebAssembly islands](/en/docs/islands) and [3D in an island](/en/docs/3d): pages and templates, and Rythme components in the browser;
+- [WebSocket](/en/docs/websocket) and [Streams and Server-Sent Events](/en/docs/streaming): sockets, rooms, live islands, feeds of events, bodies made over time;
 - [Authentication](/en/docs/authentication) and [Admin panel](/en/docs/admin): sessions, accounts, and a panel for your models;
 - [Security](/en/docs/security), [Operations](/en/docs/operations) and [Deploying](/en/docs/deploy): the shield, health checks and metrics, Docker, Heroku, HTTPS without a proxy;
 - [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile make:*`, `facile test`, `facile doctor`;

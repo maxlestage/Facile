@@ -126,7 +126,7 @@ facile doctor
 #       → `facile db:migrate` les exécute (le serveur aussi, au démarrage)
 #   ! APP_KEY n'est pas donnée : sans gravité pendant le développement
 #       → en production, donnez-la chez votre hébergeur : `openssl rand -base64 48` en fait une
-#   ✓ îlots : 1 composant(s) dans client/, le runtime WebAssembly est dans facile (5196 ko)
+#   ✓ îlots : 1 composant(s) dans client/, le runtime WebAssembly est dans facile (5221 ko)
 #   ✓ 3 fichier(s) de tests dans tests/ : `facile test` les lance
 #   ✓ HTTPS : le certificat `/etc/facile/fullchain.pem` et sa clé privée `/etc/facile/privkey.pem` vont ensemble (HTTP/1.1, HTTP/2)
 #   ✓ le port 443 est libre

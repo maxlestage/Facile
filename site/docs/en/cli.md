@@ -126,7 +126,7 @@ facile doctor
 #       → `facile db:migrate` runs them (the server too, when it starts)
 #   ! APP_KEY is not set: fine while you develop
 #       → in production, set it on your host: `openssl rand -base64 48` makes one
-#   ✓ islands: 1 component(s) in client/, the WebAssembly runtime is inside facile (5196 kB)
+#   ✓ islands: 1 component(s) in client/, the WebAssembly runtime is inside facile (5221 kB)
 #   ✓ 3 file(s) of tests in tests/: `facile test` runs them
 #   ✓ HTTPS: the certificate `/etc/facile/fullchain.pem` and its private key `/etc/facile/privkey.pem` go together (HTTP/1.1, HTTP/2)
 #   ✓ the port 443 is free

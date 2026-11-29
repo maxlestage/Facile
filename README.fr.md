@@ -70,7 +70,8 @@ cd mon-app && facile dev
 ```
 
 `facile new` écrit une application comme celle du dessus, avec ses tests, un `Dockerfile`,
-`heroku.yml`, `app.json` et une CI GitHub Actions ; elle garde ses données avec Nuage DB dans le
+`heroku.yml`, `app.json` et des workflows GitHub Actions (les branches dont les tests passent sont
+fusionnées, puis déployées sur Heroku : depuis un téléphone aussi) ; elle garde ses données avec Nuage DB dans le
 dossier `data/`, sans rien installer (`facile new mon-app --minimal` : une page et son test).
 `facile dev` la sert, redémarre à chaque modification et recharge les pages ouvertes ; les erreurs
 disent où, pourquoi et comment corriger.
@@ -113,6 +114,11 @@ fn ajouter(req) = match req.json()
   Err(e) -> problem(400 e)
 end
 
+fn envoyer(req)
+  photo = req.multipart()?.files[0]
+  {nom: photo.filename taille: photo.size gardee: photo.save("envois/{uuid()}.png")}
+end
+
 fn admins_seulement(req next) = match req.cookie("role")
   Some("admin") -> next(req)
   _ -> problem(403 "réservé aux administrateurs")
@@ -126,16 +132,17 @@ app("Boutique")
   |> on_get("/" fn(req) = "Bonjour, le web !")
   |> on_get("/produits/:id" fiche)
   |> on_post("/panier" ajouter [mw.rate_limit(30)])  # des middlewares pour une seule route
+  |> on_post("/photos" envoyer)
   |> on_get("/chiffres" fn(req) = {visites: 3} [admins_seulement])
   |> mount("/bureau" bureau)     # un groupe, avec ses middlewares
-  |> assets("/static" "public")  # des fichiers : gzip, ETag, en-têtes de cache
+  |> assets("/static" "public")  # des fichiers : Brotli, ETag, Range, en-têtes de cache
   |> not_found(fn(req) = page({title: "Introuvable" status: 404} h1("Rien ici")))
   |> settings({port: 8080 client_ip: :cloudflare})
 ```
 
-- **Les routes** : `on_get`, `on_post`, `on_put`, `on_patch`, `on_delete`, `on_head`, `on_options`, `on_any`, ou `route(app :get chemin handler)` ; des paramètres (`:id`) et des jokers (`*chemin`) ; `mount` pour un groupe sous un préfixe ; `assets` pour les fichiers statiques ; `not_found`, `on_error` et `on_start` ; `settings` pour le port, les workers, les limites, la langue, l'adresse du client derrière un proxy.
-- **La requête** est un enregistrement (`req.method`, `req.path`, `req.params`, `req.query`), avec `req.header(nom)`, `req.cookie(nom)`, `req.body()`, `req.json()`, `req.form()` et `req.ip()`.
-- **Un handler renvoie** un texte, une vue, une `page(...)`, un enregistrement ou une liste (envoyés en JSON), `None` (404), `Err(:not_found)` ou `Err({status: 422 ...})` ; ou construit une réponse : `html`, `json`, `status`, `redirect` (303, 301, 302, 307, 308), `send_file` (un téléchargement aussi), `no_content`, `problem`, `with_header`, `with_cookie`.
+- **Les routes** : `on_get`, `on_post`, `on_put`, `on_patch`, `on_delete`, `on_head`, `on_options`, `on_any`, ou `route(app :get chemin handler)` ; des paramètres (`:id`) et des jokers (`*chemin`) ; `mount` pour un groupe sous un préfixe ; `assets` pour les fichiers statiques (les gros lus sur le disque à mesure qu'ils partent, `Range`, `Last-Modified`) ; `not_found`, `on_error` (un seul format pour toutes les réponses d'erreur) et `on_start` ; `settings` pour le port, les workers, les limites, la langue, l'adresse du client derrière un proxy.
+- **La requête** est un enregistrement (`req.method`, `req.path`, `req.params`, `req.query`), avec `req.header(nom)`, `req.cookie(nom)`, `req.body()`, `req.bytes()` (le corps tel qu'il est venu), `req.json()`, `req.form()`, `req.multipart()` (un formulaire avec des fichiers, chacun avec `save`) et `req.ip()`.
+- **Un handler renvoie** un texte, une vue, une `page(...)`, un enregistrement ou une liste (envoyés en JSON), `None` (404), `Err(:not_found)` ou `Err({status: 422 ...})` ; ou construit une réponse : `html`, `json`, `binary` (des octets), `status`, `redirect` (303, 301, 302, 307, 308), `send_file` (un téléchargement aussi), `stream` (un corps fait au fil du temps), `no_content`, `problem`, `with_header`, `with_cookie`.
 - **En même temps** : une `async fn` tourne sur un autre cœur, et `await_all` en attend plusieurs.
 
 **Le cache de la pureté.** Rythme est purement fonctionnel : la réponse à un `GET` qui n'a lu que
@@ -154,14 +161,15 @@ app("API")
   |> middleware(mw.logger())
   |> middleware(signature)
   |> on_post("/paiements" fn(req) = {paye: true} [mw.idempotency()])
+  |> on_get("/rapport" fn(req) = {lignes: 0} [mw.timeout(10) mw.concurrency(2)])
 ```
 
 Un middleware est une fonction `fn(req next)` écrite en Rythme, ou l'un de ceux de `mw`, écrits
 en Rust et exécutés dans le moteur avant le cache. Les deux entourent toute l'application (ses
 routes, ses fichiers statiques, ses `404`), un groupe (`mount`) ou une seule route.
 
-- **`mw.shield()`** réunit toutes les protections : un pare-feu applicatif (`mw.waf`), les robots d'attaque refusés (`mw.block_bots`), les en-têtes de sécurité et une Content-Security-Policy (`mw.security_headers`), la protection CSRF (`mw.csrf`), 300 requêtes par minute et par adresse (`mw.rate_limit`), gzip (`mw.compress`) et les identifiants de requête (`mw.request_id`). `{preset: :strict}` ajoute HTTPS, des bannissements automatiques et des limites plus serrées, `{preset: :api}` est fait pour les API JSON ; `without`, `rate_limit`, `body_limit`, `csp`, `csrf` (origines fiables, chemins exemptés), `error_format` (problem+json), `log`, `on_event` et `monitor` (observer sans refuser) le règlent.
-- **Les autres** : `mw.cors`, `mw.basic_auth`, `mw.bearer` et `mw.api_key` (comparés en temps constant), `mw.ip_filter` et `mw.host_filter` (qui entre), `mw.signature` (webhooks signés), `mw.maintenance`, `mw.body_limit`, `mw.idempotency` (un `POST` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois), `mw.etag`, `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
+- **`mw.shield()`** réunit toutes les protections : un pare-feu applicatif (`mw.waf`), les robots d'attaque refusés (`mw.block_bots`), les en-têtes de sécurité et une Content-Security-Policy (`mw.security_headers`), la protection CSRF (`mw.csrf`), 300 requêtes par minute et par adresse (`mw.rate_limit`), Brotli ou gzip (`mw.compress`) et les identifiants de requête (`mw.request_id`). `{preset: :strict}` ajoute HTTPS, des bannissements automatiques et des limites plus serrées, `{preset: :api}` est fait pour les API JSON ; `without`, `rate_limit`, `body_limit`, `csp`, `csrf` (origines fiables, chemins exemptés), `error_format` (problem+json), `log`, `on_event` et `monitor` (observer sans refuser) le règlent.
+- **Les autres** : `mw.cors`, `mw.basic_auth`, `mw.bearer` et `mw.api_key` (comparés en temps constant), `mw.ip_filter` et `mw.host_filter` (qui entre), `mw.signature` (webhooks signés), `mw.maintenance`, `mw.body_limit`, `mw.decompress` (les corps envoyés compressés), `mw.timeout` et `mw.concurrency` (limites de temps et de requêtes simultanées, `503`), `mw.idempotency` (un `POST` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois), `mw.etag`, `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
 - **Sûr par défaut**, avec ou sans le bouclier : requêtes SQL paramétrées, textes échappés, en-têtes vérifiés, contrebande de requêtes refusée, limites de taille et de temps, cookies `HttpOnly`/`SameSite`, une adresse du client prise sur la connexion tant que vous ne nommez pas votre proxy. Les limites de débit sont comptées par tous les workers ensemble.
 
 ### Modèles, requêtes et bases de données
@@ -177,7 +185,8 @@ taches = model("taches" {
   fait: field(:bool {default: false})
   priorite: field(:int {default: 1 min: 1 max: 5})
   echeance: :date
-  projet: belongs_to("projets")
+  vues: field(:int {default: 0})
+  projet: belongs_to("projets" {on_delete: :cascade})  # une clé étrangère, tenue vraie
 })
 
 fn urgentes(req) = taches
@@ -194,6 +203,8 @@ fn terminer(req) = db.transaction do
   Ok(tache)
 end
 
+fn vue(req) = db.update(taches req.params.id {vues: db.increment()})
+
 fn chiffres(req) = {
   a_faire: db.count(taches |> where(:fait false))
   par_priorite: db.count_by(taches :priorite)
@@ -206,14 +217,15 @@ app("Projets")
   |> resource("/api/taches" taches)  # une API REST en une ligne
   |> on_get("/urgentes" urgentes)
   |> on_post("/taches/:id/terminer" terminer)
+  |> on_post("/taches/:id/vue" vue)
   |> on_get("/chiffres" chiffres)
   |> migrations([migration(1 "index_echeance" [taches {sqlite: "CREATE INDEX taches_echeance ON taches (echeance)"}])])
   |> seed(fn() = db.insert(projets {nom: "Maison"}))
 ```
 
-- **Des modèles** avec des règles (`required`, `unique`, `min`, `max`, `email`, `one_of`, `default`, `index`) et des relations (`belongs_to`, `has_many`) ; leurs tables sont créées, et complétées, au démarrage du serveur.
-- **Les requêtes sont des valeurs** : `where` (comparaisons, `:contains`, `:like`, `:in`, `:between`, `:is_null`...), `where_not`, `where_any`, `search`, `order_by`, `limit`, `offset`, `include`, `pick`.
-- **`db`** lit (`all`, `first`, `find`, `count`, `exists`, `sum`, `avg`, `min`, `max`, `count_by`, `paginate`) et écrit (`insert`, `insert_all`, `update`, `save`, `update_where`, `delete`, `delete_where`), chaque écriture étant vérifiée par les règles des champs (`validate` vérifie sans écrire) ; `db.transaction` (points de sauvegarde, relancée en cas de conflit) et `db.sql` pour le SQL écrit à la main.
+- **Des modèles** avec des règles (`required`, `unique`, `min`, `max`, `email`, `one_of`, `default`, `index`, et `unique` ou `index` sur plusieurs champs), des ids qui sont des nombres, des textes ou des uuid, les types `:uuid`, `:binary` et `:time` à côté des autres, et des relations (`belongs_to`, une clé étrangère tenue vraie sur toutes les bases, avec `on_delete` ; `has_many`, aussi à travers un modèle qui les relie : plusieurs à plusieurs) ; leurs tables sont créées, et complétées, au démarrage du serveur, qu'un nouveau champ que les lignes ne peuvent pas remplir arrête.
+- **Les requêtes sont des valeurs** : `where` (comparaisons, `:contains`, `:like`, `:in`, `:between`, `:is_null`, `:matches` pour des mots entiers...), `where_not`, `where_any`, `search`, `order_by`, `limit`, `offset`, `include`, `pick` ; `db.to_sql` montre leur SQL.
+- **`db`** lit (`all`, `first`, `find`, `count`, `exists`, `sum`, `avg`, `min`, `max`, `count_by`, `paginate`) et écrit (`insert`, `insert_all`, `update`, `save`, `upsert`, `update_where`, `delete`, `delete_where`, avec `db.increment` et `db.decrement` comptés par la base), chaque écriture étant vérifiée par les règles des champs (`validate` vérifie sans écrire) ; `db.transaction` (points de sauvegarde, relancée en cas de conflit), `db.sql` pour le SQL écrit à la main, et `db.open` et `db.on` pour une deuxième base.
 - **`resource`** donne à un modèle son API REST : des listes qui filtrent, cherchent, trient et paginent, `201`, `404`, `409` pour une valeur `unique` déjà prise, `422` avec un message par champ.
 - **Des migrations versionnées** (`migrations`, `migration` : du SQL, un modèle, une fonction, une étape par base ; une liste ou un fichier chacune) à côté des migrations automatiques, et **des données de départ** (`seed`, exécutées par `facile db:seed`).
 - **Un stockage clé-valeur**, `kv` : `get`, `set` (avec un `ttl`, ou `if_absent` pour un verrou), `delete`, `exists`, `incr`, `expire`, `persist`, `ttl`, `keys`, `clear`, `remember` (un cache en un appel).
@@ -221,7 +233,7 @@ app("Projets")
 | URL | Base de données |
 |---|---|
 | `memory://` (par défaut) | en mémoire, partagée entre les workers |
-| `memory://data/app.facile` | en mémoire, gardée dans un fichier |
+| `memory://data/app.facile` | en mémoire, gardée dans un fichier (chiffré avec `MEMORY_ENCRYPTION_KEY`) |
 | `sqlite://app.db` | SQLite, compilé dans `facile` |
 | `postgres://...` | PostgreSQL, en TLS |
 | `mysql://...`, `mariadb://...` | MySQL et MariaDB |
@@ -256,7 +268,7 @@ app("Boutique")
 ```
 
 - **Les vues** sont des fonctions qui portent le nom des éléments HTML (`div`, `h1`, `a`, `form`, `table`..., `h("une-balise")`), avec `fragment`, `raw`, `render`, `stylesheet`, `script` et `meta` ; les textes sont toujours échappés.
-- **`page`** écrit tout le `<head>` : titre, description, URL canonique, Open Graph, Twitter, JSON-LD, hreflang, icône. `theme: true` donne un thème intégré, `transitions`, `prefetch` et `prerender` rendent les changements de page aussi vifs que dans une application.
+- **`page`** écrit tout le `<head>` : titre, description, URL canonique, Open Graph, Twitter, JSON-LD, hreflang, icône ; `title_template`, `base_url`, `locale`, `twitter` et `site_name` se donnent une fois pour toutes les pages à `settings`, `style` est du CSS écrit dans la page. Un réglage que `page` ne connaît pas est signalé par `facile check`. `theme: true` donne un thème intégré, `transitions`, `prefetch` et `prerender` rendent les changements de page aussi vifs que dans une application.
 - **`markdown`** rend la documentation, avec le code Rythme coloré (`highlight`) et un sommaire (`toc`).
 - **`template(nom valeurs)`** rend un fichier de `templates/` dans le langage de Jinja (minijinja : héritage, inclusions, macros, boucles, filtres, valeurs échappées).
 - **`pwa`** sert un manifeste et un service worker : l'application s'installe, et marche hors ligne.
@@ -291,12 +303,14 @@ fn view(etat) = section([
 component = {name: "liste" init update view}
 ```
 
-- **Les effets** : `with_effects(etat [...])` demande au navigateur `fetch_json`, `send_json`, `after`, `save` et `load` (`localStorage`), `navigate`, `focus` ; leurs résultats reviennent à `update` comme des messages. `evaluate` exécute un programme Rythme à part.
+- **Les effets** : `with_effects(etat [...])` demande au navigateur `fetch_json`, `send_json`, `after`, `save` et `load` (`localStorage`, ou le `sessionStorage` de l'onglet avec `{storage: :session}`), `navigate`, `focus` ; leurs résultats reviennent à `update` comme des messages. `evaluate` exécute un programme Rythme à part.
+- **Des enregistrements gardés dans le navigateur** : `browser.save`, `browser.find`, `browser.all` (`where`, `order_by`, `limit`), `browser.watch`, `browser.delete`, `browser.clear`, dans IndexedDB, là hors ligne aussi.
+- **Des écrans sans charger de page** : `location(Deplace)` donne l'adresse maintenant et à chaque changement, `navigate(url {reload: false})` la change, comme les liens de l'îlot et le bouton retour.
 - **Des données partagées** : tous les îlots qui demandent la même clé à `query` montrent les mêmes données, chargées une seule fois ; `mutate` envoie un changement et recharge les requêtes qu'il nomme, `invalidate`, `set_query` (une mise à jour optimiste) et `drop_query` font le reste. `watch` suit une valeur gardée par `save`, dans tous les îlots et tous les onglets : un panier et son compteur.
-- **Un socket** : `ws_open`, `ws_send`, `ws_close` ; une connexion qui tombe est rouverte.
+- **Un socket et un flux** : `ws_open`, `ws_send`, `ws_close`, et `sse_open` pour les Server-Sent Events ; une connexion qui tombe est rouverte.
 - **De la 3D, avec de la physique** : `scene3d({camera lights meshes})` dans une vue est une scène décrite comme des données, dessinée avec WebGL 2 (lumières, ombres, textures) et animée par une physique des corps rigides (masses, gravité, forces, collisions ; `push3d` donne une poussée), avec les moteurs d'[Active](https://github.com/maxlestage/Active). Son module n'est chargé que par les pages qui ont une scène.
 
-### WebSocket
+### WebSocket et Server-Sent Events
 
 ```rythme
 fn discussion(evenement)
@@ -323,6 +337,25 @@ entre les workers ; une route ordinaire leur parle avec `ws.publish` et les comp
 peuvent se connecter (`origins`), les messages ont une taille maximale et les sockets silencieux
 reçoivent un ping, puis sont fermés.
 
+```rythme
+fn commandes(req) = [sse.join("commandes") sse.send("connecté")]
+
+fn payee(req) = {atteints: sse.publish("commandes" {event: "payee" data: req.json()?})}
+
+fn jusqua(n) = if n < 3 then Some(["ligne {n}\n" n + 1]) else None
+
+app("Boutique")
+  |> on_sse("/commandes/evenements" commandes)  # EventSource dans le navigateur
+  |> on_post("/commandes/payee" payee)
+  |> on_get("/export" fn(req) = stream(0 jusqua))
+```
+
+`on_sse` garde une connexion ouverte pour les Server-Sent Events : son handler rejoint des salons
+et envoie les premiers événements, `sse.publish` atteint tous les clients d'un salon depuis
+n'importe quel handler de n'importe quel worker, et des commentaires de maintien sont envoyés pour
+lui. `stream(etat etape)` et `sse.stream` font un corps pas à pas, à mesure que le client le
+prend : par morceaux en HTTP/1.1, en trames en HTTP/2 et HTTP/3.
+
 ### Sessions, comptes et panneau d'administration
 
 ```rythme
@@ -342,7 +375,7 @@ app("Tâches")
   |> admin_panel({models: [taches auth.users]})
 ```
 
-- **Les sessions** : `req.session()` est un enregistrement gardé dans un cookie signé, `with_session` l'écrit, `clear_session` y met fin. La clé est `APP_KEY`.
+- **Les sessions** : `req.session()` est un enregistrement gardé dans un cookie signé, `with_session` l'écrit, `clear_session` y met fin. La clé est `APP_KEY`. `settings(app {session: {store: :kv}})` la garde plutôt sur le serveur, dans le stockage clé-valeur : le cookie ne tient qu'un id signé, les connexions y sont gardées aussi, et `auth.logout_everywhere(utilisateur)` y met fin partout.
 - **Les comptes** : `auth.accounts` ajoute les pages d'inscription, de connexion, de déconnexion, de mot de passe oublié et de codes à deux facteurs, `req.user()`, les middlewares `auth.login_required` et `auth.admin_required`, le modèle `auth.users`, `auth.create_user` et `auth.set_password`. Les mots de passe sont hachés avec Argon2id, les échecs sont comptés (par toutes les instances ensemble), les liens de réinitialisation sont signés et ne servent qu'une fois, les secrets des deux facteurs sont chiffrés dans la base.
 - **Le panneau d'administration** : `admin_panel` donne aux modèles un tableau de bord, des listes avec recherche, tri, filtres et pages, et des formulaires vérifiés par les règles de leurs champs. Les administrateurs entrent ; les champs nommés `password`, `secret` ou `token` ne sont jamais montrés.
 
@@ -380,8 +413,12 @@ le cache ne changent pas ; un certificat renouvelé est relu sur `SIGHUP`, et `f
 les fichiers comme le serveur le ferait. Derrière le routeur de Heroku, un proxy ou un CDN, ne
 donnez pas `tls` : il n'y a rien à faire.
 
-`facile serve` est le serveur de production : un worker par cœur, un arrêt propre sur `SIGTERM`.
-Le `Dockerfile`, `heroku.yml` et `app.json` de `facile new` déploient l'application telle quelle.
+`facile serve` est le serveur de production : un worker par cœur, un arrêt propre sur `SIGTERM` (ce
+qui est en train de répondre a 10 secondes), un refus de démarrer sur un port déjà pris, sur deux
+routes pour un même chemin, ou sur un `on_start` qui renvoie `Err`. Le `Dockerfile` (un
+utilisateur qui n'est pas root), `heroku.yml` et `app.json` de `facile new` déploient
+l'application telle quelle, et ses workflows GitHub fusionnent les branches dont les tests passent
+et les déploient sur Heroku.
 
 ### Tests
 
@@ -408,7 +445,8 @@ facile test
 Ce sont les tests de l'application du haut de cette page. `facile test` lance les tests écrits
 en Rythme contre l'application, sans ouvrir de port : chacun part d'une base vide en mémoire, où
 l'application a démarré. `client.get`, `client.post`, `client.put`, `client.patch`,
-`client.delete` et `client.request` envoient des requêtes et gardent les cookies ; `client.login`
+`client.delete` et `client.request` envoient des requêtes (JSON, formulaires, octets, formulaires
+avec des fichiers) et gardent les cookies ; `client.login`
 connecte un utilisateur sans passer par la page de connexion (`client.logout`, `client.forget`,
 `client.cookies`).
 
@@ -436,7 +474,7 @@ La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le si
 | | |
 |---|---|
 | Commencer | [démarrer](site/docs/fr/start.md), [venir de Paquets](site/docs/fr/paquets.md) |
-| Le serveur | [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [WebSocket](site/docs/fr/websocket.md) |
+| Le serveur | [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [WebSocket](site/docs/fr/websocket.md), [flux et Server-Sent Events](site/docs/fr/streaming.md) |
 | Les données | [ORM et bases de données](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md) |
 | Les pages et le navigateur | [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [la 3D dans un îlot](site/docs/fr/3d.md) |
 | Les utilisateurs | [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md) |
@@ -487,6 +525,9 @@ node tests/browser/scene.cjs http://localhost:3303           # des scènes 3D : 
 node tests/browser/https.cjs https://localhost:3443          # HTTP/2 et wss:// sur le HTTPS du serveur (crates/facile/tests/apps/https)
 node tests/browser/cors.cjs http://localhost:3304 http://127.0.0.1:3305   # une API appelée depuis une autre origine : requêtes préalables, origines fiables (crates/facile/tests/apps/cors, deux fois)
 node tests/browser/statics.cjs http://localhost:3316         # un fichier HTML statique derrière le bouclier, les fichiers cachés (crates/facile/tests/apps/statics)
+node tests/browser/bodies.cjs http://localhost:3318          # un fichier envoyé par un formulaire, des Server-Sent Events dans un îlot (crates/facile/tests/apps/bodies)
+node tests/browser/client.cjs http://localhost:3305          # des écrans sans charger de page, IndexedDB, sessionStorage (crates/facile/tests/apps/browser)
+node tests/browser/new.cjs http://localhost:3316             # l'application de `facile new` : rien dans la console
 ```
 
 ## Licence

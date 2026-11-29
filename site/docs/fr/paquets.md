@@ -13,7 +13,8 @@ Facile fait ce que fait [Paquets](https://github.com/maxlestage/Paquets), avec l
 | `req.param("id")`, `req.param_as::<i64>("id")` | `req.params.id`, `parse_int(req.params.id)?` (`400` quand ce n'est pas un nombre) |
 | `req.query("q")`, `req.query_as::<T>()` | `get(req.query "q")` : un enregistrement de textes |
 | `req.header(nom)`, `req.cookie(nom)` | `req.header(nom)`, `req.cookie(nom)` : `Some(texte)` ou `None` |
-| `req.json::<T>()`, `req.form::<T>()`, `req.text()` | `req.json()` (`Ok(valeur)` ou `Err(message)`), `req.form()` (un enregistrement de textes), `req.body()` |
+| `req.json::<T>()`, `req.form::<T>()`, `req.text()`, `req.bytes()` | `req.json()` (`Ok(valeur)` ou `Err(message)`), `req.form()` (un enregistrement de textes), `req.body()`, `req.bytes()` (une liste d'octets) |
+| `req.multipart()` | `req.multipart()` : `Ok({fields files})`, chaque fichier avec `save(chemin)`, `bytes()` et `body()` |
 | `ClientIp`, `ClientIpSource::heroku()` | `req.ip()`, `settings(app {client_ip: :heroku})` |
 | `req.state::<T>()`, `app.state(valeur)` | une valeur en haut d'`app.ry` (elle ne change jamais), ou le stockage clé-valeur `kv` (partagé par les workers) |
 | `req.db()` | `db.all(requete)`, `db.insert(modele enregistrement)`... partout où le code s'exécute |
@@ -36,6 +37,8 @@ Facile fait ce que fait [Paquets](https://github.com/maxlestage/Paquets), avec l
 | `app.database(url)`, `app.nuage(...)` | `database(app url)`, `nuage(app "data")` |
 | `app.migrate(...)`, `app.seed(...)`, `app.on_start(hook)` | `migrations(app [...])`, `seed(app fonction)`, `on_start(app fonction)` |
 | `app.security(paquets::shield(...))` | `middleware(app mw.shield({...}))` |
+| `middleware::timeout(d)`, `concurrency_limit(n)`, `compress()`, `decompress()` | `mw.timeout(secondes)`, `mw.concurrency(n)`, `mw.compress()` (Brotli ou gzip), `mw.decompress()` |
+| Les corps en flux et les Server-Sent Events de Vitesse | `stream(etat etape)`, `on_sse(app chemin handler)`, `sse.publish(salon evenement)`, `sse.stream(etat etape)` |
 | `app.port(n)`, `app.workers(n)`, `app.quiet()`, `app.body_limit(n)` | `settings(app {port: n workers: n quiet: true body_limit: n})` |
 | `app.pwa(...)`, `app.health()`, `app.metrics()`, `app.api_docs(...)`, `.doc(Operation::new(...))` | `pwa(app {...})`, `health(app)`, `metrics(app)`, `api_docs(app titre)`, `describe(app methode chemin {...})` |
 | `app.auth(Auth::new())`, `login_required`, `req.user()` | `auth.accounts(app {...})`, `auth.login_required`, `req.user()` |
@@ -80,19 +83,17 @@ Facile fait ce que fait [Paquets](https://github.com/maxlestage/Paquets), avec l
 - **Les fichiers nommés dans l'application sont lus depuis son dossier**, d'où que `facile` ait été lancé (Paquets : le dossier courant).
 - **Les réponses de `mw.idempotency` sont gardées dans la mémoire d'un serveur** ; `{store: :kv}` les partage par la base.
 - **Les messages WebSocket font 1 Mio au plus par défaut** (Paquets : 16 Mio) : `on_ws(app chemin handler {max_message: ...})`.
-- **Les îlots partagent un seul runtime WebAssembly**, l'interpréteur de Rythme, d'environ 1,8 Mo compressé, chargé une fois (un compteur de Paquets pèse environ 37 ko : ses îlots sont compilés depuis Rust).
+- **Les îlots partagent un seul runtime WebAssembly**, l'interpréteur de Rythme, d'environ 1,5 Mo compressé avec Brotli, chargé une fois (un compteur de Paquets pèse environ 37 ko : ses îlots sont compilés depuis Rust).
 - **Les migrations sont numérotées** (`migrations/0001_add_slug.ry` ; Paquets : l'heure UTC).
 - **`facile doctor` vérifie le projet** (l'application, la base, `APP_KEY`, le certificat, le port), pas les outils installés.
-- **`facile dev` recharge les pages** en demandant au serveur chaque seconde, pas par des Server-Sent Events.
+- **`facile dev` recharge les pages** en demandant au serveur environ toutes les 0,7 s, pas par des Server-Sent Events.
 
-## Ce qui n'est pas encore là
+## Corps, fichiers et limites
 
-- **L'envoi de fichiers** (`req.multipart()`) et **les octets bruts d'un corps** (`req.bytes()`) : `req.body()` est du texte.
-- **Les requêtes `Range` et `Last-Modified`** pour les fichiers statiques et `send_file`, qui sont lus en entier.
-- **Les réponses en flux et les Server-Sent Events**.
-- **Brotli** : `mw.compress()` n'écrit que du gzip.
-- **Un délai par requête et une limite de requêtes simultanées** (`timeout`, `concurrency_limit`).
-- **Une limite à l'arrêt** : sur `SIGTERM`, le serveur attend les handlers en cours, aussi longs soient-ils (Paquets : 10 secondes).
+- **Un formulaire avec des fichiers est lu en entier**, sous la limite des corps (8 Mio), puis `req.multipart()` donne ses champs et ses fichiers (Paquets lit un champ à la fois) : relevez `body_limit` pour de plus gros fichiers ; `req.multipart({max_file max_files max_parts max_field})` fixe des limites plus basses pour un formulaire.
+- **Une seule plage par requête** : `Range: bytes=0-9` reçoit un `206`, une requête de plusieurs plages reçoit le fichier entier (`200`).
+- **`mw.timeout` arrête un handler à son prochain appel** à la base, au stockage clé-valeur ou à la requête (un calcul sans de tels appels, par un budget d'appels), puis répond `503` ; une fonction de Rythme qui attend (`sleep`, `http_get`) et les tâches des autres cœurs ne sont pas interrompues.
+- **`mw.concurrency` compte les requêtes qui atteignent un handler** : les fichiers statiques, les sockets, les flux d'événements et ce que le bouclier refuse ne sont pas comptés.
 
 ## Ce qui est affaire de compilation
 

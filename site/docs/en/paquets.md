@@ -13,7 +13,8 @@ Facile does what [Paquets](https://github.com/maxlestage/Paquets) does, with the
 | `req.param("id")`, `req.param_as::<i64>("id")` | `req.params.id`, `parse_int(req.params.id)?` (`400` when it is not a number) |
 | `req.query("q")`, `req.query_as::<T>()` | `get(req.query "q")`: a record of texts |
 | `req.header(name)`, `req.cookie(name)` | `req.header(name)`, `req.cookie(name)`: `Some(text)` or `None` |
-| `req.json::<T>()`, `req.form::<T>()`, `req.text()` | `req.json()` (`Ok(value)` or `Err(message)`), `req.form()` (a record of texts), `req.body()` |
+| `req.json::<T>()`, `req.form::<T>()`, `req.text()`, `req.bytes()` | `req.json()` (`Ok(value)` or `Err(message)`), `req.form()` (a record of texts), `req.body()`, `req.bytes()` (a list of bytes) |
+| `req.multipart()` | `req.multipart()`: `Ok({fields files})`, each file with `save(path)`, `bytes()` and `body()` |
 | `ClientIp`, `ClientIpSource::heroku()` | `req.ip()`, `settings(app {client_ip: :heroku})` |
 | `req.state::<T>()`, `app.state(value)` | a value at the top of `app.ry` (it never changes), or the key-value store `kv` (shared by the workers) |
 | `req.db()` | `db.all(query)`, `db.insert(model record)`... wherever the code runs |
@@ -36,6 +37,8 @@ Facile does what [Paquets](https://github.com/maxlestage/Paquets) does, with the
 | `app.database(url)`, `app.nuage(...)` | `database(app url)`, `nuage(app "data")` |
 | `app.migrate(...)`, `app.seed(...)`, `app.on_start(hook)` | `migrations(app [...])`, `seed(app function)`, `on_start(app function)` |
 | `app.security(paquets::shield(...))` | `middleware(app mw.shield({...}))` |
+| `middleware::timeout(d)`, `concurrency_limit(n)`, `compress()`, `decompress()` | `mw.timeout(seconds)`, `mw.concurrency(n)`, `mw.compress()` (Brotli or gzip), `mw.decompress()` |
+| Vitesse's streaming bodies and Server-Sent Events | `stream(state step)`, `on_sse(app path handler)`, `sse.publish(room event)`, `sse.stream(state step)` |
 | `app.port(n)`, `app.workers(n)`, `app.quiet()`, `app.body_limit(n)` | `settings(app {port: n workers: n quiet: true body_limit: n})` |
 | `app.pwa(...)`, `app.health()`, `app.metrics()`, `app.api_docs(...)`, `.doc(Operation::new(...))` | `pwa(app {...})`, `health(app)`, `metrics(app)`, `api_docs(app title)`, `describe(app method path {...})` |
 | `app.auth(Auth::new())`, `login_required`, `req.user()` | `auth.accounts(app {...})`, `auth.login_required`, `req.user()` |
@@ -80,19 +83,17 @@ Facile does what [Paquets](https://github.com/maxlestage/Paquets) does, with the
 - **Files written in the application are read from its folder**, wherever `facile` was started (Paquets: the working directory).
 - **The answers of `mw.idempotency` are kept in the memory of one server**; `{store: :kv}` shares them through the database.
 - **WebSocket messages are 1 MiB at most by default** (Paquets: 16 MiB): `on_ws(app path handler {max_message: ...})`.
-- **The islands share one WebAssembly runtime**, the Rythme interpreter, about 1.8 MB compressed, loaded once (a counter of Paquets is about 37 kB: its islands are compiled from Rust).
+- **The islands share one WebAssembly runtime**, the Rythme interpreter, about 1.5 MB compressed with Brotli, loaded once (a counter of Paquets is about 37 kB: its islands are compiled from Rust).
 - **Migrations are numbered** (`migrations/0001_add_slug.ry`; Paquets: the UTC time).
 - **`facile doctor` checks the project** (the application, the database, `APP_KEY`, the certificate, the port), not the tools installed.
-- **`facile dev` reloads the pages** by asking the server every second, not through Server-Sent Events.
+- **`facile dev` reloads the pages** by asking the server about every 0.7 s, not through Server-Sent Events.
 
-## What is not there yet
+## Bodies, files and limits
 
-- **File uploads** (`req.multipart()`) and **the raw bytes of a body** (`req.bytes()`): `req.body()` is text.
-- **Range requests and `Last-Modified`** for static files and `send_file`, which are read whole.
-- **Streaming responses and Server-Sent Events**.
-- **Brotli**: `mw.compress()` writes gzip only.
-- **A timeout per request and a concurrency limit** (`timeout`, `concurrency_limit`).
-- **A cap on the stop**: on `SIGTERM`, the server waits for the handlers that are running, however long they take (Paquets: 10 seconds).
+- **A form with files is read whole**, under the body limit (8 MiB), then `req.multipart()` gives its fields and files (Paquets reads one field at a time): raise `body_limit` for larger files; `req.multipart({max_file max_files max_parts max_field})` sets lower limits for one form.
+- **One range per request**: `Range: bytes=0-9` gets a `206`, a request for several ranges gets the whole file (`200`).
+- **`mw.timeout` stops a handler at its next call** to the database, the key-value store or the request (a computation without such calls, by a budget of calls), then answers `503`; a function of Rythme that waits (`sleep`, `http_get`) and the tasks of other cores are not interrupted.
+- **`mw.concurrency` counts the requests that reach a handler**: static files, sockets, streams of events and what the shield refuses are not counted.
 
 ## What is a matter of build
 

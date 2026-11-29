@@ -8,9 +8,16 @@ fn discussion(evenement)
   end
 end
 
-## Une route ordinaire parle au salon.
-fn annoncer(req) = {envoye_a: ws.publish("salon" req.body())}
+## Des Server-Sent Events, pour qui ne fait qu'écouter.
+fn nouvelles(req) = [sse.join("nouvelles")]
+
+## Une route ordinaire parle aux deux.
+fn annoncer(req) = {
+  salon: ws.publish("salon" req.body())
+  fil: sse.publish("nouvelles" req.body())
+}
 
 app("Discussion")
   |> on_ws("/salon/:nom" discussion)
+  |> on_sse("/nouvelles" nouvelles)
   |> on_post("/annonce" annoncer)

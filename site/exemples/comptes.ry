@@ -4,6 +4,7 @@ fn tableau_de_bord(req)
 end
 
 app("Tâches")
+  |> settings({session: {store: :kv}})             # sessions gardées sur le serveur
   |> auth.accounts({admins: ["moi@example.com"]})  # /register, /login, /account...
   |> on_get("/tableau-de-bord" tableau_de_bord [auth.login_required])
   |> admin_panel({models: [taches auth.users]})  # /admin

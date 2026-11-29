@@ -308,11 +308,15 @@ fn the_documentation_says_what_the_modules_weigh() {
         let start = text[..end].rfind(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).map_or(0, |i| i + 1);
         text[start..end].replace(',', ".").parse().unwrap_or_else(|_| panic!("no number before `{after}`"))
     };
+    // With Brotli, as the server sends them in production (files over 1 MiB: quality 5).
+    let squeezed = |file: &str| megabytes(facile::http::brotli(&std::fs::read(root.join("assets").join(file)).unwrap(), 5).len());
     let (raw, gz) = compressed("facile.wasm");
     let (_, scene) = compressed("scene.wasm");
-    for (page, unit, squeezed, before) in
-        [("en/islands.md", " MB", " compressed", " before compression"), ("fr/islands.md", " Mo", " compressé", " avant compression")]
-    {
+    let (br, scene_br) = (squeezed("facile.wasm"), squeezed("scene.wasm"));
+    for (page, unit, squeezed, before, brotli) in [
+        ("en/islands.md", " MB", " compressed", " before compression", " with Brotli"),
+        ("fr/islands.md", " Mo", " compressé", " avant compression", " avec Brotli"),
+    ] {
         let text = std::fs::read_to_string(root.join("../../site/docs").join(page)).unwrap();
         let said = number_before(&text, &format!("{unit}{squeezed}"));
         assert!((said - gz).abs() <= 0.1, "{page} says {said}{unit}{squeezed}, facile.wasm is {gz:.2}");
@@ -322,5 +326,11 @@ fn the_documentation_says_what_the_modules_weigh() {
         let rest = &text[text.find(&format!("{unit}{squeezed}")).unwrap() + 1..];
         let said = number_before(rest, &format!("{unit}{squeezed}"));
         assert!((said - scene).abs() <= 0.1, "{page} says {said}{unit}{squeezed} for the 3D, scene.wasm is {scene:.2}");
+        // What the browsers get: Brotli.
+        let said = number_before(&text, &format!("{unit}{brotli}"));
+        assert!((said - br).abs() <= 0.1, "{page} says {said}{unit}{brotli}, facile.wasm is {br:.2}");
+        let rest = &text[text.find(&format!("{unit}{brotli}")).unwrap() + 1..];
+        let said = number_before(rest, &format!("{unit}{brotli}"));
+        assert!((said - scene_br).abs() <= 0.1, "{page} says {said}{unit}{brotli} for the 3D, scene.wasm is {scene_br:.2}");
     }
 }

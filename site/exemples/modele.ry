@@ -1,5 +1,6 @@
 projets = model("projets" {
   nom: field(:text {required: true unique: true})
+  terminees: field(:int {default: 0})
   taches: has_many("taches" :projet)
 })
 
@@ -12,5 +13,5 @@ fn urgentes(req) = taches
 
 fn terminer(req) = db.transaction do
   tache = db.update(taches req.params.id {fait: true})?
-  db.insert(journal {texte: "Terminé : {tache.titre}"})
+  db.update(projets tache.projet {terminees: db.increment()})
 end

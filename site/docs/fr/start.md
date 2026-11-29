@@ -11,7 +11,7 @@ cargo install --git https://github.com/maxlestage/Facile facile --locked
 facile version
 ```
 
-La commande `facile` contient tout, dans un seul programme d'environ 29 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Deux choses ne sont compilées que sur demande, parce qu'elles apportent beaucoup de dépendances : MongoDB (`--features mongodb`) et HTTP/3 (`--features http3`), ajoutés à la fin de la ligne `cargo install`.
+La commande `facile` contient tout, dans un seul programme d'environ 32 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Deux choses ne sont compilées que sur demande, parce qu'elles apportent beaucoup de dépendances : MongoDB (`--features mongodb`) et HTTP/3 (`--features http3`), ajoutés à la fin de la ligne `cargo install`.
 
 ## Une première application
 
@@ -88,8 +88,8 @@ app("Tâches")
 
 - [Routes et pages](/docs/routes), [Requêtes et réponses](/docs/requests), [Middlewares](/docs/middlewares) : chemins, paramètres, groupes, ce qu'un handler lit et renvoie ;
 - [ORM et bases de données](/docs/orm) et [Nuage DB](/docs/nuage) : modèles, requêtes, relations, transactions, migrations ;
-- [Vues et SEO](/docs/views), [Îlots WebAssembly](/docs/islands) et [La 3D dans un îlot](/docs/3d) : les pages, et des composants en Rythme dans le navigateur ;
-- [WebSocket](/docs/websocket) : sockets, salons, îlots en direct ;
+- [Vues et SEO](/docs/views), [Îlots WebAssembly](/docs/islands) et [La 3D dans un îlot](/docs/3d) : les pages et les modèles, et des composants en Rythme dans le navigateur ;
+- [WebSocket](/docs/websocket) et [Flux et Server-Sent Events](/docs/streaming) : sockets, salons, îlots en direct, fils d'événements, corps faits au fil du temps ;
 - [Authentification](/docs/authentication) et [Panneau d'administration](/docs/admin) : sessions, comptes, et un panneau pour vos modèles ;
 - [Sécurité](/docs/security), [Exploitation](/docs/operations) et [Déployer](/docs/deploy) : le bouclier, bilan de santé et métriques, Docker, Heroku, HTTPS sans proxy ;
 - [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile make:*`, `facile test`, `facile doctor` ;
