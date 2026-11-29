@@ -236,6 +236,7 @@ web: exec bin/facile serve site
 | `NUAGE_TOKEN` | le jeton de l'application sur le serveur Nuage DB (jamais dans l'adresse) |
 | `NUAGE_BRANCH` | une branche de la base sur le serveur, créée si elle manque (aperçus) |
 | `NUAGE_ENCRYPTION_KEY` | chiffre le dossier de Nuage DB (inutile avec un serveur, qui a la sienne) |
+| `MEMORY_ENCRYPTION_KEY` | chiffre le fichier de `memory://fichier` (voir [ORM](/docs/orm#la-base-en-memoire-gardee-dans-un-fichier)) |
 | `NUAGE_ADMIN_TOKEN` | lu par `facile nuage create` et `facile nuage list` seulement, depuis votre terminal : le jeton de gestion du serveur |
 | `TLS_CERT`, `TLS_KEY` | deux fichiers PEM, le certificat et sa clé privée : le serveur parle HTTPS et HTTP/2 lui-même (voir [HTTPS sans proxy](#https-sans-proxy) ; HTTP/3 avec `{tls: {http3: true}}`). L'emportent sur `settings(app {tls: ...})` |
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |

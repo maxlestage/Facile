@@ -86,6 +86,14 @@ La sorte de `id` se choisit quand la table est faite : la changer pour une table
 
 **Les tables se créent seules** : au démarrage, `facile` crée les tables des modèles de `models(...)` et ajoute les colonnes qui leur manquent. Les noms de tables et de champs sont vérifiés (minuscules, chiffres, `_`) : ils ne peuvent pas servir d'injection SQL, et toutes les valeurs passent en paramètres.
 
+Un nouveau champ doit être de ceux dont les lignes existantes peuvent se passer : facultatif, ou avec un `default`. Un nouveau champ `required` et sans `default`, sur une table qui a des lignes, **arrête le démarrage** avant que rien ne change :
+
+```text
+impossible d'ajouter le champ `taches.slug` : les lignes existantes n'auraient pas de valeur pour lui : donnez-lui un `default`, laissez-le facultatif (sans `required: true`), ou remplissez-le dans une migration qui a le modèle pour étape
+```
+
+La migration est le moyen d'ajouter un tel champ : elle ajoute la colonne, la remplit, et le démarrage continue (voir [Migrations](#migrations) : `migration(3 "remplir_slug" [taches fn() = ...])`). Une table vide prend n'importe quel champ. Sur Redis et MongoDB, où une table n'a pas de liste de colonnes, Facile retient les champs que chaque table a reçus (dans `facile_columns`), à partir du premier démarrage avec cette version.
+
 ## Requêtes
 
 Un modèle est aussi la requête de toutes ses lignes. Chaque fonction en renvoie une nouvelle :
@@ -290,6 +298,8 @@ db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? AND fait = 
 
 Une instruction qui lit donne ses lignes ; une instruction qui écrit donne le nombre de lignes qu'elle a ajoutées, changées ou supprimées (`db.sql("UPDATE taches SET fait = ? WHERE priorite < ?", [true 2])` vaut `Ok(3)`), et une instruction avec `RETURNING` ses lignes.
 
+`db.to_sql(requête)` montre le SQL que Facile écrit lui-même pour une requête, sans l'exécuter : `{sql: "SELECT ... WHERE \"fait\" = ? ORDER BY \"id\" LIMIT 20" params: [false]}`, dans le SQL de la base utilisée, ou de celle que vous nommez (`db.to_sql(q :postgres)` ; `:sqlite`, `:mysql`, `:nuage`), ce qu'une base qui ne lit pas de SQL demande. Un `:matches` est montré comme la recherche de ses mots (les mots entiers sont reconnus parmi les lignes).
+
 Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases qui lisent du SQL (SQLite, PostgreSQL, MySQL, Nuage DB) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
 
 ## Une API REST en une ligne
@@ -303,13 +313,14 @@ app("API") |> resource("/api/taches" taches)
 | `GET /api/taches` | la liste ; `?fait=false` filtre, `?q=lait` cherche, `?order=-id` trie, `?limit=10&offset=20`, ou `?page=2&per_page=10` ; le nombre de lignes avant `limit` et `offset` est dans l'en-tête `X-Total-Count` |
 | `POST /api/taches` | crée (JSON ou formulaire) : `201` et la ligne |
 | `GET /api/taches/:id` | une ligne |
-| `PUT /api/taches/:id` | remplace tous les champs |
+| `PUT /api/taches/:id` | remplace tous les champs : celui que le corps omet reprend son `default`, ou est vidé s'il n'en a pas |
 | `PATCH /api/taches/:id` | change les champs donnés |
 | `DELETE /api/taches/:id` | `204` |
 
 | Quand | Statut | Corps |
 |---|---|---|
 | le corps n'est pas un objet JSON (ni un formulaire) | `400` | `{"error": "le corps doit être un objet JSON"}` |
+| `?limit=` ou `?offset=` n'est pas un nombre entier, zéro ou plus | `400` | ``{"error": "`limit` doit être un nombre entier, zéro ou plus (reçu `abc`)"}`` |
 | aucune ligne n'a cet `id` (un `id` qu'aucune ligne du modèle ne peut avoir aussi : pas un nombre, pas un UUID) | `404` | `{"error": "not found"}` |
 | une valeur `unique` est déjà prise | `409` | `{"status": 409, "error": "courriel est déjà pris", "fields": {"courriel": "est déjà pris"}}` |
 | les règles des champs refusent la ligne | `422` | `{"status": 422, "error": "...", "fields": {"titre": "est obligatoire"}}` |
@@ -469,6 +480,14 @@ Tout ce que décrit cette page fonctionne sur chacune : modèles, colonnes ajout
 Le fichier est du texte, un changement par ligne, chacun avec une somme de contrôle. Un changement est ajouté à la fin, en une écriture, quand il est gardé (à la fin de sa transaction) : il survit à un plantage du serveur. Une ligne coupée par un plantage se reconnaît à sa somme et est écartée au démarrage suivant (une copie du fichier est gardée à côté, avec `.damaged`). De temps en temps, et à chaque démarrage, le fichier est réécrit en entier, plus court : dans un fichier voisin, qui prend ensuite sa place d'un coup, si bien que le fichier n'est jamais à moitié écrit.
 
 Il lui faut un disque qui reste (pas celui de Heroku), et un seul processus serveur : deux processus ne doivent pas ouvrir le même fichier.
+
+**Chiffré.** Avec `MEMORY_ENCRYPTION_KEY`, le fichier est chiffré : rien des tables ne s'y lit, et il ne s'ouvre pas sans sa clé.
+
+```sh
+MEMORY_ENCRYPTION_KEY=$(openssl rand -hex 32) DATABASE_URL=memory://data/app.facile facile serve
+```
+
+La variable contient une clé (64 chiffres hexadécimaux, ou le Base64 de 32 octets) ou une phrase secrète de 12 caractères ou plus, comme `NUAGE_ENCRYPTION_KEY`, et les primitives sont celles avec lesquelles Nuage DB chiffre son journal : AES-256-GCM pour chaque changement, sous des clés dérivées par HKDF-SHA256 (Argon2id pour une phrase secrète), nouvelles chaque fois que le fichier est réécrit en entier. Un fichier qui n'était pas chiffré l'est à partir du démarrage suivant avec la variable. Sans la variable, ou avec une autre clé, l'application ne démarre pas et dit pourquoi ; rien n'est lu, rien n'est écrit. Gardez la clé : sans elle le fichier est illisible.
 
 ### MySQL et MariaDB
 

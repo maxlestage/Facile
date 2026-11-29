@@ -378,6 +378,149 @@ fn refusals(url: &str) {
     });
 }
 
+/// An application written by the test, started on a database: what its start said.
+fn started(name: &str, source: String, url: &str, then: impl FnOnce(&mut Runtime) + Send + 'static) -> Result<(), String> {
+    global();
+    let dir = std::env::temp_dir().join(format!("facile-orm-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = dir.join("app.ry");
+    std::fs::write(&entry, source).unwrap();
+    let url = url.to_string();
+    let out = std::thread::Builder::new()
+        .stack_size(facile::STACK_SIZE)
+        .spawn(move || {
+            runtime::prepare_thread();
+            let mut rt = Runtime::load(&entry, false).expect("the application loads");
+            rt.settings.database = Some(url);
+            rt.start(true)?;
+            then(&mut rt);
+            Ok(())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+/// A model that gets a new field while its table has rows: a field the
+/// rows cannot fill (required, without a default) stops the start, before
+/// anything changes; the others are added.
+fn grows(url: &str) {
+    let table = format!("zz_grandit_{}", std::process::id());
+    let app = |fields: &str, more: &str| {
+        format!(
+            "t = model(\"{table}\" {{nom: :text {fields}}} {{timestamps: false}})\n\
+             fn vide(req)\n  db.delete_where(t)\n  \"vide\"\nend\n\
+             fn une(req) = db.insert(t {{nom: \"Ada\"}}) |> map(fn(r) = \"une\")\n\
+             fn toutes(req) = db.all(t)\n\
+             app(\"Grandit\") |> models([t]) |> on_get(\"/vide\" vide) |> on_get(\"/une\" une) |> on_get(\"/toutes\" toutes){more}\n"
+        )
+    };
+    let start = |fields: &str, more: &str, then: fn(&mut Runtime)| started("grandit-app", app(fields, more), url, then);
+    // A table with one row.
+    start("", "", |rt| {
+        assert_eq!(get(rt, "/vide").1, "vide");
+        assert_eq!(get(rt, "/une").1, "une");
+    })
+    .expect("the first version starts");
+    // A required field without a default: the row has nothing to put in it.
+    let e = start("code: field(:text {required: true})", "", |_| ()).expect_err("the rows cannot fill the field");
+    assert!(e.contains(&format!("cannot add the field `{table}.code`")) && e.contains("existing rows would have no value for it"), "{e}");
+    assert!(e.contains("`default`") && e.contains("migration"), "{e}");
+    // Refused again at the next start: nothing was changed by the first.
+    start("code: field(:text {required: true})", "", |_| ()).expect_err("still refused");
+    // Optional, or with a default: added. The rows that were there hold nothing for it.
+    start("code: :text rang: field(:int {required: true default: 1})", "", |rt| {
+        let (s, b) = get(rt, "/toutes");
+        assert!(s == 200 && b.contains("\"nom\":\"Ada\"") && b.contains("\"code\":null"), "{s} {b}");
+    })
+    .expect("fields the rows can do without are added");
+    // Required and filled by a migration that has the model as a step: added, then filled.
+    // (A version of its own: the servers of the tests remember the migrations of other tests.)
+    let version = 7_000_000 + std::process::id() as u64;
+    let fills = &format!(
+        " |> migrations([migration({version} \"remplir_ville\" [t fn() = db.update_where(t |> where(:ville None) {{ville: \"Paris\"}})])])"
+    );
+    start("code: :text rang: field(:int {default: 1}) ville: field(:text {required: true})", fills, |rt| {
+        let (s, b) = get(rt, "/toutes");
+        assert!(s == 200 && b.contains("\"ville\":\"Paris\""), "{s} {b}");
+        assert_eq!(get(rt, "/vide").1, "vide");
+    })
+    .expect("a migration filled the field");
+    // An empty table takes any field.
+    start(
+        "code: :text rang: field(:int {default: 1}) ville: field(:text {required: true}) pays: field(:text {required: true})",
+        fills,
+        |_| (),
+    )
+    .expect("no row to fill");
+}
+
+#[test]
+fn a_new_required_field_on_a_table_that_has_rows() {
+    let dir = std::env::temp_dir().join(format!("facile-orm-grandit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    grows(&format!("sqlite://{}", dir.join("base.db").display()));
+    let file = dir.join("base.facile");
+    grows(&format!("memory://{}", file.display()));
+    facile::orm::memory::close(&file);
+    #[cfg(feature = "nuage")]
+    {
+        let folder = dir.join("nuage");
+        grows(&format!("nuage://{}", folder.display()));
+        facile::orm::nuage::folder::close(&folder);
+    }
+    for variable in ["FACILE_TEST_POSTGRES", "FACILE_TEST_MYSQL", "FACILE_TEST_REDIS", "FACILE_TEST_NUAGE"] {
+        if let Some(url) = server(variable) {
+            let _alone = alone();
+            grows(&url);
+        }
+    }
+    #[cfg(feature = "mongodb")]
+    if let Some(url) = server("FACILE_TEST_MONGODB") {
+        let _alone = alone();
+        grows(&url);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `db.to_sql`: the SQL of a query, of the database in use or of the one named.
+#[test]
+fn the_sql_of_a_query() {
+    const POSTGRES: &str = r#"{"sql":"SELECT \"id\", \"membre_id\", \"equipe\", \"fonction\", \"e_mail\", \"annee\", \"created_at\", \"updated_at\" FROM \"adhesions\" WHERE \"fonction\" = $1 AND \"annee\" > $2 AND (\"equipe\" IN ($3, $4) OR \"e_mail\" IS NULL) ORDER BY \"annee\" DESC NULLS LAST LIMIT 3 OFFSET 6","params":["chef",2020,"rouge","bleue"]}"#;
+    with_app("memory://", |rt| {
+        // A database that does not read SQL says which ones do.
+        let (s, b) = get(rt, "/vers-sql");
+        assert!(s == 500 && b.contains("memory does not read SQL") && b.contains("db.to_sql(query :postgres)"), "{s} {b}");
+        assert_eq!(get(rt, "/vers-sql?base=postgres"), (200, POSTGRES.to_string()));
+        let (s, b) = get(rt, "/vers-sql?base=mysql");
+        assert!(
+            s == 200
+                && b.contains("FROM `adhesions` WHERE `fonction` = ? AND `annee` > ?")
+                && b.ends_with(r#""params":["chef",2020,"rouge","bleue"]}"#),
+            "{s} {b}"
+        );
+        let (s, b) = get(rt, "/vers-sql?base=oracle");
+        assert!(s == 500 && b.contains(":sqlite, :postgres, :mysql or :nuage"), "{s} {b}");
+    });
+    let file = std::env::temp_dir().join(format!("facile-orm-sql-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    with_app(&format!("sqlite://{}", file.display()), |rt| {
+        // The database in use: SQLite's own way of writing it.
+        let (s, b) = get(rt, "/vers-sql");
+        assert!(
+            s == 200
+                && b.contains(r#"WHERE \"fonction\" = ? AND \"annee\" > ? AND"#)
+                && b.contains(r#"ORDER BY \"annee\" DESC LIMIT 3 OFFSET 6"#),
+            "{s} {b}"
+        );
+        assert_eq!(get(rt, "/vers-sql?base=postgres"), (200, POSTGRES.to_string()));
+    });
+    let _ = std::fs::remove_file(&file);
+}
+
 /// A relation through a table that does not link the two models is said when it is followed.
 #[test]
 fn a_table_between_that_links_nothing_is_said() {

@@ -228,6 +228,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.paginate(query page per_page)` | A page of rows: `{items page per_page total pages}` (20 per page unless given). |
 | `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all. |
 | `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` for a statement that reads, `Ok(number of rows changed)` for one that writes, or `Err(message)`. |
+| `db.to_sql(query database)` | The SQL that `db.all` sends for a query, and its parameters: `{sql params}`. In the SQL of the database in use, or of the one named (`:sqlite`, `:postgres`, `:mysql`, `:nuage`). |
 | `db.validate(model record)` | Checks a record by the rules of the fields, without writing it. |
 
 ## Nuage DB, migrations and seeds

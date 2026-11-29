@@ -398,6 +398,15 @@ impl Backend for Memory {
         Ok(())
     }
 
+    fn lacking(&mut self, m: &Model) -> Result<Vec<String>, String> {
+        let s = self.lock();
+        // Without a file, the tables start empty with the server: nothing was there before.
+        match s.tables.get(&m.table).filter(|t| s.journal.is_some() && !t.is_empty()) {
+            Some(t) => Ok(m.fields.iter().filter(|f| !t.columns.contains(&f.name)).map(|f| f.name.clone()).collect()),
+            None => Ok(Vec::new()),
+        }
+    }
+
     fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
         let s = self.lock();
         Ok(s.tables.get(&m.table).ok_or_else(|| missing(m))?.select(m, q))

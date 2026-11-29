@@ -228,6 +228,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.paginate(query page per_page)` | Une page de lignes : `{items page per_page total pages}` (20 par page sauf indication). |
 | `db.transaction(function)` | Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. Quand la base signale un conflit avec une autre transaction (un interblocage, un échec de sérialisation), la fonction est exécutée de nouveau, cinq fois en tout. |
 | `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` pour une instruction qui lit, `Ok(nombre de lignes changées)` pour une qui écrit, ou `Err(message)`. |
+| `db.to_sql(query database)` | Le SQL que `db.all` envoie pour une requête, et ses paramètres : `{sql params}`. Dans le SQL de la base utilisée, ou de celle qui est nommée (`:sqlite`, `:postgres`, `:mysql`, `:nuage`). |
 | `db.validate(model record)` | Vérifie un enregistrement selon les règles des champs, sans l'écrire. |
 
 ## Nuage DB, migrations et données de départ

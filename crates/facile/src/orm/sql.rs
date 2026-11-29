@@ -151,6 +151,11 @@ pub(super) fn indexes(m: &Model, d: Dialect) -> Vec<(String, String)> {
     out
 }
 
+/// The fields of the model the columns of its table (`existing`) do not hold.
+pub(super) fn lacking_fields(m: &Model, existing: &[String]) -> Vec<String> {
+    m.fields.iter().filter(|f| !existing.iter().any(|c| c == &f.name)).map(|f| f.name.clone()).collect()
+}
+
 /// `ALTER TABLE ... ADD COLUMN` for the columns the table lacks.
 pub(super) fn add_columns(m: &Model, existing: &[String], d: Dialect) -> Vec<String> {
     let mut out = Vec::new();
@@ -445,6 +450,13 @@ mod lite {
             let mut st = self.0.prepare_cached(&sql.text).map_err(err)?;
             st.execute(params_from_iter(sql.params.iter())).map(|n| n as i64).map_err(err)
         }
+
+        /// The columns the table has; none when it does not exist.
+        fn columns(&self, m: &Model) -> Result<Vec<String>, String> {
+            let mut st = self.0.prepare(&format!("PRAGMA table_info(\"{}\")", m.table)).map_err(err)?;
+            let names = st.query_map([], |r| r.get::<_, String>(1)).map_err(err)?;
+            Ok(names.flatten().collect())
+        }
     }
 
     impl Backend for Sqlite {
@@ -452,12 +464,17 @@ mod lite {
             "sqlite"
         }
 
+        fn lacking(&mut self, m: &Model) -> Result<Vec<String>, String> {
+            let existing = self.columns(m)?;
+            if existing.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = self.0.prepare(&format!("SELECT 1 FROM \"{}\" LIMIT 1", m.table)).and_then(|mut st| st.exists([])).map_err(err)?;
+            Ok(if rows { lacking_fields(m, &existing) } else { Vec::new() })
+        }
+
         fn migrate(&mut self, m: &Model) -> Result<(), String> {
-            let existing: Vec<String> = {
-                let mut st = self.0.prepare(&format!("PRAGMA table_info(\"{}\")", m.table)).map_err(err)?;
-                let names = st.query_map([], |r| r.get::<_, String>(1)).map_err(err)?;
-                names.flatten().collect()
-            };
+            let existing = self.columns(m)?;
             let mut statements =
                 if existing.is_empty() { vec![create_table(m, Dialect::Sqlite)] } else { add_columns(m, &existing, Dialect::Sqlite) };
             statements.extend(indexes(m, Dialect::Sqlite).into_iter().map(|(_, s)| s));
@@ -677,6 +694,18 @@ mod pg {
             Ok(())
         }
 
+        /// The columns the table has; none when it does not exist.
+        fn columns(&mut self, m: &Model) -> Result<Vec<String>, String> {
+            let found = self
+                .0
+                .query(
+                    "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = current_schema()",
+                    &[&m.table],
+                )
+                .map_err(err)?;
+            Ok(found.iter().map(|r| r.get::<_, String>(0)).collect())
+        }
+
         fn rows(&mut self, sql: &Sql) -> Result<Vec<Row>, String> {
             let st = self.0.prepare(&sql.text).map_err(err)?;
             let rs = self.0.query(&st, &params(&sql.params)).map_err(err)?;
@@ -693,17 +722,17 @@ mod pg {
             "postgres"
         }
 
+        fn lacking(&mut self, m: &Model) -> Result<Vec<String>, String> {
+            let existing = self.columns(m)?;
+            if existing.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = self.0.query(format!("SELECT 1 FROM \"{}\" LIMIT 1", m.table).as_str(), &[]).map_err(err)?;
+            Ok(if rows.is_empty() { Vec::new() } else { lacking_fields(m, &existing) })
+        }
+
         fn migrate(&mut self, m: &Model) -> Result<(), String> {
-            let existing: Vec<String> = self
-                .0
-                .query(
-                    "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = current_schema()",
-                    &[&m.table],
-                )
-                .map_err(err)?
-                .iter()
-                .map(|r| r.get::<_, String>(0))
-                .collect();
+            let existing = self.columns(m)?;
             let mut statements =
                 if existing.is_empty() { vec![create_table(m, Dialect::Postgres)] } else { add_columns(m, &existing, Dialect::Postgres) };
             statements.extend(indexes(m, Dialect::Postgres).into_iter().map(|(_, s)| s));
@@ -975,6 +1004,24 @@ mod my {
     impl Backend for Mysql {
         fn kind(&self) -> &'static str {
             "mysql"
+        }
+
+        fn lacking(&mut self, m: &Model) -> Result<Vec<String>, String> {
+            let existing: Vec<String> = Mysql::run(
+                self,
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?",
+                &[Cell::Text(m.table.clone())],
+                None,
+            )?
+            .rows
+            .iter()
+            .map(|r| r[0].as_text())
+            .collect();
+            if existing.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = Mysql::run(self, &format!("SELECT 1 FROM `{}` LIMIT 1", m.table), &[], None)?.rows;
+            Ok(if rows.is_empty() { Vec::new() } else { lacking_fields(m, &existing) })
         }
 
         fn migrate(&mut self, m: &Model) -> Result<(), String> {

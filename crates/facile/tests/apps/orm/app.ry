@@ -609,6 +609,15 @@ fn mots(req)
   "ok"
 end
 
+# The SQL of a query: of the database in use, or of the one the request names.
+fn vers_sql(req)
+  q = adhesions |> where(:role "chef") |> where(:depuis ">" 2020) |> where_any([[:equipe :in ["rouge" "bleue"]] [:courriel :is_null]]) |> order_by(:depuis :desc) |> limit(3) |> offset(6)
+  match req.query
+    {base} -> json(db.to_sql(q base))
+    _ -> json(db.to_sql(q))
+  end
+end
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -665,6 +674,7 @@ app("ORM")
   |> on_get("/cles" cles)
   |> on_get("/plusieurs" plusieurs)
   |> on_get("/mots" mots)
+  |> on_get("/vers-sql" vers_sql)
   |> on_get("/egare" egare)
   |> resource("/api/pays" pays)
   |> resource("/api/villes" villes)

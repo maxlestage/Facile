@@ -236,6 +236,7 @@ web: exec bin/facile serve site
 | `NUAGE_TOKEN` | the token of the application on the Nuage DB server (never in the address) |
 | `NUAGE_BRANCH` | a branch of the database on the server, made if it is missing (previews) |
 | `NUAGE_ENCRYPTION_KEY` | encrypts Nuage DB's folder (not used with a server, which has its own) |
+| `MEMORY_ENCRYPTION_KEY` | encrypts the file of `memory://file` (see [ORM](/en/docs/orm#the-in-memory-database-kept-in-a-file)) |
 | `NUAGE_ADMIN_TOKEN` | read by `facile nuage create` and `facile nuage list` only, from your terminal: the server's management token |
 | `TLS_CERT`, `TLS_KEY` | two PEM files, the certificate and its private key: the server speaks HTTPS and HTTP/2 itself (see [HTTPS without a proxy](#https-without-a-proxy); HTTP/3 with `{tls: {http3: true}}`). Win over `settings(app {tls: ...})` |
 | `FACILE_ENV` | `development` for detailed errors with `facile serve` |

@@ -86,6 +86,14 @@ The kind of `id` is chosen when the table is made: changing it for a table that 
 
 **Tables make themselves**: at startup, `facile` creates the tables of the models given to `models(...)` and adds the columns they lack. Table and field names are checked (lowercase, digits, `_`): they cannot carry SQL injection, and every value is sent as a parameter.
 
+A new field must be one the rows that exist can do without: optional, or with a `default`. A new field that is `required` and has no `default`, on a table that has rows, **stops the start** before anything changes:
+
+```text
+cannot add the field `tasks.slug`: existing rows would have no value for it: give it a `default`, leave it optional (without `required: true`), or fill it in a migration that has the model as a step
+```
+
+The migration is the way to add such a field: it adds the column, fills it, and the start goes on (see [Migrations](#migrations): `migration(3 "fill_slug" [tasks fn() = ...])`). An empty table takes any field. On Redis and MongoDB, where a table has no list of columns, Facile remembers the fields each table was given (in `facile_columns`), from the first start with this version.
+
 ## Queries
 
 A model is also the query of all its rows. Each function returns a new one:
@@ -290,6 +298,8 @@ db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? AND done = ?
 
 A statement that reads gives its rows; a statement that writes gives the number of rows it added, changed or removed (`db.sql("UPDATE tasks SET done = ? WHERE priority < ?", [true 2])` is `Ok(3)`), and a statement with `RETURNING` its rows.
 
+`db.to_sql(query)` shows the SQL Facile itself writes for a query, without running it: `{sql: "SELECT ... WHERE \"done\" = ? ORDER BY \"id\" LIMIT 20" params: [false]}`, in the SQL of the database in use, or of the one you name (`db.to_sql(q :postgres)`; `:sqlite`, `:mysql`, `:nuage`), which a database that does not read SQL asks for. A `:matches` is shown as the search of its words (the whole words are told from the rows).
+
 The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the databases that read SQL (SQLite, PostgreSQL, MySQL, Nuage DB); with the others it gives `Err(message)`. Put a comma between the text and the list: a list right after a text would take a character out of it.
 
 ## A REST API in one line
@@ -303,13 +313,14 @@ app("API") |> resource("/api/tasks" tasks)
 | `GET /api/tasks` | the list; `?done=false` filters, `?q=milk` searches, `?order=-id` sorts, `?limit=10&offset=20`, or `?page=2&per_page=10`; the number of rows before `limit` and `offset` is in the `X-Total-Count` header |
 | `POST /api/tasks` | creates (JSON or form): `201` and the row |
 | `GET /api/tasks/:id` | one row |
-| `PUT /api/tasks/:id` | replaces every field |
+| `PUT /api/tasks/:id` | replaces every field: one the body leaves out goes back to its `default`, or is emptied without one |
 | `PATCH /api/tasks/:id` | changes the fields given |
 | `DELETE /api/tasks/:id` | `204` |
 
 | When | Status | Body |
 |---|---|---|
 | the body is not a JSON object (nor a form) | `400` | `{"error": "the body must be a JSON object"}` |
+| `?limit=` or `?offset=` is not a whole number, zero or more | `400` | ``{"error": "`limit` must be a whole number, zero or more (got `abc`)"}`` |
 | no row has this `id` (an `id` no row of the model can have too: not a number, not a UUID) | `404` | `{"error": "not found"}` |
 | a `unique` value is already taken | `409` | `{"status": 409, "error": "email is already taken", "fields": {"email": "is already taken"}}` |
 | the rules of the fields refuse the row | `422` | `{"status": 422, "error": "...", "fields": {"title": "is required"}}` |
@@ -469,6 +480,14 @@ Every feature of this page works on each of them: models, added columns, validat
 The file is text, one change per line, each with a checksum. A change is added at the end, in one write, when it is kept (at the end of its transaction): it survives a crash of the server. A line cut short by a crash is recognised by its checksum and dropped at the next start (a copy of the file is kept next to it, with `.damaged`). From time to time, and at each start, the file is written whole again, shorter: to a file next to it, which then takes its place at once, so the file is never half written.
 
 It needs a disk that stays (not Heroku's), and one server process: two processes must not open the same file.
+
+**Encrypted.** With `MEMORY_ENCRYPTION_KEY`, the file is encrypted: nothing of the tables can be read in it, and it does not open without its key.
+
+```sh
+MEMORY_ENCRYPTION_KEY=$(openssl rand -hex 32) DATABASE_URL=memory://data/app.facile facile serve
+```
+
+The variable holds a key (64 hexadecimal digits, or the Base64 of 32 bytes) or a passphrase of 12 characters or more, like `NUAGE_ENCRYPTION_KEY`, and the primitives are the ones Nuage DB encrypts its log with: AES-256-GCM for each change, under keys derived with HKDF-SHA256 (Argon2id for a passphrase), new each time the file is written whole. A file that was not encrypted is, from the next start with the variable. Without the variable, or with another key, the application does not start and says why; nothing is read, nothing is written. Keep the key: without it the file cannot be read.
 
 ### MySQL and MariaDB
 

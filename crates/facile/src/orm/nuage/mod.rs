@@ -318,6 +318,12 @@ impl Backend for Nuage {
         Ok(())
     }
 
+    fn lacking(&mut self, m: &Model) -> Result<Vec<String>, String> {
+        let Some(existing) = self.columns(m)? else { return Ok(Vec::new()) };
+        let rows = self.try_run(&format!("SELECT 1 FROM \"{}\" LIMIT 1", m.table), Vec::new(), true).map_err(|f| self.fail(f))?.rows;
+        Ok(if rows.is_empty() { Vec::new() } else { super::sql::lacking_fields(m, &existing) })
+    }
+
     fn select(&mut self, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
         self.rows_of(m, select_sql(m, q, D))
     }

@@ -137,7 +137,7 @@ fn step(it: &mut Interp, v: &Value) -> Result<(), String> {
         Value::List(l) => l.iter().try_for_each(|s| step(it, s)),
         Value::Record(_) if field(v, "facile").and_then(name_of).as_deref() == Some("model") => {
             let m = orm::model::model_of(v)?;
-            orm::with_backend(|db| db.migrate(&m))
+            orm::migrate_model(&m)
         }
         // A step for each database: this one's, or `default`; none means nothing to do here.
         Value::Record(r) => match r.get(orm::kind()).or_else(|| r.get("default")) {

@@ -22,17 +22,25 @@ use super::{Backend, Cell, Row};
 /// The rows of a query that has a `:matches`, from a database that was
 /// asked for a little more.
 pub fn select(db: &mut dyn Backend, m: &Model, q: &Query) -> Result<Vec<Row>, String> {
-    // The conditions the database runs whole, and those told from its rows.
-    let (asked, told): (Vec<Filter>, Vec<Filter>) = q.filters.iter().cloned().partition(|f| !f.has_matches());
-    let mut wider = Query { filters: asked, order: q.order.clone(), ..Query::default() };
-    // A `:matches` alone is sent: the database keeps the rows that contain the words.
-    wider.filters.extend(told.iter().filter(|f| matches!(f, Filter::One(_))).cloned());
+    let (wider, told) = wider(q);
     let mut rows = db.select(m, &wider)?;
     let at = |column: &str| m.position(column);
     rows.retain(|row| keeps_all(&told, &|column| at(column).and_then(|i| row.get(i)).cloned().unwrap_or(Cell::Null)));
     let skip = q.offset.unwrap_or(0) as usize;
     let take = q.limit.map_or(usize::MAX, |l| l as usize);
     Ok(rows.into_iter().skip(skip).take(take).collect())
+}
+
+/// What the database is asked for a query that has a `:matches` (every
+/// row that may be kept, in the order of the query), and the conditions
+/// that are then told from its rows.
+pub fn wider(q: &Query) -> (Query, Vec<Filter>) {
+    // The conditions the database runs whole, and those told from its rows.
+    let (asked, told): (Vec<Filter>, Vec<Filter>) = q.filters.iter().cloned().partition(|f| !f.has_matches());
+    let mut wider = Query { filters: asked, order: q.order.clone(), ..Query::default() };
+    // A `:matches` alone is sent: the database keeps the rows that contain the words.
+    wider.filters.extend(told.iter().filter(|f| matches!(f, Filter::One(_))).cloned());
+    (wider, told)
 }
 
 /// `count`, `sum`, `avg`, `min` or `max` over those rows.

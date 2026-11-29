@@ -586,6 +586,40 @@ fn the_commands_of_the_database() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `MEMORY_ENCRYPTION_KEY` encrypts the file of `memory://file`: nothing of
+/// the tables is read in it, and it does not open without its key.
+#[test]
+fn the_file_of_the_database_in_memory_is_encrypted_by_a_key_of_the_environment() {
+    let dir = project("sealed");
+    let app = dir.to_str().unwrap();
+    let file = dir.join("donnees").join("base.facile");
+    let url = format!("memory://{}", file.display());
+    let key = "0123456789abcdef".repeat(4);
+    let with_key = |args: &[&str], key: &str| run(facile(args).env("DATABASE_URL", &url).env("MEMORY_ENCRYPTION_KEY", key));
+    let (ok, out) = with_key(&["db:migrate", app], &key);
+    assert!(ok && out.contains("6 migrations ran"), "{out}");
+    let (ok, out) = with_key(&["db:seed", app], &key);
+    assert!(ok && out.contains("2 seeds ran"), "{out}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("facile-memory 1 aes-256-gcm hkdf-sha256 "), "{text}");
+    for word in ["facile_migrations", "tables", "mig_", "put"] {
+        assert!(!text.contains(word), "`{word}` is read in the file: {text}");
+    }
+    // The key again: what was written is there.
+    let (ok, out) = with_key(&["db:status", app], &key);
+    assert!(ok && out.contains("applied") && !out.contains("pending"), "{out}");
+    // No key, another key, a passphrase too short: said, and the file is not touched.
+    let before = std::fs::read(&file).unwrap();
+    let (ok, out) = run(facile(&["db:status", app]).env("DATABASE_URL", &url));
+    assert!(!ok && out.contains("is encrypted: give its key in MEMORY_ENCRYPTION_KEY"), "{out}");
+    let (ok, out) = with_key(&["db:status", app], &"f".repeat(64));
+    assert!(!ok && out.contains("another key than the one of MEMORY_ENCRYPTION_KEY"), "{out}");
+    let (ok, out) = with_key(&["db:status", app], "court");
+    assert!(!ok && out.contains("too short for a passphrase"), "{out}");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `nuage(app "data")`, `DATABASE_URL` and `NUAGE_URL`: which one names the database.
 #[cfg(feature = "nuage")]
 #[test]

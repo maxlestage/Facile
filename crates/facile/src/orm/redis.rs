@@ -900,6 +900,10 @@ impl Backend for Redis {
         true
     }
 
+    fn documents(&self) -> bool {
+        true
+    }
+
     fn ping(&mut self) -> Result<(), String> {
         self.conn.call(&[b"PING"])?.ok().map(|_| ())
     }

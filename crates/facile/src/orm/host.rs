@@ -25,7 +25,7 @@ use rythme::symbol::Sym;
 use rythme::value::{List, Record, Shape, Value};
 
 use super::model::{base64, base64_bytes, model_named, model_of, time_text, valid_name, Field, Kind, Model, OnDelete, Through, KINDS};
-use super::query::{cell_of, Cond, Filter, Op, Query, OPERATORS};
+use super::query::{cell_of, Cond, Dialect, Filter, Op, Query, OPERATORS};
 use super::{Cell, Ran, Refusal};
 
 // ----- models -----------------------------------------------------------
@@ -1864,6 +1864,42 @@ fn numbered(sql: &str) -> String {
     out
 }
 
+/// `db.to_sql(query)`: the SQL that reads the rows of a query, and its parameters.
+fn db_to_sql(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    // What it says depends on the database in use.
+    mark_impure();
+    let m = model_arg(a, "db.to_sql", span)?;
+    let q = Query::from_value(&a[0], &m).map_err(|e| error("db.to_sql", e, span))?;
+    let dialect = match a.get(1) {
+        None => None,
+        Some(v) => Some(match name_of(v).as_deref() {
+            Some("sqlite") => Dialect::Sqlite,
+            Some("postgres" | "postgresql") => Dialect::Postgres,
+            Some("mysql" | "mariadb") => Dialect::Mysql,
+            Some("nuage") => Dialect::Nuage,
+            _ => {
+                return Err(error(
+                    "db.to_sql",
+                    tr("the database is :sqlite, :postgres, :mysql or :nuage", "la base est :sqlite, :postgres, :mysql ou :nuage"),
+                    span,
+                ))
+            }
+        }),
+    };
+    let (text, params) = super::to_sql(&m, &q, dialect).map_err(|e| error("db.to_sql", e, span))?;
+    let params = params
+        .iter()
+        .map(|c| match c {
+            Cell::Null => Value::Unit,
+            Cell::Int(n) => Value::Int(*n),
+            Cell::Float(f) => Value::Float(*f),
+            Cell::Bool(b) => Value::Bool(*b),
+            Cell::Text(t) => Value::text(t),
+        })
+        .collect();
+    Ok(util::record(vec![("sql", Value::text(&text)), ("params", Value::list(params))]))
+}
+
 /// `db.validate(taches record)`: `Ok(record)` or the same `Err` as `db.insert`, without writing.
 fn db_validate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let m = model_arg(a, "db.validate", span)?;
@@ -2101,6 +2137,15 @@ pub static DB: &[Builtin] = &[
         db_sql,
         "SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` for a statement that reads, `Ok(number of rows changed)` for one that writes, or `Err(message)`.",
         "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` pour une instruction qui lit, `Ok(nombre de lignes changées)` pour une qui écrit, ou `Err(message)`."
+    ),
+    host!(
+        "to_sql",
+        "db.to_sql(query database)",
+        1,
+        2,
+        db_to_sql,
+        "The SQL that `db.all` sends for a query, and its parameters: `{sql params}`. In the SQL of the database in use, or of the one named (`:sqlite`, `:postgres`, `:mysql`, `:nuage`).",
+        "Le SQL que `db.all` envoie pour une requête, et ses paramètres : `{sql params}`. Dans le SQL de la base utilisée, ou de celle qui est nommée (`:sqlite`, `:postgres`, `:mysql`, `:nuage`)."
     ),
     host!(
         "validate",

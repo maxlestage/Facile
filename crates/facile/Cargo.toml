@@ -67,6 +67,10 @@ hmac = "0.13"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 sha1 = "0.11"
+# The in-memory database kept in an encrypted file (`MEMORY_ENCRYPTION_KEY`):
+# AES-256-GCM under keys derived with HKDF-SHA256, as Nuage DB encrypts its log.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+hkdf = "0.13"
 subtle = "2.6"
 getrandom = "0.4"
 signal-hook = { version = "0.4", default-features = false }

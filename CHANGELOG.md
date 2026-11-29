@@ -48,6 +48,21 @@ The database: what the models and the queries of an application can now say.
   whatever the case ("An ORM for Rust!", not "Rusty nails"): the same rule
   on every database. `field(:text {fulltext: true})` gives the field an
   index for it on PostgreSQL. `search` and `:contains` are unchanged.
+- **Changed: a new field the rows cannot fill stops the start.** A field
+  that is `required` and has no `default`, added to a model whose table
+  has rows, used to be added empty; the application now refuses to start,
+  before anything changes, and says what to write: a `default`, an
+  optional field, or a migration that has the model as a step and fills
+  the field.
+- **Added: `db.to_sql(query)`** shows the SQL of a query and its
+  parameters, for the database in use or the one named
+  (`db.to_sql(q :postgres)`).
+- **Added: `MEMORY_ENCRYPTION_KEY` encrypts the file of `memory://file`**
+  (AES-256-GCM, keys derived with HKDF-SHA256, Argon2id for a passphrase):
+  it does not open without its key.
+- **Changed: `resource`.** `PUT` gives a field the body leaves out its
+  `default` (it was emptied); `?limit=` and `?offset=` that are not whole
+  numbers, zero or more, answer `400` instead of being guessed.
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

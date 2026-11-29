@@ -327,6 +327,30 @@ fn the_rest_api_counts_its_rows_and_tells_what_is_wrong() {
         // 405 for the actions a resource does not have.
         let a = send(rt, "POST", "/api/lecture", &json, "{}");
         assert_eq!((a.status, a.header("allow")), (405, Some("GET")));
+
+        // A window that cannot be read is refused, not guessed.
+        for (query, said) in [
+            ("limit=abc", "`limit` must be a whole number, zero or more (got `abc`)"),
+            ("limit=-3", "`limit` must be a whole number"),
+            ("limit=1.5", "`limit` must be a whole number"),
+            ("limit=", "`limit` must be a whole number"),
+            ("offset=-1", "`offset` must be a whole number, zero or more (got `-1`)"),
+            ("limit=2&offset=deux", "`offset` must be a whole number"),
+        ] {
+            let a = get(rt, &format!("/api/membres?{query}"));
+            assert!(a.status == 400 && a.body.starts_with("{\"error\":") && a.body.contains(said), "{query}: {} {}", a.status, a.body);
+        }
+        assert_eq!(get(rt, "/api/membres?limit=2&offset=0").status, 200);
+        // `PUT` gives a field it leaves out its `default`, not an empty value.
+        let a = send(rt, "POST", "/api/membres", &json, r#"{"nom": "Lin", "courriel": "lin@exemple.fr", "actif": false}"#);
+        assert!(a.status == 201 && a.body.contains("\"actif\":false"), "{}", a.body);
+        let id = serde_json::from_str::<serde_json::Value>(&a.body).unwrap()["id"].as_i64().unwrap();
+        let a = send(rt, "PUT", &format!("/api/membres/{id}"), &json, r#"{"nom": "Lin Chen", "courriel": "lin@exemple.fr"}"#);
+        assert!(a.status == 200 && a.body.contains("\"nom\":\"Lin Chen\"") && a.body.contains("\"actif\":true"), "{}", a.body);
+        // What is given wins over the default.
+        let a = send(rt, "PUT", &format!("/api/membres/{id}"), &json, r#"{"nom": "Lin", "courriel": "lin@exemple.fr", "actif": false}"#);
+        assert!(a.status == 200 && a.body.contains("\"actif\":false"), "{}", a.body);
+        assert_eq!(send(rt, "DELETE", &format!("/api/membres/{id}"), &[], "").status, 204);
     });
 }
 

@@ -698,6 +698,10 @@ mod driver {
             done
         }
 
+        fn documents(&self) -> bool {
+            true
+        }
+
         fn ping(&mut self) -> Result<(), String> {
             self.db.run_command(doc! {"ping": 1}).run().map(|_| ()).map_err(err)
         }

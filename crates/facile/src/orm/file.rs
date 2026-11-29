@@ -19,6 +19,11 @@
 //! the system does at once or not at all). That is done when the server
 //! starts, when a transaction is undone, and each time the changes added
 //! outnumber the rows well enough that reading them again would be slow.
+//!
+//! With `MEMORY_ENCRYPTION_KEY`, the file is encrypted (see
+//! [`super::sealed`]): its first line says so, and each line after it is
+//! one change, sealed. A file that was not encrypted is, from the next
+//! start with the variable.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -27,6 +32,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value as Json};
 
 use super::memory::{Table, Tables};
+use super::sealed::{Lines, Sealed, Secret, VARIABLE};
 use super::Cell;
 
 const HEADER: &str = "facile-memory 1";
@@ -93,6 +99,11 @@ fn apply(tables: &mut Tables, text: &str) -> bool {
     if u32::from_str_radix(sum, 16).ok() != Some(checksum(body)) {
         return false;
     }
+    apply_change(tables, body)
+}
+
+/// Applies a change (the JSON of a line) to the tables; `false` when it is not one.
+fn apply_change(tables: &mut Tables, body: &str) -> bool {
     let Ok(j) = serde_json::from_str::<Json>(body) else { return false };
     if let Some(name) = j["table"].as_str() {
         let t = tables.entry(name.to_string()).or_default();
@@ -124,6 +135,8 @@ pub struct Journal {
     added: usize,
     /// The rows it held then.
     rows: usize,
+    /// For an encrypted file: its keys, and what seals the lines added since it was written whole.
+    sealed: Option<(Sealed, Lines)>,
 }
 
 fn failed(path: &Path, e: impl std::fmt::Display) -> String {
@@ -132,31 +145,63 @@ fn failed(path: &Path, e: impl std::fmt::Display) -> String {
 
 /// Reads the file (made, with its folder, when it is not there) and writes it whole again.
 pub fn open(path: &Path) -> Result<(Tables, Journal), String> {
+    open_with(path, Secret::from_env()?)
+}
+
+/// [`open`], with the secret that encrypts the file (none: a file anyone can read).
+pub fn open_with(path: &Path, secret: Option<Secret>) -> Result<(Tables, Journal), String> {
     let mut tables = Tables::new();
     let mut damaged = false;
+    let mut sealed: Option<Sealed> = None;
     match fs::read(path) {
         Ok(bytes) => {
             let text = String::from_utf8_lossy(&bytes);
             let mut lines = text.split('\n');
             let first = lines.next().unwrap_or_default();
-            if !bytes.is_empty() && first != HEADER {
-                // Not ours: never written over.
-                return Err(tr(
-                    &format!(
-                        "{} is not a database file of Facile (its first line is not `{HEADER}`): give `memory://` another file",
-                        path.display()
-                    ),
-                    &format!(
-                        "{} n'est pas un fichier de base de Facile (sa première ligne n'est pas `{HEADER}`) : donnez un autre fichier à `memory://`",
-                        path.display()
-                    ),
-                ));
-            }
+            let shown = path.display().to_string();
+            // What the first line says after the name of the format: how the file is encrypted.
+            let mut opener = match first.strip_prefix(HEADER) {
+                _ if bytes.is_empty() => None,
+                Some("") => None,
+                Some(head) if head.starts_with(' ') => {
+                    let Some(secret) = secret.clone() else {
+                        return Err(tr(
+                            &format!("{shown} is encrypted: give its key in {VARIABLE}"),
+                            &format!("{shown} est chiffré : donnez sa clé dans {VARIABLE}"),
+                        ));
+                    };
+                    match Sealed::open(&head[1..], secret, &shown)? {
+                        Some((keys, opener)) => {
+                            sealed = Some(keys);
+                            Some(opener)
+                        }
+                        None => {
+                            return Err(tr(
+                                &format!("{shown} was written by another version of Facile (`{first}`): this one cannot read it"),
+                                &format!("{shown} a été écrit par une autre version de Facile (`{first}`) : celle-ci ne sait pas le lire"),
+                            ))
+                        }
+                    }
+                }
+                _ => {
+                    // Not ours: never written over.
+                    return Err(tr(
+                        &format!("{shown} is not a database file of Facile (its first line is not `{HEADER}`): give `memory://` another file"),
+                        &format!(
+                            "{shown} n'est pas un fichier de base de Facile (sa première ligne n'est pas `{HEADER}`) : donnez un autre fichier à `memory://`"
+                        ),
+                    ));
+                }
+            };
             for l in lines {
                 if l.is_empty() {
                     continue;
                 }
-                if !apply(&mut tables, l) {
+                let applied = match &mut opener {
+                    Some(opener) => opener.open(l).is_some_and(|change| apply_change(&mut tables, &change)),
+                    None => apply(&mut tables, l),
+                };
+                if !applied {
                     damaged = true;
                     break;
                 }
@@ -189,9 +234,15 @@ pub fn open(path: &Path) -> Result<(Tables, Journal), String> {
         }
         Err(e) => return Err(failed(path, e)),
     }
-    let file = write_whole(path, &tables)?;
+    // A file that was not encrypted is from now on, when the variable gives a key.
+    let sealed = match (sealed, secret) {
+        (Some(keys), _) => Some(keys),
+        (None, Some(secret)) => Some(Sealed::new(secret)?),
+        (None, None) => None,
+    };
+    let (file, sealed) = write_whole(path, &tables, sealed)?;
     let rows = tables.values().map(Table::len).sum();
-    Ok((tables, Journal { path: path.to_path_buf(), file, added: 0, rows }))
+    Ok((tables, Journal { path: path.to_path_buf(), file, added: 0, rows, sealed }))
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -200,19 +251,38 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The change a line says, without its checksum nor its end: what an encrypted file seals.
+fn change_of(line: &str) -> &str {
+    line.trim_end_matches('\n').split_once(' ').map_or("", |(_, body)| body)
+}
+
 /// Writes the tables to a file next to `path`, which then takes its place;
-/// gives the file open, to add to it.
-fn write_whole(path: &Path, tables: &Tables) -> Result<File, String> {
+/// gives the file open, to add to it (and, for an encrypted file, what
+/// seals the lines added to it).
+fn write_whole(path: &Path, tables: &Tables, sealed: Option<Sealed>) -> Result<(File, Option<(Sealed, Lines)>), String> {
     let tmp = with_suffix(path, ".tmp");
     let mut text = String::from(HEADER);
+    let mut sealed = sealed.map(|keys| {
+        let (head, lines) = keys.start();
+        text.push(' ');
+        text.push_str(&head);
+        (keys, lines)
+    });
     text.push('\n');
+    let mut push = |line: String| match &mut sealed {
+        Some((_, lines)) => {
+            text.push_str(&lines.seal(change_of(&line)));
+            text.push('\n');
+        }
+        None => text.push_str(&line),
+    };
     let mut names: Vec<&String> = tables.keys().collect();
     names.sort();
     for name in names {
         let t = &tables[name];
-        text.push_str(&table_line(name, t));
+        push(table_line(name, t));
         for id in t.rows.keys() {
-            text.push_str(&put_line(name, t, *id));
+            push(put_line(name, t, *id));
         }
     }
     let write = || -> std::io::Result<File> {
@@ -229,7 +299,8 @@ fn write_whole(path: &Path, tables: &Tables) -> Result<File, String> {
         }
         OpenOptions::new().append(true).open(path)
     };
-    write().map_err(|e| failed(path, e))
+    let file = write().map_err(|e| failed(path, e))?;
+    Ok((file, sealed))
 }
 
 impl Journal {
@@ -240,16 +311,27 @@ impl Journal {
         if self.added > 1000 + 2 * self.rows {
             return self.compact(tables);
         }
-        let result = match lines {
-            [one] => self.file.write_all(one.as_bytes()),
-            many => self.file.write_all(many.concat().as_bytes()),
+        let result = match (&mut self.sealed, lines) {
+            (Some((_, seal)), many) => {
+                let mut text = String::new();
+                for line in many {
+                    text.push_str(&seal.seal(change_of(line)));
+                    text.push('\n');
+                }
+                self.file.write_all(text.as_bytes())
+            }
+            (None, [one]) => self.file.write_all(one.as_bytes()),
+            (None, many) => self.file.write_all(many.concat().as_bytes()),
         };
         result.map_err(|e| failed(&self.path, e))
     }
 
     /// Writes the file whole again from the tables.
     pub fn compact(&mut self, tables: &Tables) -> Result<(), String> {
-        self.file = write_whole(&self.path, tables)?;
+        // The keys stay with the file when it cannot be written: what is added next is still sealed.
+        let (file, sealed) = write_whole(&self.path, tables, self.sealed.as_ref().map(|(keys, _)| keys.clone()))?;
+        self.file = file;
+        self.sealed = sealed;
         self.added = 0;
         self.rows = tables.values().map(Table::len).sum();
         Ok(())
@@ -335,6 +417,72 @@ mod tests {
         let e = open(&path).err().expect("refused");
         assert!(e.contains("facile-memory 1"), "{e}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "SQLite format 3\0...");
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_encrypted_file() {
+        let path = temp("sealed");
+        let key = || Some(Secret::parse(&"5a".repeat(32)).unwrap());
+        let (mut tables, mut j) = open_with(&path, key()).unwrap();
+        let t = tables.entry("secrets".into()).or_default();
+        t.put(1, [("mot", Cell::Text("sésame ouvre-toi".into())), ("n", Cell::Int(42))]);
+        j.append(&[table_line("secrets", t), put_line("secrets", t, 1)], &tables).unwrap();
+        tables.get_mut("secrets").unwrap().put(2, [("mot", Cell::Text("abracadabra".into()))]);
+        j.append(&[put_line("secrets", &tables["secrets"], 2)], &tables).unwrap();
+        drop(j);
+        // Nothing of the tables can be read in the file.
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("facile-memory 1 aes-256-gcm hkdf-sha256 "), "{text}");
+        for word in ["sésame", "abracadabra", "secrets", "mot", "put"] {
+            assert!(!text.contains(word), "{word} in {text}");
+        }
+        // Without the key, or with another one: said, and the file is left as it is.
+        let e = open_with(&path, None).err().expect("no key");
+        assert!(e.contains("is encrypted") && e.contains("MEMORY_ENCRYPTION_KEY"), "{e}");
+        let e = open_with(&path, Some(Secret::parse(&"5b".repeat(32)).unwrap())).err().expect("another key");
+        assert!(e.contains("another key"), "{e}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        // With the key: everything is there, and the file is written whole again, under new keys.
+        let (again, mut j) = open_with(&path, key()).unwrap();
+        assert_eq!(
+            row(&again["secrets"], 1),
+            vec![("mot".to_string(), Cell::Text("sésame ouvre-toi".into())), ("n".to_string(), Cell::Int(42))]
+        );
+        assert_eq!(again["secrets"].len(), 2);
+        let rewritten = fs::read_to_string(&path).unwrap();
+        assert!(rewritten != text && rewritten.lines().count() == 4, "{rewritten}");
+        // Compacted, it stays encrypted.
+        j.compact(&again).unwrap();
+        j.append(&[del_line("secrets", &[2])], &again).unwrap();
+        drop(j);
+        let (last, _) = open_with(&path, key()).unwrap();
+        assert_eq!(last["secrets"].len(), 1);
+        // A line cut short: dropped with what follows, a copy kept.
+        let whole = fs::read_to_string(&path).unwrap();
+        fs::write(&path, &whole[..whole.len() - 12]).unwrap();
+        let (cut, _) = open_with(&path, key()).unwrap();
+        assert!(cut["secrets"].is_empty() && with_suffix(&path, ".damaged").exists());
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_is_encrypted_from_the_start_that_has_the_key() {
+        let path = temp("becomes-sealed");
+        let (mut tables, mut j) = open_with(&path, None).unwrap();
+        let t = tables.entry("t".into()).or_default();
+        t.put(1, [("a", Cell::Text("en clair".into()))]);
+        j.append(&[table_line("t", t), put_line("t", t, 1)], &tables).unwrap();
+        drop(j);
+        assert!(fs::read_to_string(&path).unwrap().contains("en clair"));
+        // A passphrase this time: stretched with Argon2id.
+        let secret = || Some(Secret::parse("une phrase que personne ne devine").unwrap());
+        let (again, _) = open_with(&path, secret()).unwrap();
+        assert_eq!(row(&again["t"], 1), vec![("a".to_string(), Cell::Text("en clair".into()))]);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("facile-memory 1 aes-256-gcm argon2id ") && !text.contains("en clair"), "{text}");
+        let (third, _) = open_with(&path, secret()).unwrap();
+        assert_eq!(third["t"].len(), 1);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 

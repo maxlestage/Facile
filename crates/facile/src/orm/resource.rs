@@ -82,6 +82,25 @@ fn body_record(it: &mut Interp, req: &Value, span: Span) -> Fallible<Result<Reco
     }
 }
 
+/// `400`: what the request asked cannot be read.
+fn bad_request(en: &str, fr: &str) -> Value {
+    respond::response_value(
+        400,
+        vec![("content-type".into(), "application/json".into())],
+        &facile_core::json::to_json_text(&util::record(vec![("error", Value::text(&tr(en, fr)))])),
+    )
+}
+
+/// `?limit=` or `?offset=`: a whole number, zero or more.
+fn count_of(name: &str, text: &str) -> Result<i64, Value> {
+    text.trim().parse::<i64>().ok().filter(|n| *n >= 0).ok_or_else(|| {
+        bad_request(
+            &format!("`{name}` must be a whole number, zero or more (got `{text}`)"),
+            &format!("`{name}` doit être un nombre entier, zéro ou plus (reçu `{text}`)"),
+        )
+    })
+}
+
 fn not_found() -> Value {
     respond::response_value(404, vec![("content-type".into(), "application/json".into())], "{\"error\":\"not found\"}")
 }
@@ -112,8 +131,12 @@ fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             let (mut limit, mut offset) = (None, None);
             for (k, v) in &query {
                 match k.as_str() {
-                    "limit" => limit = Some(v.parse::<i64>().unwrap_or(100).max(0)),
-                    "offset" => offset = Some(v.parse::<i64>().unwrap_or(0).max(0)),
+                    // What is not a count is refused, not guessed.
+                    "limit" | "offset" => match count_of(k, v) {
+                        Ok(n) if k == "limit" => limit = Some(n),
+                        Ok(n) => offset = Some(n),
+                        Err(answer) => return Ok(answer),
+                    },
                     "page" => page = v.parse::<i64>().ok(),
                     "per_page" => per = v.parse::<i64>().ok(),
                     "order" => {
@@ -196,10 +219,15 @@ fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             };
             let body = body.without("id").without("created_at").without("updated_at");
             let r = if action == "replace" {
-                // Every field given again: the ones left out are emptied, as PUT means.
+                // Every field given again: the ones left out go back to their
+                // `default`, or are emptied without one, as PUT means.
                 let mut full = Record::new();
                 for f in &m.fields {
-                    let v = body.get(&f.name).cloned().unwrap_or(Value::Unit);
+                    let relation = f.refers.as_ref().map(|(_, r)| r.as_str());
+                    if relation.is_some_and(|r| body.get(r).is_some()) {
+                        continue;
+                    }
+                    let v = body.get(&f.name).cloned().or_else(|| f.default.clone()).unwrap_or(Value::Unit);
                     full.set(Rc::from(f.name.as_str()), v);
                 }
                 for (k, v) in body.iter() {

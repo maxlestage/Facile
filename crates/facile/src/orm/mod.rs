@@ -28,6 +28,7 @@ pub mod nuage;
 pub mod query;
 pub mod redis;
 pub mod resource;
+pub mod sealed;
 pub mod sql;
 #[cfg(feature = "tls")]
 pub mod tls;
@@ -161,6 +162,20 @@ pub trait Backend {
 
     /// Ends the transaction or the savepoint of this depth: kept with `commit`, undone otherwise.
     fn finish(&mut self, depth: usize, commit: bool) -> Result<(), String>;
+
+    /// The fields of the model whose column the table does not have yet,
+    /// when the table has rows: columns that would be added empty to rows
+    /// that exist. Nothing for a table that does not exist or has no row,
+    /// and for the databases that keep no list of columns (see `documents`).
+    fn lacking(&mut self, _m: &Model) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    /// Whether rows are documents, each with the fields it was written
+    /// with: the table has no list of columns of its own.
+    fn documents(&self) -> bool {
+        false
+    }
 
     /// Whether the database tells whole words itself when a condition is
     /// `:matches` (the ones that run conditions on rows here do); the
@@ -319,10 +334,16 @@ fn with_db<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, String>) -> Result<R
     })
 }
 
-/// Creates the tables of the models, and adds the columns they lack.
+/// Creates the tables of the models, and adds the columns they lack. A
+/// model that asks for a new field its rows could not fill stops
+/// everything, before any table changes.
 pub fn migrate(models: &[rythme::value::Value]) -> Result<(), String> {
-    for v in models {
-        migrate_model(&*model::model_of(v)?)?;
+    let models = models.iter().map(model::model_of).collect::<Result<Vec<_>, _>>()?;
+    for m in &models {
+        refuse_unfillable(m)?;
+    }
+    for m in &models {
+        migrate_model(m)?;
     }
     Ok(())
 }
@@ -330,7 +351,81 @@ pub fn migrate(models: &[rythme::value::Value]) -> Result<(), String> {
 /// Creates the table of one model, or adds the columns it lacks.
 pub fn migrate_model(m: &Model) -> Result<(), String> {
     model::add_live(&m.table);
-    with_db(|db| db.migrate(stored(m)))
+    with_db(|db| db.migrate(stored(m)))?;
+    if m.table != COLUMNS && with_db(|db| Ok(db.documents()))? {
+        note_columns(stored(m))?;
+    }
+    Ok(())
+}
+
+/// Where the columns each table was given are remembered, on the databases
+/// whose rows are documents (Redis, MongoDB): a table there has no list of
+/// columns to ask.
+const COLUMNS: &str = "facile_columns";
+
+fn columns_model() -> Model {
+    let text = |name: &str| model::Field { name: name.into(), index: name == "of", ..model::Field::default() };
+    Model { table: COLUMNS.into(), fields: vec![text("of"), text("name")], ..Model::default() }
+}
+
+/// The columns a table was given so far, on a database of documents.
+fn noted_columns(table: &str) -> Result<Vec<String>, String> {
+    let known = columns_model();
+    with_db(|db| {
+        db.migrate(&known)?;
+        Ok(db
+            .select(&known, &Query::eq("of", Cell::Text(table.to_string())))?
+            .into_iter()
+            .filter_map(|r| r.get(2).map(Cell::as_text))
+            .collect())
+    })
+}
+
+/// Remembers the columns of a model (as the database holds it) that were not known yet.
+fn note_columns(m: &Model) -> Result<(), String> {
+    let noted = noted_columns(&m.table)?;
+    let known = columns_model();
+    let cols = ["of".to_string(), "name".to_string()];
+    for f in m.fields.iter().filter(|f| !noted.contains(&f.name)) {
+        with_db(|db| db.insert(&known, &cols, vec![Cell::Text(m.table.clone()), Cell::Text(f.name.clone())]))?;
+    }
+    Ok(())
+}
+
+/// A new field that is `required` and has no `default`, on a table that
+/// has rows: they would have no value for it. Said before anything changes.
+fn refuse_unfillable(m: &Model) -> Result<(), String> {
+    if !m.fields.iter().any(|f| f.required && f.default.is_none()) {
+        return Ok(());
+    }
+    let s = stored(m);
+    let lacking = if with_db(|db| Ok(db.documents()))? {
+        let noted = noted_columns(&m.table)?;
+        // Nothing noted: a table made before columns were remembered, or a new one.
+        let has_rows = || matches!(with_db(|db| db.aggregate(s, &Query::default(), "count", "*")), Ok(Cell::Int(n)) if n > 0);
+        if noted.is_empty() || !has_rows() {
+            Vec::new()
+        } else {
+            s.fields.iter().filter(|f| !noted.contains(&f.name)).map(|f| f.name.clone()).collect()
+        }
+    } else {
+        with_db(|db| db.lacking(s))?
+    };
+    match m.fields.iter().find(|f| f.required && f.default.is_none() && lacking.iter().any(|c| c == m.column_of(&f.name))) {
+        None => Ok(()),
+        Some(f) => Err(tr(
+            &format!(
+                "cannot add the field `{t}.{c}`: existing rows would have no value for it: give it a `default`, leave it optional (without `required: true`), or fill it in a migration that has the model as a step (`migration(1 \"fill_{c}\" [{t} fn() = db.update_where({t} |> where(:{c} None) {{{c}: ...}})])`)",
+                t = m.table,
+                c = f.name
+            ),
+            &format!(
+                "impossible d'ajouter le champ `{t}.{c}` : les lignes existantes n'auraient pas de valeur pour lui : donnez-lui un `default`, laissez-le facultatif (sans `required: true`), ou remplissez-le dans une migration qui a le modèle pour étape (`migration(1 \"remplir_{c}\" [{t} fn() = db.update_where({t} |> where(:{c} None) {{{c}: ...}})])`)",
+                t = m.table,
+                c = f.name
+            ),
+        )),
+    }
 }
 
 /// The model as the database holds it: itself, unless a field is kept
@@ -527,6 +622,44 @@ fn delete_with(m: &Model, q: &Query, kids: &[model::Child], depth: usize) -> Res
 /// SQL written by hand: the names of the columns, then the rows.
 pub fn raw(text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
     with_db(|db| db.raw(text, params))
+}
+
+/// The SQL that reads the rows of a query, and its parameters, as a
+/// database writes it: the one in use (`None`), or another.
+pub fn to_sql(m: &Model, q: &Query, dialect: Option<query::Dialect>) -> Result<(String, Vec<Cell>), String> {
+    let dialect = match dialect {
+        Some(d) => d,
+        None => match kind() {
+            "sqlite" => query::Dialect::Sqlite,
+            "postgres" => query::Dialect::Postgres,
+            "mysql" => query::Dialect::Mysql,
+            "nuage" => query::Dialect::Nuage,
+            other => {
+                return Err(tr(
+                    &format!("{other} does not read SQL: name the database whose SQL you want, `db.to_sql(query :postgres)` (:sqlite, :postgres, :mysql or :nuage)"),
+                    &format!("{other} ne lit pas de SQL : nommez la base dont vous voulez le SQL, `db.to_sql(requête :postgres)` (:sqlite, :postgres, :mysql ou :nuage)"),
+                ))
+            }
+        },
+    };
+    let renamed;
+    let (m, q) = match &m.stored {
+        Some(s) => {
+            renamed = q.renamed(m);
+            (&**s, &renamed)
+        }
+        None => (m, q),
+    };
+    // A `:matches` is sent as the search of its words: the whole words are told from the rows.
+    let wider;
+    let q = if q.matches {
+        wider = words::wider(q).0;
+        &wider
+    } else {
+        q
+    };
+    let sql = sql::select_sql(m, q, dialect);
+    Ok((sql.text, sql.params))
 }
 
 /// SQL written by hand, whatever it does: rows, or how many rows it changed.
