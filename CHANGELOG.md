@@ -275,14 +275,12 @@ starting, and the files of a new one.
   `{multipart: {title: "Hi" photo: {filename: "me.png" content_type:
   "image/png" body: bytes}}}` a form with files, and `res.bytes()` is the
   body of a response as it came.
-
 - **Large files and ranges**: a file of `assets` or of `send_file` over 1
   MiB (8 MiB for a text, kept compressed) is no longer held in memory: the
   engine reads it from the disk in pieces of 256 kB as the client takes them
   (the socket, the windows of HTTP/2 and HTTP/3), on every protocol. Files
   answer `Range` (`206`, `416`, `Accept-Ranges: bytes`, `If-Range`) and carry
   their `Last-Modified`; `If-Modified-Since` gets `304`.
-
 - **Streaming responses and Server-Sent Events**: `on_sse(app path handler
   {keep_alive retry max_connections middlewares})` keeps a connection open;
   its handler returns `[sse.join(room) sse.send(event)]`, and
@@ -296,7 +294,6 @@ starting, and the files of a new one.
   HTTP/2 and HTTP/3. Islands listen with `sse_open(url to_message {events})`
   and `sse_close()`. A new page of the documentation: Streams and
   Server-Sent Events.
-
 - **Brotli**: `mw.compress()` sends Brotli or gzip, as the browser prefers
   them (the qualities of `Accept-Encoding`, Brotli when they are equal); the
   static files of `assets` too, Brotli made once in production; a file
@@ -306,7 +303,6 @@ starting, and the files of a new one.
   body limit once decompressed (`413`), `400` for a body that is not what
   it says, `415` for another coding. The `brotli` crate (pure Rust) is a new
   dependency.
-
 - **Time and concurrency limits**: `mw.timeout(seconds)` answers `503` to a
   request that takes longer: its handler is stopped at its next call to the
   database, the key-value store or the request, a computation that runs
@@ -335,6 +331,7 @@ Changed:
 - A response record written by hand whose `body` is a list of whole numbers
   from 0 to 255 sends those bytes (it sent the list as text).
 - In tests, `{body: [1 2 3]}` sends three bytes (it sent the text `[1, 2, 3]`).
+- `facile routes` lists a route of `on_sse` as `SSE`.
 
 ## 0.2.0 — 2026-11-29
 
