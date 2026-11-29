@@ -1,0 +1,23 @@
+[package]
+name = "facile-scene"
+description = "3D for the islands of Facile: a scene described in Rythme, drawn with WebGL 2 and moved by the physics of Active, in a WebAssembly module of its own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The scene, the geometries and the physics of Active: pure Rust on the server and in tests.
+active = { git = "https://github.com/maxlestage/Active", rev = "7d3ae3a51e19603e4a0e9937a03c092c77d17124", default-features = false, features = ["physics"] }
+serde_json.workspace = true
+
+# In the browser: Active's WebGL 2 renderer and its orbit controls.
+# `wasm-bindgen` is pinned: `scripts/build-wasm.sh` needs `wasm-bindgen-cli` at this version.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+active = { git = "https://github.com/maxlestage/Active", rev = "7d3ae3a51e19603e4a0e9937a03c092c77d17124", default-features = false, features = ["physics", "client"] }
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "0.3", features = ["Element", "HtmlCanvasElement"] }

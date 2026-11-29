@@ -30,6 +30,12 @@ struct Instance {
     /// The function that turns the events of the island's socket into
     /// messages (`ws_open`), and its number: called at each event.
     socket: Option<(u32, Value)>,
+    /// The functions called each time their data changes, by number: those
+    /// of the queries (`query`) and of the values followed (`watch`).
+    lasting: HashMap<u32, Value>,
+    /// The number of the function of each query and of each value followed:
+    /// asking again for the same key takes the place of the one before.
+    followed: HashMap<String, u32>,
 }
 
 struct Loaded {
@@ -184,6 +190,42 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
             inst.socket = Some((n, field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
             o.insert("cb".into(), Json::from(n));
         }
+        "query" | "watch" => {
+            let key = field(e, "key").map(|m| m.display()).unwrap_or_default();
+            if kind == "query" {
+                o.insert("url".into(), Json::String(field(e, "url").map(|m| m.display()).unwrap_or_default()));
+                o.insert("stale".into(), to_json(field(e, "stale").unwrap_or(&Value::Int(0))));
+            }
+            // Called each time the data changes: the function stays, one for each key.
+            let n = inst.next_callback;
+            inst.next_callback += 1;
+            if let Some(old) = inst.followed.insert(format!("{kind} {key}"), n) {
+                inst.lasting.remove(&old);
+            }
+            inst.lasting.insert(n, field(e, "to_msg").cloned().unwrap_or(Value::Unit));
+            o.insert("key".into(), Json::String(key));
+            o.insert("cb".into(), Json::from(n));
+        }
+        "mutate" => {
+            o.insert("method".into(), Json::String(field(e, "method").map(|m| m.display()).unwrap_or_else(|| "POST".into())));
+            o.insert("url".into(), Json::String(field(e, "url").map(|m| m.display()).unwrap_or_default()));
+            if let Some(b) = field(e, "body").filter(|b| !matches!(b, Value::Unit)) {
+                o.insert("body".into(), to_json(b));
+            }
+            o.insert("invalidates".into(), to_json(field(e, "invalidates").unwrap_or(&Value::Unit)));
+            o.insert("cb".into(), keep(field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
+        }
+        "invalidate" => {
+            o.insert("keys".into(), to_json(field(e, "keys").unwrap_or(&Value::Unit)));
+        }
+        "set_query" => {
+            o.insert("key".into(), Json::String(field(e, "key").map(|m| m.display()).unwrap_or_default()));
+            o.insert("value".into(), to_json(field(e, "value").unwrap_or(&Value::Unit)));
+        }
+        "push3d" => {
+            o.insert("id".into(), Json::String(field(e, "id").map(|m| m.display()).unwrap_or_default()));
+            o.insert("impulse".into(), to_json(field(e, "impulse").unwrap_or(&Value::Unit)));
+        }
         "ws_send" => {
             o.insert("text".into(), Json::String(field(e, "text").map(|m| m.display()).unwrap_or_default()));
         }
@@ -211,8 +253,16 @@ pub unsafe extern "C" fn facile_mount(name: *mut u8, name_len: usize, props: *mu
             Ok(x) => x,
             Err(d) => return json!({ "error": d.render(false) }),
         };
-        let mut inst =
-            Instance { component: name.clone(), state, handlers: Vec::new(), callbacks: HashMap::new(), next_callback: 0, socket: None };
+        let mut inst = Instance {
+            component: name.clone(),
+            state,
+            handlers: Vec::new(),
+            callbacks: HashMap::new(),
+            next_callback: 0,
+            socket: None,
+            lasting: HashMap::new(),
+            followed: HashMap::new(),
+        };
         INSTANCES.with(|all| {
             let mut all = all.borrow_mut();
             let id = all.len();
@@ -265,7 +315,8 @@ fn message_of(id: usize, handler: Value, value: Value) -> Result<Value, Json> {
 }
 
 /// An event on an element: `kind` 0 for a text value (input, key), 1 for
-/// JSON (a form's fields).
+/// JSON (a form's fields), 2 for what happens in a 3D scene (JSON too: a
+/// frame, the pointer, a key, a collision).
 ///
 /// # Safety
 /// The buffer comes from `facile_alloc` and holds UTF-8.
@@ -277,13 +328,15 @@ pub unsafe extern "C" fn facile_event(id: usize, handler: usize, value: *mut u8,
     let Some(h) = h else {
         return answer(json!({ "error": "no such handler" }));
     };
-    let v = if kind == 1 {
+    let v = if kind == 1 || kind == 2 {
         COMPONENTS.with(|c| {
             let c = c.borrow();
             let inst_name = INSTANCES.with(|all| all.borrow().get(id).and_then(|i| i.as_ref()).map(|i| i.component.clone()));
-            match inst_name.and_then(|n| c.get(&n).map(|l| parse_json(&l.driver.interp, value.as_bytes()))) {
-                Some(Ok(v)) => v,
-                _ => Value::text(&value),
+            let Some(l) = inst_name.and_then(|n| c.get(&n)) else { return Value::text(&value) };
+            match parse_json(&l.driver.interp, value.as_bytes()) {
+                Ok(v) if kind == 2 => facile_core::scene::event(&l.driver.interp, &v),
+                Ok(v) => v,
+                Err(_) => Value::text(&value),
             }
         })
     } else {
@@ -309,8 +362,12 @@ pub unsafe extern "C" fn facile_callback(id: usize, cb: u32, value: *mut u8, val
     let f = INSTANCES.with(|all| {
         let mut all = all.borrow_mut();
         let inst = all.get_mut(id).and_then(|i| i.as_mut())?;
-        // The function of the socket stays: it is called at each event.
-        inst.callbacks.remove(&cb).or_else(|| inst.socket.as_ref().filter(|(n, _)| *n == cb).map(|(_, f)| f.clone()))
+        // The function of the socket stays: it is called at each event. So do
+        // those of the queries and of the values followed.
+        inst.callbacks
+            .remove(&cb)
+            .or_else(|| inst.socket.as_ref().filter(|(n, _)| *n == cb).map(|(_, f)| f.clone()))
+            .or_else(|| inst.lasting.get(&cb).cloned())
     });
     let Some(f) = f else {
         return answer(json!({ "error": "no such callback" }));

@@ -253,6 +253,14 @@ impl Pwa {
             for c in &components {
                 keep(format!("/_facile/client/{c}"));
             }
+            // The 3D module, when a component draws a scene: an application
+            // without 3D does not download it.
+            let draws =
+                |c: &String| std::fs::read_to_string(crate::runtime::resolve("client").join(c)).is_ok_and(|src| src.contains("scene3d("));
+            if components.iter().any(draws) {
+                keep(crate::assets::SCENE_URL.into());
+                keep(crate::assets::scene_wasm_url().to_string());
+            }
         }
         for (src, _, _, _) in &icons {
             if src.starts_with('/') {

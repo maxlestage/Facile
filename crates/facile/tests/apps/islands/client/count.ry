@@ -1,0 +1,14 @@
+# How many tasks there are: the same data as the list, under the same key.
+
+type Message = Loaded(result)
+
+fn init(props) = with_effects({count: "?" loads: 0} [query("tasks" "/api/tasks" Loaded {stale: props.stale})])
+
+fn update(state message) = match message
+  Loaded(Ok(tasks)) -> {count: "{tasks.size}" loads: state.loads + 1}
+  Loaded(Err(_)) -> {..state count: "error"}
+end
+
+fn view(state) = p({class: "count" "data-loads": state.loads} state.count)
+
+component = {name: "count" init update view}

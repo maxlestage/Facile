@@ -113,6 +113,7 @@ function create(v, island, svg) {
   const el = inSvg ? document.createElementNS(SVG, v.t) : document.createElement(v.t);
   for (const [k, val] of Object.entries(v.a || {})) setAttr(el, k, val);
   bind(el, v.e || {}, island);
+  if (v.s) new Stage(el, island, v);
   for (const c of v.c || []) el.appendChild(create(c, island, inSvg && v.t !== "foreignObject"));
   return el;
 }
@@ -142,6 +143,8 @@ function bind(el, events, island) {
 function same(a, b) {
   if (typeof a === "string" || typeof b === "string") return typeof a === typeof b;
   if ((a.r !== undefined) !== (b.r !== undefined)) return false;
+  // A canvas that becomes a 3D scene (or stops being one) is another canvas.
+  if (!a.s !== !b.s) return false;
   return a.t === b.t && (a.a || {}).key === (b.a || {}).key;
 }
 
@@ -167,6 +170,7 @@ function patch(parent, node, old, now, island, svg) {
     if (oa[k] !== v || (PROPS.has(k) && k in node && String(node[k]) !== v)) setAttr(node, k, v);
   }
   bind(node, now.e || {}, island);
+  if (now.s && node.__stage) node.__stage.update(now);
   patchChildren(node, old.c || [], now.c || [], island, inSvg && now.t !== "foreignObject");
 }
 
@@ -176,6 +180,244 @@ function patchChildren(el, olds, nows, island, svg) {
   for (let i = 0; i < n; i++) patch(el, nodes[i], olds[i], nows[i], island, svg);
   for (let i = olds.length; i < nows.length; i++) el.appendChild(create(nows[i], island, svg));
   for (let i = olds.length - 1; i >= nows.length; i--) el.removeChild(nodes[i]);
+}
+
+// ----- requests ----------------------------------------------------------
+
+// A JSON request: `{ok: data}`, or `{err: message}` when it fails.
+async function request(method, url, body) {
+  try {
+    const init = { method, headers: { accept: "application/json" } };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      init.headers["content-type"] = "application/json";
+    }
+    const r = await fetch(url, init);
+    const text = await r.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch (_) {
+      data = text;
+    }
+    if (r.ok) return { ok: data };
+    return { err: (data && data.error) || r.status + " " + r.statusText };
+  } catch (err) {
+    return { err: String(err.message || err) };
+  }
+}
+
+// ----- shared data: `query`, `mutate`, `invalidate`, `set_query` -----------
+
+// The data of the page, by key: one request and one value for all the
+// islands that ask for the same key.
+const queries = new Map(); // key -> { url, has, data, time, loading, again, subs }
+
+function queryOf(key) {
+  let q = queries.get(key);
+  if (!q) {
+    q = { url: null, has: false, data: null, time: 0, loading: false, again: false, subs: new Set() };
+    queries.set(key, q);
+  }
+  return q;
+}
+
+// Tells the islands that show a key; those that left the page are forgotten.
+function tell(subs, result) {
+  for (const sub of [...subs]) {
+    if (!sub.island.el.isConnected) subs.delete(sub);
+    else sub.island.callback(sub.cb, result);
+  }
+}
+
+// One request at a time for a key: the islands that ask meanwhile wait for it.
+async function refetch(key) {
+  const q = queries.get(key);
+  if (!q || q.url === null) return;
+  if (q.loading) {
+    // The data changed while it was on its way: asked again when it is back.
+    q.again = true;
+    return;
+  }
+  q.loading = true;
+  const result = await request("GET", q.url);
+  q.loading = false;
+  if (q.again) {
+    q.again = false;
+    refetch(key);
+    return;
+  }
+  if ("ok" in result) {
+    q.has = true;
+    q.data = result.ok;
+    q.time = Date.now();
+  }
+  tell(q.subs, result);
+}
+
+// The queries whose key starts with one of `prefixes` are stale: those that
+// an island shows are fetched again now, the others the next time they are asked.
+function invalidate(prefixes) {
+  for (const [key, q] of queries) {
+    if (!prefixes.some((p) => key.startsWith(p))) continue;
+    q.time = 0;
+    for (const sub of [...q.subs]) if (!sub.island.el.isConnected) q.subs.delete(sub);
+    if (q.subs.size) refetch(key);
+  }
+}
+
+// ----- a value followed: `watch` -------------------------------------------
+
+const KEPT = "facile:"; // the keys of `save` in localStorage
+const watchers = new Map(); // key -> Set of { island, cb }
+
+function keptValue(text) {
+  if (text === null || text === undefined) return { none: true };
+  try {
+    return { some: JSON.parse(text) };
+  } catch (_) {
+    return { none: true };
+  }
+}
+
+function tellWatchers(key, result) {
+  const subs = watchers.get(key);
+  if (subs) tell(subs, result);
+}
+
+// Another tab saved a value: the islands that follow it here are told.
+window.addEventListener("storage", (e) => {
+  if (e.key && e.key.startsWith(KEPT)) tellWatchers(e.key.slice(KEPT.length), keptValue(e.newValue));
+});
+
+// ----- 3D: `scene3d` -------------------------------------------------------
+
+// The 3D module (Active's scene, renderer and physics, in a WebAssembly of
+// its own) is loaded by the first scene of a page, and only then.
+const SCENE_URL = "/_facile/scene.js";
+let sceneModule = null;
+
+function loadScene() {
+  if (!sceneModule) {
+    sceneModule = import(SCENE_URL).then(async (m) => {
+      await m.default({ module_or_path: m.wasmUrl });
+      return m;
+    });
+  }
+  return sceneModule;
+}
+
+// The keys a scene keeps for itself when it listens to the keyboard: the page does not scroll.
+const SCENE_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "]);
+
+// A canvas and its scene: gives the descriptions to the module as they
+// come, draws before each repaint, and tells the island what happens.
+class Stage {
+  constructor(canvas, island, v) {
+    this.canvas = canvas;
+    this.island = island;
+    this.description = JSON.stringify(v.s);
+    this.events = v.se || {};
+    this.every = Number(v.s.every) || 0;
+    this.scene = null;
+    this.last = 0; // the time of the last frame
+    this.told = -Infinity; // the time of the last `on_frame`
+    this.moved = null; // the last move of the pointer, told once per frame
+    this.pushes = []; // the pushes asked before the module was there
+    this.over = false;
+    canvas.__stage = this;
+    this.listen();
+    loadScene()
+      .then((m) => {
+        if (this.over) return;
+        this.scene = new m.Scene3d(canvas, this.description);
+        for (const [id, x, y, z] of this.pushes.splice(0)) this.scene.push(id, x, y, z);
+        canvas.dataset.scene3d = "live";
+        requestAnimationFrame((t) => this.frame(t));
+      })
+      .catch((err) => {
+        canvas.dataset.scene3d = "failed";
+        console.error("Facile: scene3d:", err);
+      });
+  }
+
+  // A new view: the module is told only when the description changed.
+  update(v) {
+    this.events = v.se || {};
+    this.every = Number(v.s.every) || 0;
+    const description = JSON.stringify(v.s);
+    if (description === this.description) return;
+    this.description = description;
+    if (this.scene) this.scene.update(description);
+  }
+
+  frame(t) {
+    if (this.over) return;
+    if (!this.canvas.isConnected) return this.stop();
+    const dt = this.last ? Math.min((t - this.last) / 1000, 0.1) : 0;
+    this.last = t;
+    const frame = "frame" in this.events && t - this.told >= this.every;
+    const text = this.scene.frame(dt, frame || "collision" in this.events);
+    requestAnimationFrame((next) => this.frame(next));
+    if (this.moved) {
+      const e = this.moved;
+      this.moved = null;
+      this.pointer("move", e);
+    }
+    if (!text) return;
+    const info = JSON.parse(text);
+    // The numbers of the handlers change with each view: read again each time.
+    for (const hit of info.collisions) if ("collision" in this.events) this.tell("collision", hit);
+    if (frame && "frame" in this.events) {
+      this.told = t;
+      this.tell("frame", { time: info.time, dt: info.dt, bodies: info.bodies });
+    }
+  }
+
+  tell(name, value) {
+    this.island.sceneEvent(this.events[name], value);
+  }
+
+  // Where the pointer is, from -1 to 1 (`y` up), and the mesh under it.
+  pointer(type, e) {
+    if (!this.scene || !("pointer" in this.events)) return;
+    const box = this.canvas.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / Math.max(box.width, 1)) * 2 - 1;
+    const y = 1 - ((e.clientY - box.top) / Math.max(box.height, 1)) * 2;
+    const hit = this.scene.pick(x, y);
+    this.tell("pointer", { type, x, y, button: e.button, pressed: e.buttons !== 0, hit: hit ? JSON.parse(hit) : null });
+  }
+
+  key(type, e) {
+    if (!("key" in this.events)) return;
+    if (SCENE_KEYS.has(e.key)) e.preventDefault();
+    this.tell("key", { type, key: e.key, code: e.code, repeat: e.repeat });
+  }
+
+  listen() {
+    const on = (name, f) => this.canvas.addEventListener(name, f);
+    on("pointerdown", (e) => this.pointer("down", e));
+    on("pointerup", (e) => this.pointer("up", e));
+    on("pointermove", (e) => {
+      this.moved = e;
+    });
+    on("keydown", (e) => this.key("down", e));
+    on("keyup", (e) => this.key("up", e));
+  }
+
+  push(id, impulse) {
+    const [x, y, z] = impulse.map(Number);
+    if (this.scene) this.scene.push(id, x, y, z);
+    else this.pushes.push([id, x, y, z]);
+  }
+
+  // The canvas left the page: the module gives its memory and its WebGL context back.
+  stop() {
+    this.over = true;
+    if (this.scene) this.scene.free();
+    this.scene = null;
+    this.canvas.__stage = null;
+  }
 }
 
 // ----- islands ----------------------------------------------------------
@@ -322,46 +564,100 @@ class Island {
     this.apply(out(), false);
   }
 
+  // What happens in a 3D scene: a frame, the pointer, a key, a collision.
+  sceneEvent(handler, value) {
+    if (handler === undefined) return;
+    const [vp, vl] = put(JSON.stringify(value));
+    wasm.facile_event(this.id, handler, vp, vl, 2);
+    this.apply(out(), false);
+  }
+
+  // `query`: this island shows the data of a key, now and each time it changes.
+  query(effect) {
+    const q = queryOf(effect.key);
+    q.url = effect.url;
+    for (const sub of [...q.subs]) if (sub.island === this) q.subs.delete(sub);
+    q.subs.add({ island: this, cb: effect.cb });
+    // From the cache first; fetched again behind unless it is fresh enough.
+    if (q.has) this.callback(effect.cb, { ok: q.data });
+    if (!q.has || Date.now() - q.time >= effect.stale * 1000) {
+      if (!q.loading) refetch(effect.key);
+    }
+  }
+
+  // `watch`: this island follows a value kept by `save`.
+  watch(effect) {
+    let subs = watchers.get(effect.key);
+    if (!subs) watchers.set(effect.key, (subs = new Set()));
+    for (const sub of [...subs]) if (sub.island === this) subs.delete(sub);
+    subs.add({ island: this, cb: effect.cb });
+    let text = null;
+    try {
+      text = localStorage.getItem(KEPT + effect.key);
+    } catch (_) {}
+    this.callback(effect.cb, keptValue(text));
+  }
+
   async run(effect) {
     switch (effect.effect) {
-      case "fetch": {
-        try {
-          const init = { method: effect.method, headers: { accept: "application/json" } };
-          if (effect.body !== undefined) {
-            init.body = JSON.stringify(effect.body);
-            init.headers["content-type"] = "application/json";
-          }
-          const r = await fetch(effect.url, init);
-          const text = await r.text();
-          let data = null;
-          try {
-            data = text ? JSON.parse(text) : null;
-          } catch (_) {
-            data = text;
-          }
-          if (r.ok) this.callback(effect.cb, { ok: data });
-          else this.callback(effect.cb, { err: (data && data.error) || r.status + " " + r.statusText });
-        } catch (err) {
-          this.callback(effect.cb, { err: String(err.message || err) });
-        }
+      case "fetch":
+        this.callback(effect.cb, await request(effect.method, effect.url, effect.body));
+        break;
+      case "query":
+        // After the view of this message is in the page, like every result.
+        await null;
+        this.query(effect);
+        break;
+      case "mutate": {
+        const result = await request(effect.method, effect.url, effect.body);
+        this.callback(effect.cb, result);
+        if ("ok" in result) invalidate(effect.invalidates || []);
+        break;
+      }
+      case "invalidate":
+        invalidate(effect.keys || []);
+        break;
+      case "set_query": {
+        await null;
+        const q = queryOf(effect.key);
+        q.has = true;
+        q.data = effect.value;
+        q.time = Date.now();
+        // A request on its way would bring back what this replaces: asked again after it.
+        if (q.loading) q.again = true;
+        tell(q.subs, { ok: q.data });
         break;
       }
       case "after":
         setTimeout(() => this.callback(effect.cb, { tick: true }), effect.ms);
         break;
-      case "save":
+      case "save": {
+        const text = JSON.stringify(effect.value);
         try {
-          localStorage.setItem("facile:" + effect.key, JSON.stringify(effect.value));
+          localStorage.setItem(KEPT + effect.key, text);
         } catch (_) {}
+        // The islands of this page that follow the key (the other tabs are told by the browser).
+        await null;
+        tellWatchers(effect.key, keptValue(text));
         break;
+      }
       case "load": {
         let v = null;
         try {
-          v = localStorage.getItem("facile:" + effect.key);
+          v = localStorage.getItem(KEPT + effect.key);
         } catch (_) {}
         this.callback(effect.cb, v === null ? { none: true } : { some: JSON.parse(v) });
         break;
       }
+      case "watch":
+        await null;
+        this.watch(effect);
+        break;
+      case "push3d":
+        for (const canvas of this.el.querySelectorAll("canvas[data-scene3d]")) {
+          if (canvas.__stage) canvas.__stage.push(effect.id, effect.impulse);
+        }
+        break;
       case "navigate":
         location.assign(effect.url);
         break;

@@ -108,6 +108,134 @@ fn ws_close(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
     Ok(effect("ws_close", vec![]))
 }
 
+/// A whole number or a decimal one.
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(n) => Some(*n as f64),
+        Value::Float(x) if x.is_finite() => Some(*x),
+        _ => None,
+    }
+}
+
+/// The options of an effect: a record whose fields are all among `known`.
+fn options<'a>(a: &'a [Value], i: usize, f: &str, known: &[&str], span: Span) -> Fallible<Option<&'a Value>> {
+    let Some(v) = a.get(i) else { return Ok(None) };
+    let Value::Record(r) = v else {
+        return Err(error(
+            f,
+            tr(
+                &format!("its options are a record: `{{{}: ...}}`, not {}", known[0], util::short(v)),
+                &format!("ses options sont un enregistrement : `{{{}: ...}}`, pas {}", known[0], util::short(v)),
+            ),
+            span,
+        ));
+    };
+    if let Some((k, _)) = r.iter().find(|(k, _)| !known.contains(&&***k)) {
+        let all = known.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
+        return Err(error(
+            f,
+            tr(&format!("unknown option `{k}`; it takes {all}"), &format!("option inconnue `{k}` ; elle prend {all}")),
+            span,
+        ));
+    }
+    Ok(Some(v))
+}
+
+/// One key or a list of keys, as a list of texts.
+fn keys(v: &Value, f: &str, what: &str, span: Span) -> Fallible<Value> {
+    let bad = || {
+        error(
+            f,
+            tr(
+                &format!("{what} is a key or a list of keys: `\"tasks\"`, `[\"tasks\" \"stats\"]`"),
+                &format!("{what} est une clé ou une liste de clés : `\"tasks\"`, `[\"tasks\" \"stats\"]`"),
+            ),
+            span,
+        )
+    };
+    match v {
+        Value::Text(_) => Ok(Value::list(vec![v.clone()])),
+        Value::List(l) if l.iter().all(|k| matches!(k, Value::Text(_))) => Ok(v.clone()),
+        _ => Err(bad()),
+    }
+}
+
+fn query(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let key = text_arg(a, 0, "query", span)?;
+    let url = text_arg(a, 1, "query", span)?;
+    let to_msg = func_arg(a, 2, "query", span)?;
+    let stale = match options(a, 3, "query", &["stale"], span)?.and_then(|o| field(o, "stale")) {
+        None => 0.0,
+        Some(v) => number(v).filter(|n| *n >= 0.0).ok_or_else(|| {
+            error(
+                "query",
+                tr(
+                    &format!("`stale` is a number of seconds, like `{{stale: 30}}`, not {}", util::short(v)),
+                    &format!("`stale` est un nombre de secondes, comme `{{stale: 30}}`, pas {}", util::short(v)),
+                ),
+                span,
+            )
+        })?,
+    };
+    Ok(effect(
+        "query",
+        vec![("key", Value::text(key)), ("url", Value::text(url)), ("stale", Value::Float(stale)), ("to_msg", to_msg.clone())],
+    ))
+}
+
+fn mutate(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let method = util::name_arg(a, 0, "mutate", span)?.to_ascii_uppercase();
+    let url = text_arg(a, 1, "mutate", span)?;
+    let to_msg = func_arg(a, 3, "mutate", span)?;
+    let invalidates = match options(a, 4, "mutate", &["invalidates"], span)?.and_then(|o| field(o, "invalidates")) {
+        Some(v) => keys(v, "mutate", "`invalidates`", span)?,
+        None => Value::list(vec![]),
+    };
+    Ok(effect(
+        "mutate",
+        vec![
+            ("method", Value::text(&method)),
+            ("url", Value::text(url)),
+            ("body", a[2].clone()),
+            ("to_msg", to_msg.clone()),
+            ("invalidates", invalidates),
+        ],
+    ))
+}
+
+fn invalidate(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    Ok(effect("invalidate", vec![("keys", keys(&a[0], "invalidate", "its argument", span)?)]))
+}
+
+fn set_query(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let key = text_arg(a, 0, "set_query", span)?;
+    Ok(effect("set_query", vec![("key", Value::text(key)), ("value", a[1].clone())]))
+}
+
+fn watch(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let key = text_arg(a, 0, "watch", span)?;
+    let to_msg = func_arg(a, 1, "watch", span)?;
+    Ok(effect("watch", vec![("key", Value::text(key)), ("to_msg", to_msg.clone())]))
+}
+
+fn push3d(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let id = text_arg(a, 0, "push3d", span)?;
+    let impulse = match &a[1] {
+        Value::List(l) if l.len() == 3 && l.iter().all(|n| number(n).is_some()) => a[1].clone(),
+        other => {
+            return Err(error(
+                "push3d",
+                tr(
+                    &format!("a push is three numbers, `[x y z]` (in N·s), not {}", util::short(other)),
+                    &format!("une poussée est trois nombres, `[x y z]` (en N·s), pas {}", util::short(other)),
+                ),
+                span,
+            ))
+        }
+    };
+    Ok(effect("push3d", vec![("id", Value::text(id)), ("impulse", impulse)]))
+}
+
 /// What `update` gets from the socket of an island, through the function
 /// given to `ws_open`: `{type text code reason}`, where `type` is `:open`,
 /// `:message` or `:close`. `fields` is what the page tells (`{"type":
@@ -152,6 +280,24 @@ pub static EFFECTS: &[Builtin] = &[
     host!("ws_close", "ws_close()", 0, 0, ws_close,
         "Closes the island's socket, for good: it is not opened again.",
         "Ferme le socket de l'îlot, pour de bon : il n'est pas rouvert."),
+    host!("query", "query(key url to_message options)", 3, 4, query,
+        "Shared data, kept in the page under a key: every island that asks for `\"tasks\"` shows the same data, fetched once. `to_message(Ok(value))` comes at once when the page already has the data, then again each time it changes (fetched again, `mutate`, `invalidate`, `set_query`); `to_message(Err(message))` when the request fails. Data already there is fetched again behind, unless it is younger than `{stale: seconds}`.",
+        "Des données partagées, gardées dans la page sous une clé : tous les îlots qui demandent `\"tasks\"` montrent les mêmes données, cherchées une seule fois. `to_message(Ok(valeur))` arrive tout de suite quand la page a déjà les données, puis à chaque fois qu'elles changent (cherchées à nouveau, `mutate`, `invalidate`, `set_query`) ; `to_message(Err(message))` quand la requête échoue. Des données déjà là sont cherchées à nouveau derrière, sauf si elles ont moins de `{stale: secondes}`."),
+    host!("mutate", "mutate(method url body to_message options)", 4, 5, mutate,
+        "Sends a change as JSON, like `send_json`; once it succeeded, the queries whose key starts with one of `{invalidates: [\"tasks\"]}` are fetched again, and every island that shows them gets the fresh data.",
+        "Envoie un changement en JSON, comme `send_json` ; une fois réussi, les requêtes dont la clé commence par l'une de `{invalidates: [\"tasks\"]}` sont cherchées à nouveau, et tous les îlots qui les montrent reçoivent les données fraîches."),
+    host!("invalidate", "invalidate(keys)", 1, 1, invalidate,
+        "Fetches again the queries whose key starts with this key (or one of a list): `invalidate(\"tasks\")` reloads `\"tasks\"`, `\"tasks/7\"`...",
+        "Cherche à nouveau les requêtes dont la clé commence par cette clé (ou l'une d'une liste) : `invalidate(\"tasks\")` recharge `\"tasks\"`, `\"tasks/7\"`..."),
+    host!("set_query", "set_query(key value)", 2, 2, set_query,
+        "Replaces the data of a query at once, in every island that shows it, without a request: an optimistic update, before `mutate`.",
+        "Remplace tout de suite les données d'une requête, dans tous les îlots qui les montrent, sans requête : une mise à jour optimiste, avant `mutate`."),
+    host!("watch", "watch(key to_message)", 2, 2, watch,
+        "Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge).",
+        "Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur)."),
+    host!("push3d", "push3d(id impulse)", 2, 2, push3d,
+        "Gives a push to a body of the island's `scene3d`: `push3d(\"ball\" [0 5 0])` (an impulse, in N·s: a mass of 1 kg leaves at 5 m/s).",
+        "Donne une poussée à un corps du `scene3d` de l'îlot : `push3d(\"ball\" [0 5 0])` (une impulsion, en N·s : une masse de 1 kg part à 5 m/s)."),
 ];
 
 pub fn define(it: &mut Interp) {

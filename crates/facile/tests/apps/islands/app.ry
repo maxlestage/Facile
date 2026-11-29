@@ -1,0 +1,62 @@
+# Islands that share their data, and 3D scenes: tests/islands.rs loads this
+# application, tests/browser/shared.cjs and tests/browser/scene.cjs open it
+# in Chromium.
+#   facile serve crates/facile/tests/apps/islands --port 3303
+
+use client/tasks
+use client/count
+use client/broken
+use client/basket
+use client/badge
+use client/fall
+use client/orbit
+
+tasks_model = model("tasks" {title: field(:text {required: true max: 80})})
+
+# Two islands show the same tasks; two more, far down the page, wake up when
+# they are scrolled to: the first one is content with data less than a
+# minute old, the second one asks for fresh data.
+fn home(req) = page({title: "Shared data" lang: "en"} [
+  h1("Shared data")
+  island(count.component {stale: 0})
+  island(tasks.component {})
+  island(broken.component {})
+  div({style: "height: 3000px"} [])
+  div({class: "late"} island(count.component {stale: 60}))
+  div({style: "height: 3000px"} [])
+  div({class: "later"} island(count.component {stale: 0}))
+])
+
+fn broken_api(req) = problem(503 "the kitchen is closed")
+
+# A cart kept in the browser, shown by two islands.
+fn cart(req) = page({title: "Cart" lang: "en"} [
+  h1("Cart")
+  island(badge.component {})
+  island(basket.component {})
+])
+
+fn falling(req) = page({title: "A ball that falls" lang: "en"} [
+  h1("A ball that falls")
+  island(fall.component {})
+])
+
+fn turning(req) = page({title: "Orbit" lang: "en"} [
+  h1("Orbit")
+  island(orbit.component {})
+])
+
+fn seed() = if db.count(tasks_model) > 0
+  then Ok([])
+  else db.insert_all(tasks_model [{title: "Read the guide"} {title: "Write a page"}])
+
+app("Islands")
+  |> models([tasks_model])
+  |> resource("/api/tasks" tasks_model)
+  |> on_get("/api/broken" broken_api)
+  |> on_get("/" home)
+  |> on_get("/cart" cart)
+  |> on_get("/fall" falling)
+  |> on_get("/orbit" turning)
+  |> middleware(mw.shield())
+  |> on_start(seed)

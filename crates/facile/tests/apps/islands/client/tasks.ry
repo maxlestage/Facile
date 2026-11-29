@@ -1,0 +1,30 @@
+# The tasks, as shared data: every island that asks for "tasks" shows the
+# same list, fetched once. Adding one tells the page that "tasks" changed.
+
+type Message = Loaded(result) | Typed(text) | Add | Added(result) | Refresh | Guess
+
+fn init(props) = with_effects({tasks: [] draft: "" loads: 0 error: ""} [query("tasks" "/api/tasks" Loaded)])
+
+fn update(state message) = match message
+  Loaded(Ok(tasks)) -> {..state tasks: tasks loads: state.loads + 1 error: ""}
+  Loaded(Err(e)) -> {..state error: e}
+  Typed(text) -> {..state draft: text}
+  Add -> with_effects({..state draft: ""} [mutate(:post "/api/tasks" {title: state.draft} Added {invalidates: ["tasks"]})])
+  Added(Ok(_)) -> state
+  Added(Err(e)) -> {..state error: e}
+  Refresh -> with_effects(state, [invalidate("tasks")])
+  Guess -> with_effects(state [set_query("tasks" state.tasks + [{id: 0 title: "(guessed)"}])])
+end
+
+fn view(state) = section({class: "tasks" "data-loads": state.loads} [
+  form({on_submit: Add} [
+    h("input" {name: "title" value: state.draft on_input: Typed "aria-label": "New task"})
+    button({type: "submit"} "Add")
+  ])
+  button({class: "refresh" on_click: Refresh} "Refresh")
+  button({class: "guess" on_click: Guess} "Guess")
+  p({class: "error"} state.error)
+  ul(state.tasks.map(fn(task) = li(task.title)))
+])
+
+component = {name: "tasks" init update view}

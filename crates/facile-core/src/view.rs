@@ -215,6 +215,7 @@ pub fn define(it: &mut Interp) {
     util::define(it, crate::markdown::MARKDOWN);
     util::define(it, crate::evaluate::EVALUATE);
     crate::effects::define(it);
+    crate::scene::define(it);
 }
 
 const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
@@ -360,6 +361,15 @@ fn vdom_children(v: &Value, handlers: &mut Vec<Value>, out: &mut Vec<Json>) {
             if let Some(Value::Record(a)) = r.get("attrs") {
                 for (k, x) in a.iter() {
                     if let Some(event) = k.strip_prefix("on_") {
+                        // The scene of a `scene3d`: its description, and its own handlers.
+                        if let ("scene", Value::Record(scene)) = (event, x) {
+                            let (description, scene_events) = crate::scene::vdom(scene, handlers);
+                            o.insert("s".into(), description);
+                            if !scene_events.is_empty() {
+                                o.insert("se".into(), Json::Object(scene_events));
+                            }
+                            continue;
+                        }
                         events.insert(event.to_string(), Json::from(handlers.len()));
                         handlers.push(x.clone());
                     } else if let Some(s) = attr_value(k, x) {

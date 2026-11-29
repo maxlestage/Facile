@@ -1,0 +1,17 @@
+# A scene without physics, turned with the pointer.
+
+fn init(props) = {}
+
+fn view(state) = scene3d({
+  style: "display: block; width: 480px; height: 320px"
+  background: "#101820"
+  camera: {position: [0 2 8] look_at: [0 0 0]}
+  controls: :orbit
+  lights: [{type: :ambient intensity: 1} {type: :directional position: [2 6 4] intensity: 2}]
+  meshes: [
+    {id: "box" geometry: {type: :box size: [1 1 1]} position: [2 0 0] material: {type: :basic color: "#e4572e"}}
+    {id: "post" geometry: {type: :cylinder radius: 0.1 height: 2} material: {type: :basic color: "#2e86de"}}
+  ]
+})
+
+component = {name: "orbit" init view}

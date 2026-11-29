@@ -321,6 +321,12 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     let islands = body_html.contains("<facile-island");
     if islands {
         h.push_str("<link rel=\"modulepreload\" href=\"/_facile/facile.js\">\n");
+        // A page with a 3D scene: its module is on its way before the island wakes up.
+        if body_html.contains(" data-scene3d=") {
+            h.push_str("<link rel=\"modulepreload\" href=\"");
+            h.push_str(crate::assets::SCENE_URL);
+            h.push_str("\">\n");
+        }
     }
     h.push_str("</head>\n<body");
     if let Some(c) = opt_text(opts, "body_class") {

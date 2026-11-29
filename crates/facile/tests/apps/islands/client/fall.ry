@@ -1,0 +1,65 @@
+# A ball that falls on a floor, in 3D. The scene is data: the browser draws
+# it and moves the ball; `Frame` tells where the ball is.
+
+type Message = Frame(info) | Pointer(event) | Key(event) | Hit(event) | Push | Paint | Again | Pause
+
+fn init(props) = {y: 3.0 time: 0.0 frames: 0 hits: 0 picked: "" key: "" color: "#e4572e" x: 0 paused: false}
+
+fn picked(event) = match event.hit
+  Some(hit) -> hit.id
+  None -> "nothing"
+end
+
+fn update(state message) = match message
+  Frame(info) -> {..state y: info.bodies.ball.position[1] time: info.time frames: state.frames + 1}
+  Pointer(event) -> if event.type == :down then {..state picked: picked(event)} else state
+  Key(event) -> if event.type == :down then {..state key: event.key} else state
+  Hit(event) -> if event.type == :start then {..state hits: state.hits + 1} else state
+  Push -> with_effects(state [push3d("ball" [0 6 0])])
+  Paint -> {..state color: "#2e86de"}
+  Again -> {..state x: state.x + 1}
+  Pause -> {..state paused: not state.paused}
+end
+
+fn scene(state) = scene3d({
+  class: "stage"
+  style: "display: block; width: 640px; height: 400px"
+  label: "A ball that falls on a floor"
+  background: "#101820"
+  camera: {position: [0 3 9] look_at: [0 1 0] fov: 50}
+  lights: [
+    {type: :ambient intensity: 0.8}
+    {type: :directional position: [4 8 6] intensity: 3 shadow: true}
+  ]
+  meshes: [
+    {id: "floor" geometry: {type: :plane size: [12 12]} rotation: [-1.5708 0 0] material: {color: "#7f8c8d"} body: true}
+    {id: "ball" geometry: {type: :sphere radius: 0.5} position: [state.x 3 0] material: {color: state.color roughness: 0.4} body: {mass: 1 restitution: 0.3}}
+  ]
+  paused: state.paused
+  report: ["ball"]
+  every: 50
+  on_frame: Frame
+  on_pointer: Pointer
+  on_key: Key
+  on_collision: Hit
+})
+
+fn view(state) = div({class: "fall"} [
+  scene(state)
+  p([
+    button({class: "push" on_click: Push} "Push")
+    button({class: "paint" on_click: Paint} "Paint")
+    button({class: "again" on_click: Again} "Again")
+    button({class: "pause" on_click: Pause} "Pause")
+  ])
+  dl([
+    dt("y") dd({class: "y"} "{state.y}")
+    dt("time") dd({class: "time"} "{state.time}")
+    dt("frames") dd({class: "frames"} "{state.frames}")
+    dt("hits") dd({class: "hits"} "{state.hits}")
+    dt("picked") dd({class: "picked"} state.picked)
+    dt("key") dd({class: "key"} state.key)
+  ])
+])
+
+component = {name: "fall" init update view}

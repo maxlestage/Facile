@@ -6,6 +6,7 @@ pub mod effects;
 pub mod evaluate;
 pub mod json;
 pub mod markdown;
+pub mod scene;
 pub mod util;
 pub mod view;
 

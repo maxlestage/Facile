@@ -1,0 +1,14 @@
+# A query whose request fails: the island is told why.
+
+type Message = Loaded(result)
+
+fn init(props) = with_effects({said: "waiting"} [query("broken" "/api/broken" Loaded)])
+
+fn update(state message) = match message
+  Loaded(Ok(_)) -> {said: "ok"}
+  Loaded(Err(e)) -> {said: e}
+end
+
+fn view(state) = p({class: "broken"} state.said)
+
+component = {name: "broken" init update view}
