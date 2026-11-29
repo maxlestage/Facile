@@ -634,7 +634,8 @@ fn ailleurs(req)
   assert_eq(len(db.on(autre fn() = ok(db.insert_all(comptes [{solde: 10} {solde: 20} {solde: 30}])))) 3)
   assert_eq([db.count(comptes) db.on(autre fn() = db.count(comptes))] [2 3])
   lignes = db.on(autre fn() = comptes |> where(:solde ">" 15) |> order_by(:solde) |> db.all)
-  ok(db.insert_all(comptes lignes |> map(fn(l) = {solde: l.solde})))
+  # (The rows as they were read: their ids are those of the other database, new ones are made here.)
+  ok(db.insert_all(comptes lignes))
   assert_eq(db.sum(comptes :solde) Some(53))
   # A transaction here that is undone keeps what was written there meanwhile: the two share nothing.
   r = db.transaction do
