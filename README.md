@@ -107,7 +107,7 @@ Against actix-web and axum the gap is clear: +3% to +26% over actix-web, +71% to
 | [`crates/facile`](crates/facile) | the server and the `facile` command: the engine ([`server`](crates/facile/src/server/mod.rs), with [WebSocket](crates/facile/src/server/ws.rs)), the runtime that runs Rythme applications, the functions added to Rythme ([`host`](crates/facile/src/host)), the native middlewares, the ORM ([`orm`](crates/facile/src/orm)) |
 | [`crates/facile-client`](crates/facile-client) | the browser side: the Rythme interpreter and the components' runtime, compiled to WebAssembly ([`facile.js`](crates/facile/assets/facile.js) applies the views to the DOM) |
 | [`crates/facile-core`](crates/facile-core) | what both share: views, JSON, Markdown, components, effects, the description of a 3D scene |
-| [`crates/facile-scene`](crates/facile-scene) | the 3D of the islands: a scene and its physics (those of [Active](https://github.com/maxlestage/Active)) kept in step with a description, compiled to a WebAssembly module of its own, loaded only by the pages that have a `scene3d` |
+| [`crates/facile-scene`](crates/facile-scene) | the 3D of the islands: a scene and its physics (those of [Active](https://github.com/maxlestage/Active)) kept in step with a description, compiled to a WebAssembly module of its own, loaded only by the pages that have a `scene3d`. A workspace apart: building or installing `facile` does not need it |
 | [`site`](site) | the site of Facile, written in Rythme: 3D animations in hand-written WebGL, a `scene3d` with physics, documentation in Markdown |
 | [`examples/taches`](examples/taches) | a task list: ORM, REST API, two islands |
 | [`bench`](bench) | the benchmark, the routes of Vitesse's written in Rythme |
@@ -125,6 +125,7 @@ FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # on PostgreSQL too
 FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL or MariaDB, Redis
 FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store
 FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=dev-token cargo test --test orm --test store   # a Nuage DB server
+cargo test --manifest-path crates/facile-scene/Cargo.toml    # the 3D of the islands: its scene and its physics, without a browser
 scripts/build-wasm.sh                        # after a change on the browser side
 node tests/browser/islands.cjs http://localhost:3300         # the islands in Chromium (Playwright)
 node tests/browser/chat.cjs http://localhost:3302            # two pages chatting over a WebSocket (crates/facile/tests/apps/chat)

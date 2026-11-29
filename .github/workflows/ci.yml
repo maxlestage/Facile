@@ -75,9 +75,13 @@ jobs:
           FACILE_TEST_NUAGE: http://127.0.0.1:18431
           FACILE_TEST_NUAGE_ADMIN: facile-admin-0123456789abcdef0123456789abcdef
       - name: The WebAssembly of the browser builds
+        run: cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm
+      - name: The 3D of the islands, a workspace of its own
         run: |
-          cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm
-          cargo build -p facile-scene --target wasm32-unknown-unknown --profile wasm-scene
+          cargo fmt --manifest-path crates/facile-scene/Cargo.toml --check
+          cargo clippy --manifest-path crates/facile-scene/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path crates/facile-scene/Cargo.toml
+          cargo build --manifest-path crates/facile-scene/Cargo.toml --target wasm32-unknown-unknown --profile wasm
       - name: The site and the examples pass the checker
         run: |
           cargo build --release -p facile

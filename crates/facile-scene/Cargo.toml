@@ -1,11 +1,17 @@
 [package]
 name = "facile-scene"
 description = "3D for the islands of Facile: a scene described in Rythme, drawn with WebGL 2 and moved by the physics of Active, in a WebAssembly module of its own."
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "0.1.4"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/maxlestage/Facile"
 publish = false
+
+# A workspace of its own, apart from Facile's: building or installing
+# `facile` needs neither this crate nor its dependencies. Its WebAssembly is
+# built by `scripts/build-wasm.sh` and kept in `crates/facile/assets`.
+#   cargo test --manifest-path crates/facile-scene/Cargo.toml
+[workspace]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -13,7 +19,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # The scene, the geometries and the physics of Active: pure Rust on the server and in tests.
 active = { git = "https://github.com/maxlestage/Active", rev = "7d3ae3a51e19603e4a0e9937a03c092c77d17124", default-features = false, features = ["physics"] }
-serde_json.workspace = true
+serde_json = "1"
 
 # In the browser: Active's WebGL 2 renderer and its orbit controls.
 # `wasm-bindgen` is pinned: `scripts/build-wasm.sh` needs `wasm-bindgen-cli` at this version.
@@ -21,3 +27,17 @@ serde_json.workspace = true
 active = { git = "https://github.com/maxlestage/Active", rev = "7d3ae3a51e19603e4a0e9937a03c092c77d17124", default-features = false, features = ["physics", "client"] }
 wasm-bindgen = "=0.2.130"
 web-sys = { version = "0.3", features = ["Element", "HtmlCanvasElement"] }
+
+# The physics would be tens of times slower unoptimised.
+[profile.dev.package.active]
+opt-level = 2
+
+# The WebAssembly of the browser: small, without unwinding. `wasm-bindgen`
+# reads the sections that `strip` would remove, and removes them itself.
+#   cargo build --target wasm32-unknown-unknown --profile wasm
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

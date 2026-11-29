@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/facile-core", "crates/facile", "crates/facile-client", "crates/facile-scene"]
+members = ["crates/facile-core", "crates/facile", "crates/facile-client"]
+# The 3D of the islands is a workspace of its own: its dependencies (the
+# scene, the renderer and the physics of Active) are only needed to build
+# its WebAssembly, never to build or install `facile`.
+exclude = ["crates/facile-scene"]
 # The website is a Facile application, not a crate: `facile serve site`.
 
 [workspace.package]
@@ -23,10 +27,6 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-# The physics of the 3D scenes would be tens of times slower unoptimised.
-[profile.dev.package.active]
-opt-level = 2
-
 [profile.release]
 opt-level = 3
 lto = true
@@ -39,9 +39,3 @@ inherits = "release"
 opt-level = "s"
 panic = "abort"
 strip = true
-
-# The WebAssembly of the 3D scenes (`crates/facile-scene`): `wasm-bindgen`
-# reads the sections that `strip` removes, and removes them itself.
-[profile.wasm-scene]
-inherits = "wasm"
-strip = false

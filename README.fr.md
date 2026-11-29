@@ -108,7 +108,7 @@ Contre actix-web et axum, l'écart est net : de +3 à +26 % face à actix-web, d
 | [`crates/facile`](crates/facile) | le serveur et la commande `facile` : le moteur ([`server`](crates/facile/src/server/mod.rs), avec [WebSocket](crates/facile/src/server/ws.rs)), le runtime qui exécute les applications Rythme, les fonctions ajoutées à Rythme ([`host`](crates/facile/src/host)), les middlewares natifs, l'ORM ([`orm`](crates/facile/src/orm)) |
 | [`crates/facile-client`](crates/facile-client) | le côté navigateur : l'interpréteur Rythme et le runtime des composants, compilés en WebAssembly ([`facile.js`](crates/facile/assets/facile.js) applique les vues au DOM) |
 | [`crates/facile-core`](crates/facile-core) | ce que les deux partagent : vues, JSON, Markdown, composants, effets, la description d'une scène 3D |
-| [`crates/facile-scene`](crates/facile-scene) | la 3D des îlots : une scène et sa physique (celles d'[Active](https://github.com/maxlestage/Active)) gardées au pas d'une description, compilées dans un module WebAssembly à part, chargé seulement par les pages qui ont un `scene3d` |
+| [`crates/facile-scene`](crates/facile-scene) | la 3D des îlots : une scène et sa physique (celles d'[Active](https://github.com/maxlestage/Active)) gardées au pas d'une description, compilées dans un module WebAssembly à part, chargé seulement par les pages qui ont un `scene3d`. Un workspace à part : construire ou installer `facile` n'en a pas besoin |
 | [`site`](site) | le site de Facile, écrit en Rythme : animations 3D en WebGL écrites à la main, un `scene3d` avec de la physique, documentation en Markdown |
 | [`examples/taches`](examples/taches) | une liste de tâches : ORM, API REST, deux îlots |
 | [`bench`](bench) | le banc d'essai, les routes de celui de Vitesse écrites en Rythme |
@@ -126,6 +126,7 @@ FACILE_TEST_POSTGRES=postgres://... cargo test --test orm    # aussi sur Postgre
 FACILE_TEST_MYSQL=mysql://... FACILE_TEST_REDIS=redis://localhost/5 cargo test --test orm   # MySQL ou MariaDB, Redis
 FACILE_TEST_MONGODB=mongodb://localhost/facile_test cargo test --features mongodb --test orm --test store
 FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=jeton-dev cargo test --test orm --test store   # un serveur Nuage DB
+cargo test --manifest-path crates/facile-scene/Cargo.toml    # la 3D des îlots : sa scène et sa physique, sans navigateur
 scripts/build-wasm.sh                        # après un changement du côté navigateur
 node tests/browser/islands.cjs http://localhost:3300         # les îlots dans Chromium (Playwright)
 node tests/browser/chat.cjs http://localhost:3302            # deux pages qui discutent par un WebSocket (crates/facile/tests/apps/chat)

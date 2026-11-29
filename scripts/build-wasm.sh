@@ -24,10 +24,12 @@ if ! command -v wasm-bindgen >/dev/null 2>&1; then
   echo "wasm-bindgen is not installed: the 3D module (scene.js, scene.wasm) is left as it is" >&2
   exit 0
 fi
-cargo build -p facile-scene --target wasm32-unknown-unknown --profile wasm-scene
+# A workspace of its own: Facile's does not carry its dependencies.
+scene="${CARGO_TARGET_DIR:-crates/facile-scene/target}"
+cargo build --manifest-path crates/facile-scene/Cargo.toml --target wasm32-unknown-unknown --profile wasm
 out="$(mktemp -d)"
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-  --out-dir "$out" --out-name scene "$target/wasm32-unknown-unknown/wasm-scene/facile_scene.wasm"
+  --out-dir "$out" --out-name scene "$scene/wasm32-unknown-unknown/wasm/facile_scene.wasm"
 cp "$out/scene.js" crates/facile/assets/scene.js
 cp "$out/scene_bg.wasm" crates/facile/assets/scene.wasm
 rm -rf "$out"

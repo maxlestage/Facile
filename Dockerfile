@@ -4,7 +4,8 @@ FROM rust:1-bookworm AS build
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
 COPY . .
-# The browser's WebAssembly, then the server that embeds it.
+# The browser's WebAssembly, then the server that embeds it (with the 3D
+# module of the repository, crates/facile/assets/scene.js and scene.wasm).
 RUN cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm \
     && cp target/wasm32-unknown-unknown/wasm/facile_client.wasm crates/facile/assets/facile.wasm \
     && cargo build --release -p facile --locked
