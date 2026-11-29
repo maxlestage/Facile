@@ -297,8 +297,21 @@ starting, and the files of a new one.
   and `sse_close()`. A new page of the documentation: Streams and
   Server-Sent Events.
 
+- **Brotli**: `mw.compress()` sends Brotli or gzip, as the browser prefers
+  them (the qualities of `Accept-Encoding`, Brotli when they are equal); the
+  static files of `assets` too, Brotli made once in production; a file
+  compressed beforehand beside it (`app.js.br`, `app.js.gz`) is sent in its
+  place, large files included. `mw.decompress({max})` reads request bodies
+  sent with `Content-Encoding: gzip`, `deflate` or `br`, never more than the
+  body limit once decompressed (`413`), `400` for a body that is not what
+  it says, `415` for another coding. The `brotli` crate (pure Rust) is a new
+  dependency.
+
 Changed:
 
+- `mw.compress()` (and so `mw.shield()`) and the static files in production
+  send Brotli to the browsers that accept it (every current one): they got
+  gzip. A client that only names `gzip` still gets gzip.
 - Static files and `send_file` responses carry `Accept-Ranges: bytes` and
   `Last-Modified`; `send_file` carries an `ETag` (its size and its date). A
   request with `Range` gets `206` and a part (it got the whole file, `200`).

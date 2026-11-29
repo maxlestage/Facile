@@ -64,6 +64,8 @@ httparse = "1.10"
 slab = "0.4"
 rustc-hash = "2"
 flate2 = "1"
+# Brotli, beside gzip: responses (`mw.compress`, static files) and request bodies (`mw.decompress`).
+brotli = { version = "9", default-features = false, features = ["std"] }
 sha2 = "0.11"
 hmac = "0.13"
 # Sessions and accounts: Argon2id for passwords, XChaCha20-Poly1305 for the

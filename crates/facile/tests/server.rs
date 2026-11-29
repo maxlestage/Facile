@@ -257,8 +257,10 @@ app("MW")
         assert_eq!(a.header("access-control-allow-origin"), Some("https://ami.fr"));
         let a = send(rt, "GET", "/", &[("origin", "https://autre.fr")], "");
         assert_eq!(a.header("access-control-allow-origin"), None);
-        // Compression of a large response.
+        // Compression of a large response: Brotli for who accepts it, gzip for who names only gzip.
         let a = send(rt, "GET", "/_facile/facile.js", &[("accept-encoding", "gzip, br")], "");
+        assert_eq!(a.header("content-encoding"), Some("br"));
+        let a = send(rt, "GET", "/_facile/facile.js", &[("accept-encoding", "gzip")], "");
         assert_eq!(a.header("content-encoding"), Some("gzip"));
     });
 }

@@ -131,6 +131,81 @@ impl Request {
     pub fn accepts_gzip(&self) -> bool {
         self.header("accept-encoding").is_some_and(|e| e.contains("gzip"))
     }
+
+    /// The same request, with this body in place of the one that came
+    /// compressed: neither its `Content-Encoding` nor its `Content-Length` are left.
+    pub fn decoded(&self, body: Vec<u8>) -> Request {
+        let mut r = self.clone();
+        r.headers.retain(|(n, _)| {
+            let name = self.token(*n);
+            !name.eq_ignore_ascii_case("content-encoding") && !name.eq_ignore_ascii_case("content-length")
+        });
+        r.body = body;
+        r
+    }
+
+    /// The coding to send a body in, of those at hand (`br`, `gzip`), by the
+    /// qualities of `Accept-Encoding`.
+    pub fn coding(&self, br: bool, gzip: bool) -> Coding {
+        if !br && !gzip {
+            return Coding::Identity;
+        }
+        coding(self.header("accept-encoding"), br, gzip)
+    }
+}
+
+/// How a body travels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coding {
+    Identity,
+    Gzip,
+    Br,
+}
+
+impl Coding {
+    /// Its name in `Content-Encoding`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Coding::Identity => "identity",
+            Coding::Gzip => "gzip",
+            Coding::Br => "br",
+        }
+    }
+}
+
+/// Chooses between Brotli and gzip, those at hand, by the qualities a
+/// client gives (`Accept-Encoding: br;q=1.0, gzip;q=0.8, *;q=0.1`): the
+/// highest wins, Brotli when they are equal; `q=0` refuses one; `*` stands
+/// for those not named.
+pub fn coding(accept: Option<&str>, br: bool, gzip: bool) -> Coding {
+    let Some(accept) = accept else { return Coding::Identity };
+    let (mut q_br, mut q_gzip, mut q_any) = (None, None, None);
+    for item in accept.split(',') {
+        let mut parts = item.split(';');
+        let name = parts.next().unwrap_or("").trim();
+        let mut q = 1.0f32;
+        for p in parts {
+            if let Some(v) = p.trim().strip_prefix("q=").or_else(|| p.trim().strip_prefix("Q=")) {
+                q = v.trim().parse().unwrap_or(0.0);
+            }
+        }
+        if name.eq_ignore_ascii_case("br") {
+            q_br = Some(q);
+        } else if name.eq_ignore_ascii_case("gzip") || name.eq_ignore_ascii_case("x-gzip") {
+            q_gzip = Some(q);
+        } else if name == "*" {
+            q_any = Some(q);
+        }
+    }
+    let q_br = if br { q_br.or(q_any).unwrap_or(0.0) } else { 0.0 };
+    let q_gzip = if gzip { q_gzip.or(q_any).unwrap_or(0.0) } else { 0.0 };
+    if q_br > 0.0 && q_br >= q_gzip {
+        Coding::Br
+    } else if q_gzip > 0.0 {
+        Coding::Gzip
+    } else {
+        Coding::Identity
+    }
 }
 
 /// Where the client's address is read (`settings(app {client_ip: :heroku})`).
@@ -675,6 +750,55 @@ pub fn gzip(data: &[u8]) -> Vec<u8> {
     e.finish().unwrap_or_default()
 }
 
+/// Brotli at this quality (0 to 11): 4 for a response made now, about as
+/// fast as gzip and smaller; 9 for what is compressed once and kept.
+pub fn brotli(data: &[u8], quality: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 3);
+    let params = brotli::enc::BrotliEncoderParams { quality: quality.min(11) as i32, lgwin: 22, ..Default::default() };
+    let _ = brotli::BrotliCompress(&mut &data[..], &mut out, &params);
+    out
+}
+
+/// Why a compressed body was not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Undecoded {
+    /// A coding that is not gzip, deflate nor br.
+    Unknown(String),
+    /// Larger than the limit, once decompressed.
+    TooLarge,
+    /// Not what its coding says.
+    Malformed,
+}
+
+/// The body of a request whose `Content-Encoding` is `codings`
+/// (`gzip`, `deflate`, `br`, several in the order they were applied):
+/// decompressed, and never more than `limit` bytes, whatever it holds.
+pub fn decode_body(codings: &str, body: &[u8], limit: usize) -> Result<Vec<u8>, Undecoded> {
+    use std::io::Read;
+    let list: Vec<&str> = codings.split(',').map(str::trim).filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("identity")).collect();
+    if list.len() > 2 {
+        return Err(Undecoded::Unknown(codings.to_string()));
+    }
+    let mut bytes = body.to_vec();
+    for coding in list.iter().rev() {
+        let mut out = Vec::new();
+        // One byte more than allowed tells it is too large, without reading the rest.
+        let most = limit as u64 + 1;
+        let read = match coding.to_ascii_lowercase().as_str() {
+            "gzip" | "x-gzip" => flate2::read::MultiGzDecoder::new(&bytes[..]).take(most).read_to_end(&mut out),
+            "deflate" => flate2::read::ZlibDecoder::new(&bytes[..]).take(most).read_to_end(&mut out),
+            "br" => brotli::Decompressor::new(&bytes[..], 4096).take(most).read_to_end(&mut out),
+            other => return Err(Undecoded::Unknown(other.to_string())),
+        };
+        if out.len() > limit {
+            return Err(Undecoded::TooLarge);
+        }
+        read.map_err(|_| Undecoded::Malformed)?;
+        bytes = out;
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,6 +807,51 @@ mod tests {
     fn dates() {
         assert_eq!(http_date(784111777), "Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+
+    #[test]
+    fn codings_by_quality() {
+        let c = |h: &str| coding(Some(h), true, true);
+        assert_eq!(coding(None, true, true), Coding::Identity);
+        assert_eq!(c("gzip, deflate, br"), Coding::Br);
+        assert_eq!(c("gzip"), Coding::Gzip);
+        assert_eq!(c("br;q=0.5, gzip;q=0.8"), Coding::Gzip);
+        assert_eq!(c("br;q=1.0, gzip;q=1.0"), Coding::Br);
+        assert_eq!(c("br;q=0, gzip;q=0"), Coding::Identity);
+        assert_eq!(c("*"), Coding::Br);
+        assert_eq!(c("gzip;q=0.2, *;q=0.5"), Coding::Br);
+        assert_eq!(c("identity"), Coding::Identity);
+        assert_eq!(c("BR"), Coding::Br);
+        assert_eq!(coding(Some("br"), false, true), Coding::Identity);
+        assert_eq!(coding(Some("br, gzip"), false, true), Coding::Gzip);
+    }
+
+    #[test]
+    fn bodies_decompressed_under_a_limit() {
+        let text = "Bonjour à tous ".repeat(1000).into_bytes();
+        assert_eq!(decode_body("gzip", &gzip(&text), 1 << 20).unwrap(), text);
+        assert_eq!(decode_body("br", &brotli(&text, 4), 1 << 20).unwrap(), text);
+        let zlib = {
+            use std::io::Write;
+            let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            e.write_all(&text).unwrap();
+            e.finish().unwrap()
+        };
+        assert_eq!(decode_body("deflate", &zlib, 1 << 20).unwrap(), text);
+        // Two codings, applied in order: undone in the other.
+        assert_eq!(decode_body("br, gzip", &gzip(&brotli(&text, 4)), 1 << 20).unwrap(), text);
+        // A bomb: 64 MiB of zeros in a few kB, stopped at the limit.
+        let zeros = vec![0u8; 64 << 20];
+        let bomb = brotli(&zeros, 4);
+        assert!(bomb.len() < 64 << 10, "{}", bomb.len());
+        assert_eq!(decode_body("br", &bomb, 1 << 20), Err(Undecoded::TooLarge));
+        assert_eq!(decode_body("gzip", &gzip(&zeros), 1 << 20), Err(Undecoded::TooLarge));
+        assert_eq!(decode_body("gzip", &gzip(&text), text.len()).unwrap(), text);
+        assert_eq!(decode_body("gzip", &gzip(&text), text.len() - 1), Err(Undecoded::TooLarge));
+        assert_eq!(decode_body("gzip", b"not gzip", 1000), Err(Undecoded::Malformed));
+        assert_eq!(decode_body("br", b"\xff\xff\xff", 1000), Err(Undecoded::Malformed));
+        assert_eq!(decode_body("zstd", b"x", 1000), Err(Undecoded::Unknown("zstd".into())));
+        assert_eq!(decode_body("identity", b"plain", 1000).unwrap(), b"plain");
     }
 
     #[test]

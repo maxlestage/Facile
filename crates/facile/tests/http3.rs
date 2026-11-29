@@ -188,6 +188,24 @@ app("Events") |> on_sse("/live" live) |> on_post("/publish" publish) |> on_get("
     });
 }
 
+#[test]
+fn compression_over_http_3() {
+    let source = "fn big(req) = text(repeat(\"abcdefghij\" 30000))\nfn echo(req) = req.body()\napp(\"Compressed\") |> on_get(\"/big\" big) |> on_post(\"/echo\" echo) |> middleware(mw.compress()) |> middleware(mw.decompress())\n";
+    let (server, cert) = secure::serve_with("h3-compression", source, 1, true, |config| {
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        config.http3 = Some(Http3::new(acceptor, config).expect("HTTP/3 starts"));
+    });
+    let port = server.port;
+    run(async {
+        let (_endpoint, mut send) = connect(port, &cert).await;
+        let (a, body) = ask_bytes(&mut send, port, "GET", "/big", &[("accept-encoding", "gzip;q=0.8, br")], b"").await;
+        assert_eq!(a.header("content-encoding"), Some("br"));
+        assert_eq!(facile::http::decode_body("br", &body, 1 << 20).unwrap(), "abcdefghij".repeat(30000).into_bytes());
+        let a = ask(&mut send, port, "POST", "/echo", &[("content-encoding", "br")], &facile::http::brotli(b"over quic", 4)).await;
+        assert_eq!(a.body, "over quic");
+    });
+}
+
 /// What `facile serve` says once it speaks HTTP/3: responses tell browsers (the first call decides for the program).
 const ADVERTISED: u16 = 4433;
 

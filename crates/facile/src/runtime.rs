@@ -19,7 +19,7 @@ use rythme::value::Value;
 
 use crate::host::{chain, request, respond, stream, ws};
 use crate::http::{self, IpSource, Request, Response};
-use crate::http::{FileBody, Ranged};
+use crate::http::{Coding, FileBody, Ranged};
 use crate::natives::Natives;
 use crate::router::{params_record, Pattern, Router};
 use crate::server::feed::Feed;
@@ -187,6 +187,8 @@ struct Cached {
     head: Vec<u8>,
     body: Rc<[u8]>,
     gz: Option<Rc<[u8]>>,
+    /// Its Brotli, made the first time a client accepts it.
+    br: std::cell::OnceCell<Option<Rc<[u8]>>>,
     /// Its Content-Security-Policy is in `head` (a page with inline code).
     own_policy: bool,
     /// Its `ETag`, which is in `head` too (`mw.etag`).
@@ -938,37 +940,48 @@ impl Runtime {
     /// application and the client both want it.
     fn write_body(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
         let ct = resp.header("content-type").unwrap_or("");
-        let gz = if self.natives.compress
-            && req.accepts_gzip()
-            && resp.body.len() > 1024
-            && http::compressible(ct)
-            && resp.header("content-encoding").is_none()
-        {
-            Some(http::gzip(resp.body.as_slice()))
-        } else {
-            None
+        let coding =
+            if self.natives.compress && resp.body.len() > 1024 && http::compressible(ct) && resp.header("content-encoding").is_none() {
+                req.coding(true, true)
+            } else {
+                Coding::Identity
+            };
+        let encoded = match coding {
+            Coding::Br => Some(http::brotli(resp.body.as_slice(), 4)),
+            Coding::Gzip => Some(http::gzip(resp.body.as_slice())),
+            Coding::Identity => None,
         };
-        self.finish(req, resp.status, resp.body.as_slice(), gz.as_deref(), started, out);
+        self.finish(req, resp.status, resp.body.as_slice(), encoded.as_deref().map(|e| (coding, e)), started, out);
     }
 
     /// Ends a response whose head is written: the headers that depend on the
     /// request, then the body.
-    fn finish(&mut self, req: &Request, status: u16, body: &[u8], gz: Option<&[u8]>, started: Option<Instant>, out: &mut Vec<u8>) {
-        let sent = gz.unwrap_or(body);
-        self.end_head(req, status, gz.is_some(), Some(sent.len() as u64), started, out);
+    fn finish(
+        &mut self,
+        req: &Request,
+        status: u16,
+        body: &[u8],
+        encoded: Option<(Coding, &[u8])>,
+        started: Option<Instant>,
+        out: &mut Vec<u8>,
+    ) {
+        let (coding, sent) = encoded.unwrap_or((Coding::Identity, body));
+        self.end_head(req, status, coding, Some(sent.len() as u64), started, out);
         if req.method() != "HEAD" && status != 204 && status != 304 {
             out.extend_from_slice(sent);
         }
     }
 
     /// Ends the head of a response: the headers that depend on the request,
-    /// the length of its body (`len` bytes, gzipped or not; `None`: made over
+    /// the length of its body (`len` bytes, in its coding; `None`: made over
     /// time, the engine says how it ends), the empty line.
-    fn end_head(&mut self, req: &Request, status: u16, gzipped: bool, len: Option<u64>, started: Option<Instant>, out: &mut Vec<u8>) {
+    fn end_head(&mut self, req: &Request, status: u16, coding: Coding, len: Option<u64>, started: Option<Instant>, out: &mut Vec<u8>) {
         let own_policy = std::mem::take(&mut self.own_policy);
         self.natives.dynamic_headers(req, self.route, own_policy, out);
-        if gzipped {
-            out.extend_from_slice(b"content-encoding: gzip\r\nvary: accept-encoding\r\n");
+        match coding {
+            Coding::Gzip => out.extend_from_slice(b"content-encoding: gzip\r\nvary: accept-encoding\r\n"),
+            Coding::Br => out.extend_from_slice(b"content-encoding: br\r\nvary: accept-encoding\r\n"),
+            Coding::Identity => {}
         }
         if self.natives.request_id {
             let id = req
@@ -1029,8 +1042,15 @@ impl Runtime {
                 return self.finish(req, 416, &[], None, started, out);
             }
         };
-        // A large file is opened before its head is written: one that is gone is not found.
-        let opened = match &asset.file {
+        // A large file, or its compressed version beside it, is opened before
+        // its head is written: one that is gone is not found.
+        let sidecar = if status == 200 { asset.sidecar(req) } else { None };
+        let (disk, coding) = match (&sidecar, &asset.file) {
+            (Some((coding, side)), _) => (Some(side.clone()), *coding),
+            (None, Some(f)) => (Some(f.clone()), Coding::Identity),
+            (None, None) => (None, Coding::Identity),
+        };
+        let opened = match &disk {
             Some(f) if req.method() != "HEAD" => match open_at(f, first) {
                 Some(file) => Some(file),
                 None => return self.answer(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out),
@@ -1065,29 +1085,32 @@ impl Runtime {
             }
             out.extend_from_slice(self.natives.static_headers());
         }
-        if asset.file.is_some() {
-            return self.end_with_file(req, status, opened, len, started, out);
+        if let Some(disk) = &disk {
+            let len = if coding == Coding::Identity { len } else { disk.len };
+            return self.end_with_file(req, status, coding, opened, len, started, out);
         }
         let body = asset.body.clone();
         if status == 206 {
             return self.finish(req, 206, &body[first as usize..(first + len) as usize], None, started, out);
         }
-        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip());
-        self.finish(req, 200, &body, gz, started, out);
+        let encoded = asset.encoded(req);
+        self.finish(req, 200, &body, encoded.as_ref().map(|(c, b)| (*c, &b[..])), started, out);
     }
 
     /// Ends the head of a response whose body is `len` bytes of an opened
     /// file: the engine reads them as the client takes them.
+    #[allow(clippy::too_many_arguments)]
     fn end_with_file(
         &mut self,
         req: &Request,
         status: u16,
+        coding: Coding,
         file: Option<std::fs::File>,
         len: u64,
         started: Option<Instant>,
         out: &mut Vec<u8>,
     ) {
-        self.end_head(req, status, false, Some(len), started, out);
+        self.end_head(req, status, coding, Some(len), started, out);
         if let (Some(file), true) = (file, req.method() != "HEAD") {
             self.tail = Some(Tail::file(file, len));
         }
@@ -1105,7 +1128,7 @@ impl Runtime {
         if req.method() == "HEAD" {
             let head = Response { status: resp.status, headers: resp.headers.clone(), body: http::Body::Empty };
             self.own_policy = self.natives.write_head(req.path(), self.route, &head, out);
-            return self.end_head(req, head.status, false, None, started, out);
+            return self.end_head(req, head.status, Coding::Identity, None, started, out);
         }
         let feed = Feed::new(producer.keep_alive, None);
         self.producers.push(Producing { feed: feed.clone(), producer, next: Instant::now() });
@@ -1117,7 +1140,7 @@ impl Runtime {
         }
         let head = Response { status: resp.status, headers: resp.headers.clone(), body: http::Body::Empty };
         self.own_policy = self.natives.write_head(req.path(), self.route, &head, out);
-        self.end_head(req, head.status, false, None, started, out);
+        self.end_head(req, head.status, Coding::Identity, None, started, out);
         self.tail = Some(Tail::feed(feed));
     }
 
@@ -1238,7 +1261,7 @@ impl Runtime {
         head.headers.push(("x-accel-buffering".into(), "no".into()));
         self.natives.after(req, self.route, &head);
         self.own_policy = self.natives.write_head(req.path(), self.route, &head, out);
-        self.end_head(req, 200, false, None, started, out);
+        self.end_head(req, 200, Coding::Identity, None, started, out);
         if req.method() != "HEAD" {
             self.tail = Some(Tail::feed(feed));
         }
@@ -1287,7 +1310,7 @@ impl Runtime {
             return self.write(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out);
         }
         self.own_policy = self.natives.write_head(req.path(), self.route, &resp, out);
-        self.end_with_file(req, resp.status, opened, len, started, out);
+        self.end_with_file(req, resp.status, Coding::Identity, opened, len, started, out);
     }
 
     /// The head of a static HTML file whose policy names its own scripts:
@@ -1375,7 +1398,14 @@ impl Runtime {
                 return self.finish(req, 416, &[], None, started, out);
             }
         };
-        let opened = match &asset.file {
+        let own_coding = resp.header("content-encoding").is_some();
+        let sidecar = if resp.status == 200 && !own_coding { asset.sidecar(req) } else { None };
+        let (disk, coding) = match (&sidecar, &asset.file) {
+            (Some((coding, side)), _) => (Some(side.clone()), *coding),
+            (None, Some(f)) => (Some(f.clone()), Coding::Identity),
+            (None, None) => (None, Coding::Identity),
+        };
+        let opened = match &disk {
             Some(f) if req.method() != "HEAD" => match open_at(f, first) {
                 Some(file) => Some(file),
                 None => return self.answer(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out),
@@ -1383,15 +1413,16 @@ impl Runtime {
             _ => None,
         };
         self.own_policy = self.natives.write_head(path, self.route, &resp, out);
-        if asset.file.is_some() {
-            return self.end_with_file(req, resp.status, opened, len, started, out);
+        if let Some(disk) = &disk {
+            let len = if coding == Coding::Identity { len } else { disk.len };
+            return self.end_with_file(req, resp.status, coding, opened, len, started, out);
         }
         let body = asset.body.clone();
         if resp.status == 206 {
             return self.finish(req, 206, &body[first as usize..(first + len) as usize], None, started, out);
         }
-        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip() && resp.header("content-encoding").is_none());
-        self.finish(req, 200, &body, gz, started, out);
+        let encoded = if own_coding { None } else { asset.encoded(req) };
+        self.finish(req, 200, &body, encoded.as_ref().map(|(c, b)| (*c, &b[..])), started, out);
     }
 
     /// Gives an answer of Facile itself (404, 405) through the middlewares
@@ -1424,7 +1455,10 @@ impl Runtime {
             }
             let file = safe_join(&resolve("client"), name)?;
             let bytes = std::fs::read(file).ok()?;
-            return Some(Rc::new(Asset::new(name, bytes, if self.production { "public, max-age=300" } else { "no-cache" })));
+            let mut asset = Asset::new(name, bytes, if self.production { "public, max-age=300" } else { "no-cache" });
+            // Read at each request: no Brotli made for it each time.
+            asset.brotli = false;
+            return Some(Rc::new(asset));
         }
         if rest == "live" {
             // Never kept: the answer changes when the server does.
@@ -1710,6 +1744,23 @@ fn tr_stream_failed(message: &str) -> String {
     )
 }
 
+/// The coding a kept response is sent in, and its bytes: its Brotli is
+/// made the first time a client accepts it, then kept with it.
+fn cached_coding(c: &Cached, req: &Request, compress: bool) -> Option<(Coding, Rc<[u8]>)> {
+    let gz = c.gz.as_ref()?.clone();
+    if !compress {
+        return None;
+    }
+    match req.coding(true, true) {
+        Coding::Br => {
+            let br = c.br.get_or_init(|| Some(Rc::from(http::brotli(&c.body, 9))).filter(|b: &Rc<[u8]>| b.len() < c.body.len()));
+            Some(br.as_ref().map_or((Coding::Gzip, gz), |b| (Coding::Br, b.clone())))
+        }
+        Coding::Gzip => Some((Coding::Gzip, gz)),
+        Coding::Identity => None,
+    }
+}
+
 /// The part of a file of `len` bytes a `GET` asks for (`Range`, `If-Range`).
 fn wanted_part(req: &Request, len: u64, etag: &str, modified: Option<u64>) -> Ranged {
     if req.method() != "GET" {
@@ -1795,6 +1846,37 @@ impl Runtime {
         }
         r
     }
+
+    /// A request whose body came compressed, with `mw.decompress`: answered
+    /// decompressed, or refused (413, 400, 415).
+    fn decompressed(&mut self, req: &Request, codings: &str, max: Option<usize>, out: &mut Vec<u8>) {
+        let limit = max.or(self.settings.body_limit).unwrap_or(crate::server::Config::default().max_body);
+        match http::decode_body(codings, &req.body, limit) {
+            Ok(body) => self.handle(&req.decoded(body), out),
+            Err(why) => {
+                let mut r = match why {
+                    http::Undecoded::TooLarge => respond::error_response(
+                        413,
+                        &format!("the body is larger than {limit} bytes once decompressed"),
+                        &format!("le corps dépasse {limit} octets une fois décompressé"),
+                    ),
+                    http::Undecoded::Malformed => respond::error_response(
+                        400,
+                        &format!("the body is not what its Content-Encoding says ({codings})"),
+                        &format!("le corps n'est pas ce que dit son Content-Encoding ({codings})"),
+                    ),
+                    http::Undecoded::Unknown(c) => respond::error_response(
+                        415,
+                        &format!("`{c}` is not a coding read here: gzip, deflate and br are"),
+                        &format!("`{c}` n'est pas un codage lu ici : gzip, deflate et br le sont"),
+                    ),
+                };
+                r.set_header("accept-encoding", "gzip, deflate, br");
+                let started = self.clock();
+                self.answer(req, &r, started, out)
+            }
+        }
+    }
 }
 
 impl Service for Runtime {
@@ -1825,6 +1907,12 @@ impl Service for Runtime {
     }
 
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
+        if let Some(max) = self.natives.decompress {
+            if let Some(codings) = req.header("content-encoding").filter(|c| !c.trim().eq_ignore_ascii_case("identity")) {
+                let codings = codings.to_string();
+                return self.decompressed(req, &codings, max, out);
+            }
+        }
         let started = self.clock();
         let method = req.method();
         if self.natives.by_route {
@@ -1857,9 +1945,9 @@ impl Service for Runtime {
                 }
                 out.extend_from_slice(&c.head);
                 let body = c.body.clone();
-                let gz = c.gz.clone().filter(|_| self.natives.compress && req.accepts_gzip());
+                let encoded = cached_coding(c, req, self.natives.compress);
                 self.own_policy = c.own_policy;
-                return self.finish(req, 200, &body, gz.as_deref(), started, out);
+                return self.finish(req, 200, &body, encoded.as_ref().map(|(k, b)| (*k, &b[..])), started, out);
             }
         }
         let path = req.path();
@@ -1947,19 +2035,21 @@ impl Service for Runtime {
             if self.cache.len() >= CACHE_MAX_ENTRIES {
                 self.cache.clear();
             }
-            let send_gz = gz.clone().filter(|_| req.accepts_gzip());
+
             if unchanged {
                 out.extend_from_slice(b"HTTP/1.1 304 Not Modified\r\n");
                 out.extend_from_slice(&head[KEPT_STATUS_LINE.len()..]);
             } else {
                 out.extend_from_slice(&head);
             }
-            self.cache.insert(req.target_bytes().into(), Cached { head, body: body.clone(), gz, own_policy, etag: etag.map(Into::into) });
+            let kept = Cached { head, body: body.clone(), gz, br: std::cell::OnceCell::new(), own_policy, etag: etag.map(Into::into) };
+            let encoded = cached_coding(&kept, req, self.natives.compress);
+            self.cache.insert(req.target_bytes().into(), kept);
             self.own_policy = own_policy;
             if unchanged {
                 return self.finish(req, 304, &[], None, started, out);
             }
-            return self.finish(req, 200, &body, send_gz.as_deref(), started, out);
+            return self.finish(req, 200, &body, encoded.as_ref().map(|(k, b)| (*k, &b[..])), started, out);
         }
         self.answer(req, &resp, started, out)
     }

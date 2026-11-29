@@ -71,7 +71,7 @@ The middlewares of `mw` are written in Rust and run in the engine, before the ca
 
 | Middleware | Effect |
 |---|---|
-| `mw.shield()` | all of the following at once: WAF, robots, security headers, CSRF, 300 requests/min, gzip, ids; `mw.shield({preset: :strict})`, `{preset: :api}` and its other options are in [Security](/en/docs/security) |
+| `mw.shield()` | all of the following at once: WAF, robots, security headers, CSRF, 300 requests/min, compression, ids; `mw.shield({preset: :strict})`, `{preset: :api}` and its other options are in [Security](/en/docs/security) |
 | `mw.security_headers()` | CSP (WebAssembly allowed), HSTS in production, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` |
 | `mw.waf()` | refuses SQL injections, XSS, path traversal, Log4Shell, command injections in the path, the query and the headers (403); `mw.waf({headers: false})` leaves the headers alone |
 | `mw.block_bots()` | refuses attack robots and the paths they probe (`/.env`, `/wp-admin`...) |
@@ -88,7 +88,8 @@ The middlewares of `mw` are written in Rust and run in the engine, before the ca
 | `mw.maintenance()` | `503` with `Retry-After` for everyone while `MAINTENANCE` is set |
 | `mw.idempotency()` | a `POST` or `PATCH` sent twice with the same `Idempotency-Key` runs once |
 | `mw.etag()` | an `ETag` on the responses of the handlers, and `304` when the browser has that version |
-| `mw.compress()` | gzip for texts, JSON, SVG and WebAssembly (computed once for cached responses) |
+| `mw.compress()` | Brotli or gzip for texts, JSON, SVG and WebAssembly of 1 kB or more, as the browser prefers them (the qualities of `Accept-Encoding`; Brotli when they are equal); computed once for cached responses |
+| `mw.decompress()` | request bodies sent compressed (`Content-Encoding: gzip`, `deflate`, `br`) are read decompressed, before everything else; never more than the body limit once decompressed (`{max: bytes}`): 413 past it, without decompressing the rest, 400 for a body that is not what it says, 415 for another coding |
 | `mw.request_id()` | an `X-Request-Id` on every response |
 | `mw.timing()` | a `Server-Timing` header |
 | `mw.logger()` | a line per request: method, path, status, duration |

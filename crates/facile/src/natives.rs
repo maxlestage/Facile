@@ -84,6 +84,9 @@ enum Kind {
     StrictCookies,
     Logger,
     Compress,
+    /// `mw.decompress`: request bodies sent compressed are read
+    /// decompressed, at most this many bytes (the body limit when not given).
+    Decompress(Option<usize>),
     RequestId,
     Timing,
 }
@@ -114,6 +117,7 @@ impl Kind {
             Kind::StrictCookies => "cookies",
             Kind::Logger => "logger",
             Kind::Compress => "compress",
+            Kind::Decompress(_) => "decompress",
             Kind::RequestId => "request_id",
             Kind::Timing => "timing",
         }
@@ -229,6 +233,8 @@ pub struct Natives {
     /// The policies the middlewares write, read back from their lines.
     policies: Vec<Policy>,
     pub compress: bool,
+    /// `mw.decompress`, and the most a body may hold once decompressed (the body limit when not given).
+    pub decompress: Option<Option<usize>>,
     pub logger: bool,
     pub request_id: bool,
     pub timing: bool,
@@ -537,6 +543,10 @@ impl Natives {
                 "csrf" => push(Kind::Csrf(csrf_rules(Some(&options)))),
                 "logger" => push(Kind::Logger),
                 "compress" => push(Kind::Compress),
+                "decompress" => push(Kind::Decompress(match opt("max") {
+                    Some(Value::Int(n)) if n > 0 => Some(n as usize),
+                    _ => None,
+                })),
                 "request_id" => push(Kind::RequestId),
                 "timing" => push(Kind::Timing),
                 "etag" => push(Kind::Etag),
@@ -604,6 +614,7 @@ impl Natives {
             n.by_route |= x.route.is_some();
             match &x.kind {
                 Kind::Compress => n.compress = true,
+                Kind::Decompress(max) => n.decompress = Some(*max),
                 Kind::Logger => n.logger = true,
                 Kind::RequestId => n.request_id = true,
                 Kind::Timing => n.timing = true,

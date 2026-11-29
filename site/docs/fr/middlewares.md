@@ -71,7 +71,7 @@ Les middlewares de `mw` sont écrits en Rust et tournent dans le moteur, avant l
 
 | Middleware | Effet |
 |---|---|
-| `mw.shield()` | tout ce qui suit d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes/min, gzip, identifiants ; `mw.shield({preset: :strict})`, `{preset: :api}` et ses autres options sont dans [Sécurité](/docs/security) |
+| `mw.shield()` | tout ce qui suit d'un coup : WAF, robots, en-têtes de sécurité, CSRF, 300 requêtes/min, compression, identifiants ; `mw.shield({preset: :strict})`, `{preset: :api}` et ses autres options sont dans [Sécurité](/docs/security) |
 | `mw.security_headers()` | CSP (WebAssembly permis), HSTS en production, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` |
 | `mw.waf()` | refuse injections SQL, XSS, remontée de dossiers, Log4Shell, injections de commandes dans le chemin, la requête et les en-têtes (403) ; `mw.waf({headers: false})` laisse les en-têtes tranquilles |
 | `mw.block_bots()` | refuse les robots d'attaque et les chemins qu'ils sondent (`/.env`, `/wp-admin`...) |
@@ -88,7 +88,8 @@ Les middlewares de `mw` sont écrits en Rust et tournent dans le moteur, avant l
 | `mw.maintenance()` | `503` avec `Retry-After` pour tout le monde tant que `MAINTENANCE` est définie |
 | `mw.idempotency()` | un `POST` ou `PATCH` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois |
 | `mw.etag()` | un `ETag` sur les réponses des handlers, et `304` quand le navigateur a cette version |
-| `mw.compress()` | gzip des textes, JSON, SVG et WebAssembly (calculé une fois pour les réponses en cache) |
+| `mw.compress()` | Brotli ou gzip des textes, JSON, SVG et WebAssembly de 1 ko ou plus, comme le navigateur les préfère (les qualités de `Accept-Encoding` ; Brotli à égalité) ; calculé une fois pour les réponses en cache |
+| `mw.decompress()` | les corps de requête envoyés compressés (`Content-Encoding: gzip`, `deflate`, `br`) sont lus décompressés, avant tout le reste ; jamais plus que la limite de corps une fois décompressés (`{max: octets}`) : 413 au-delà, sans décompresser le reste, 400 pour un corps qui n'est pas ce qu'il dit, 415 pour un autre codage |
 | `mw.request_id()` | un `X-Request-Id` sur chaque réponse |
 | `mw.timing()` | un en-tête `Server-Timing` |
 | `mw.logger()` | une ligne par requête : méthode, chemin, statut, durée |

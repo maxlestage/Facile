@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
-use crate::http::{compressible, content_type, gzip, FileBody};
+use crate::http::{compressible, content_type, gzip, Coding, FileBody, Request};
 
 /// A file larger than this is not read into memory: it is read from the
 /// disk in pieces, as each client takes it...
@@ -27,6 +27,13 @@ pub fn in_memory(len: u64, content_type: &str) -> bool {
 pub struct Asset {
     pub body: Rc<[u8]>,
     pub gz: Option<Rc<[u8]>>,
+    /// Its Brotli: the `.br` file beside it, or made the first time a
+    /// client accepts it, when `brotli` says so.
+    pub br: std::cell::OnceCell<Option<Rc<[u8]>>>,
+    pub brotli: bool,
+    /// For a large file: the `.br` and `.gz` files beside it, sent from the disk too.
+    pub file_br: Option<Rc<FileBody>>,
+    pub file_gz: Option<Rc<FileBody>>,
     pub etag: String,
     pub content_type: &'static str,
     pub cache_control: &'static str,
@@ -50,9 +57,14 @@ impl Asset {
         let etag = format!("\"{}\"", digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>());
         let gz = (compressible(ct) && bytes.len() > 1024).then(|| gzip(&bytes)).filter(|g| g.len() < bytes.len()).map(Rc::from);
         let policy = if ct.starts_with("text/html") { inline_policy(&bytes) } else { None };
+        let brotli = compressible(ct) && bytes.len() > 1024;
         Asset {
             body: Rc::from(bytes),
             gz,
+            br: std::cell::OnceCell::new(),
+            brotli,
+            file_br: None,
+            file_gz: None,
             etag,
             content_type: ct,
             cache_control,
@@ -73,6 +85,10 @@ impl Asset {
             Asset {
                 body: Rc::from(Vec::new()),
                 gz: None,
+                br: std::cell::OnceCell::new(),
+                brotli: false,
+                file_br: None,
+                file_gz: None,
                 etag: info.etag(),
                 content_type: content_type(name),
                 cache_control,
@@ -87,10 +103,63 @@ impl Asset {
         };
         asset.modified = info.modified;
         asset.last_modified = info.modified.map(|m| crate::http::http_date(m).into_boxed_str());
+        // Compressed beforehand (`app.js.br`, `app.js.gz`): sent in place of the file to who accepts them.
+        let beside = |ext: &str| {
+            let mut name = path.file_name()?.to_os_string();
+            name.push(format!(".{ext}"));
+            FileBody::of(&path.with_file_name(name))
+        };
+        let (br, gz) = (beside("br"), beside("gz"));
         if large {
             asset.file = Some(Rc::new(info));
+            asset.file_br = br.map(Rc::new);
+            asset.file_gz = gz.map(Rc::new);
+        } else {
+            if let Some(bytes) = br.and_then(|f| std::fs::read(&f.path).ok()) {
+                let _ = asset.br.set(Some(Rc::from(bytes)));
+            }
+            if let Some(bytes) = gz.and_then(|f| std::fs::read(&f.path).ok()) {
+                asset.gz = Some(Rc::from(bytes));
+            }
         }
         Some(asset)
+    }
+
+    /// Its Brotli, when it has one or may make it.
+    pub fn br(&self) -> Option<&Rc<[u8]>> {
+        self.br
+            .get_or_init(|| {
+                // What is compressed once and kept is compressed well; a very large text, a little faster.
+                let quality = if self.body.len() <= 1 << 20 { 9 } else { 5 };
+                self.brotli.then(|| Rc::from(crate::http::brotli(&self.body, quality))).filter(|b: &Rc<[u8]>| b.len() < self.body.len())
+            })
+            .as_ref()
+    }
+
+    fn may_br(&self) -> bool {
+        self.br.get().map_or(self.brotli, Option::is_some)
+    }
+
+    /// What a client is sent of a file in memory: its Brotli, its gzip, or itself (`None`).
+    pub fn encoded(&self, req: &Request) -> Option<(Coding, Rc<[u8]>)> {
+        match req.coding(self.may_br(), self.gz.is_some()) {
+            Coding::Br => match self.br() {
+                Some(b) => Some((Coding::Br, b.clone())),
+                None => self.gz.clone().filter(|_| req.coding(false, true) == Coding::Gzip).map(|g| (Coding::Gzip, g)),
+            },
+            Coding::Gzip => self.gz.clone().map(|g| (Coding::Gzip, g)),
+            Coding::Identity => None,
+        }
+    }
+
+    /// What a client is sent of a large file: its `.br` or `.gz` beside it, or itself (`None`).
+    pub fn sidecar(&self, req: &Request) -> Option<(Coding, Rc<FileBody>)> {
+        self.file.as_ref()?;
+        match req.coding(self.file_br.is_some(), self.file_gz.is_some()) {
+            Coding::Br => self.file_br.clone().map(|f| (Coding::Br, f)),
+            Coding::Gzip => self.file_gz.clone().map(|f| (Coding::Gzip, f)),
+            Coding::Identity => None,
+        }
     }
 
     /// The length of its content.
@@ -206,7 +275,9 @@ impl Statics {
             let Some(rest) = path.strip_prefix(&m.prefix) else { continue };
             let Some(rest) = rest.strip_prefix('/') else { continue };
             if let Some(file) = safe_join(&m.folder, rest) {
-                if let Some(asset) = Asset::read(&file, rest, cache_for(rest, true)) {
+                if let Some(mut asset) = Asset::read(&file, rest, cache_for(rest, true)) {
+                    // Read again at each request: only the Brotli written beside it.
+                    asset.brotli = false;
                     return Some(Rc::new(asset));
                 }
             }
@@ -329,6 +400,34 @@ mod tests {
             let bundle = statics.find("/static/bundle.js").unwrap();
             assert!(bundle.file.is_none() && bundle.gz.is_some() && bundle.body.len() == 2_200_000);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn brotli_is_made_once_in_production_and_chosen_by_quality() {
+        let dir = std::env::temp_dir().join(format!("facile-statics-br-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let css = "body { margin: 0 auto; color: rebeccapurple }\n".repeat(200);
+        std::fs::write(dir.join("site.css"), &css).unwrap();
+        let ask = |accept: &str| crate::testing::request("GET", "/static/site.css", &[("accept-encoding", accept)], "");
+        let mut production = Statics::new(false);
+        production.mount("/static", dir.clone());
+        let asset = production.find("/static/site.css").unwrap();
+        // Nothing is made before a client asks for it.
+        assert!(asset.br.get().is_none());
+        let (coding, br) = asset.encoded(&ask("gzip, br")).unwrap();
+        assert_eq!(coding, Coding::Br);
+        assert_eq!(crate::http::decode_body("br", &br, 1 << 20).unwrap(), css.as_bytes());
+        assert!(br.len() < asset.gz.as_ref().unwrap().len());
+        // Made once: the same bytes again.
+        assert!(Rc::ptr_eq(&asset.encoded(&ask("br")).unwrap().1, &br));
+        assert_eq!(asset.encoded(&ask("br;q=0.1, gzip")).unwrap().0, Coding::Gzip);
+        assert!(asset.encoded(&ask("identity")).is_none());
+        // While developing, the file is read again at each request: only gzip is made.
+        let mut dev = Statics::new(true);
+        dev.mount("/static", dir.clone());
+        assert_eq!(dev.find("/static/site.css").unwrap().encoded(&ask("br, gzip")).unwrap().0, Coding::Gzip);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

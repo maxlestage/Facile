@@ -122,6 +122,25 @@ fn compress(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
     Ok(native("compress", vec![]))
 }
 
+fn decompress(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    match a.first() {
+        None => {}
+        Some(Value::Record(r)) if r.iter().all(|(k, v)| &**k == "max" && matches!(v, Value::Int(n) if *n > 0)) => {}
+        Some(_) => {
+            return Err(error(
+                "mw.decompress",
+                tr(
+                    "the only option is `max`, the most a body may hold once decompressed, in bytes: `mw.decompress({max: 10000000})` (the body limit when not given)",
+                    "la seule option est `max`, ce que peut contenir un corps une fois décompressé, en octets : `mw.decompress({max: 10000000})` (la limite de corps par défaut)",
+                ),
+                span,
+            ))
+        }
+    }
+    let max = a.first().and_then(|o| facile_core::util::field(o, "max")).cloned().unwrap_or(Value::Unit);
+    Ok(native("decompress", vec![("options", util::record(vec![("max", max)]))]))
+}
+
 fn request_id(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
     Ok(native("request_id", vec![]))
 }
@@ -736,8 +755,11 @@ pub static MW: &[Builtin] = &[
         "A line per request on the standard output: method, path, status, duration.",
         "Une ligne par requête sur la sortie standard : méthode, chemin, statut, durée."),
     host!("compress", "mw.compress()", 0, 0, compress,
-        "Gzip for texts, JSON, SVG and WebAssembly when the browser accepts it (computed once for cached responses).",
-        "Gzip pour les textes, le JSON, le SVG et le WebAssembly quand le navigateur l'accepte (calculé une fois pour les réponses en cache)."),
+        "Brotli or gzip for texts, JSON, SVG and WebAssembly of 1 kB or more, as the browser prefers them (`Accept-Encoding` and its qualities; Brotli when they are equal); computed once for cached responses. Images, archives and bodies made over time pass as they are.",
+        "Brotli ou gzip pour les textes, le JSON, le SVG et le WebAssembly de 1 ko ou plus, comme le navigateur les préfère (`Accept-Encoding` et ses qualités ; Brotli à égalité) ; calculé une fois pour les réponses en cache. Les images, les archives et les corps faits au fil du temps passent tels quels."),
+    host!("decompress", "mw.decompress(options)", 0, 1, decompress,
+        "Reads the bodies sent compressed (`Content-Encoding: gzip`, `deflate` or `br`) decompressed, for every request of the application, before the other middlewares: `req.body()` and `req.json()` see what was sent. Never more than the body limit once decompressed (`{max: 10000000}` for another): past it, 413, without decompressing the rest; 400 when the body is not what its coding says, 415 for another coding.",
+        "Lit décompressés les corps envoyés compressés (`Content-Encoding: gzip`, `deflate` ou `br`), pour toutes les requêtes de l'application, avant les autres middlewares : `req.body()` et `req.json()` voient ce qui a été envoyé. Jamais plus que la limite de corps une fois décompressé (`{max: 10000000}` pour une autre) : au-delà, 413, sans décompresser le reste ; 400 quand le corps n'est pas ce que dit son codage, 415 pour un autre codage."),
     host!("request_id", "mw.request_id()", 0, 0, request_id,
         "An `X-Request-Id` on every response (the one received, or a new one).",
         "Un `X-Request-Id` sur chaque réponse (celui reçu, ou un nouveau)."),

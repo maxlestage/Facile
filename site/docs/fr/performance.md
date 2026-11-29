@@ -68,5 +68,6 @@ Les nombres de HTTP/2 viennent d'un client écrit pour la mesure (`http_2_throug
 - **Une écriture par lot** : les réponses aux requêtes pipelinées partent ensemble.
 - **Une attente courte** avant de dormir : après un tour chargé, la boucle regarde encore quelques microsecondes s'il arrive du travail, ce qui coûte moins que réveiller un thread endormi.
 - **L'horloge lue une fois par tour**, l'en-tête `Date` écrit une fois par seconde.
+- **Brotli là où il rapporte** : `mw.compress` le fait à une qualité rapide pour une réponse faite maintenant (à peu près la vitesse de gzip, plus petit), à une qualité haute, une fois, pour une réponse gardée et un fichier statique ; les images et les archives ne sont pas compressées à nouveau. Les fichiers compressés d'avance (`.br`, `.gz`) ne coûtent rien.
 - **Les gros fichiers lus sur le disque, à mesure que le client les lit** : un fichier de `assets` ou de `send_file` de plus de 1 Mio n'est jamais entier en mémoire ; le moteur lit 256 ko de plus chaque fois que ce qu'il a donné est parti (le socket pour HTTP/1.1, les fenêtres de HTTP/2 et HTTP/3), et les requêtes qui suivent sur une connexion l'attendent.
 - **mimalloc**, et des valeurs Rythme construites sans détour (JSON lu directement en enregistrements, formes partagées).
