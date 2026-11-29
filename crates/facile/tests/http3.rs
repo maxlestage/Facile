@@ -121,6 +121,34 @@ fn bytes_and_forms_with_files_over_http_3() {
     });
 }
 
+#[test]
+fn large_files_and_ranges_over_http_3() {
+    let source = "fn piece(req) = send_file(req.params.name {root: \"files\"})\napp(\"Files\") |> on_get(\"/files/*name\" piece) |> assets(\"/static\" \"files\")\n";
+    let (server, cert) = secure::serve_with("h3-files", source, 1, true, |config| {
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        config.http3 = Some(Http3::new(acceptor, config).expect("HTTP/3 starts"));
+    });
+    // Files are looked for at each request while developing: written once the server listens.
+    let dir = std::env::temp_dir().join(format!("facile-test-ws-h3-files-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("files")).unwrap();
+    let big: Vec<u8> = (0..(3usize << 20)).map(|i| ((i * 7 + i / 251) % 256) as u8).collect();
+    std::fs::write(dir.join("files/big.bin"), &big).unwrap();
+    let port = server.port;
+    run(async {
+        let (_endpoint, mut send) = connect(port, &cert).await;
+        for path in ["/static/big.bin", "/files/big.bin"] {
+            let (a, body) = ask_bytes(&mut send, port, "GET", path, &[], b"").await;
+            assert_eq!((a.status, body.len()), (200, big.len()), "{path}");
+            assert!(body == big, "{path}: the large file came back changed");
+            assert_eq!(a.header("accept-ranges"), Some("bytes"));
+            let (a, body) = ask_bytes(&mut send, port, "GET", path, &[("range", "bytes=2000000-2000009")], b"").await;
+            assert_eq!((a.status, body.as_slice()), (206, &big[2_000_000..2_000_010]), "{path}");
+            let a = ask(&mut send, port, "GET", path, &[("range", "bytes=9000000-")], b"").await;
+            assert_eq!(a.status, 416);
+        }
+    });
+}
+
 /// What `facile serve` says once it speaks HTTP/3: responses tell browsers (the first call decides for the program).
 const ADVERTISED: u16 = 4433;
 

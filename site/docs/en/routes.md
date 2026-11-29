@@ -104,11 +104,15 @@ app("Site") |> assets("/static" "public")
 
 `public/css/site.css` is served at `/static/css/site.css`. In production each file is read once, compressed with gzip, with an `ETag` (a `304` when the browser already has it) and `Cache-Control`; a name holding a fingerprint (`app.4f3a9c1e.js`) is kept for a year. During development, files are read again at each request.
 
+- **Large files are never held in memory.** A file over 1 MiB (8 MiB for a text, a script or WebAssembly, which is kept compressed) stays on the disk: each response reads it in pieces of 256 kB, as fast as the client takes them (the socket, or the windows of HTTP/2 and HTTP/3), so a video of 2 GB costs the server a few hundred kB per download. Its `ETag` is made of its size and its date.
+- **Parts of a file**: every file says `Accept-Ranges: bytes`, and `Range: bytes=0-1023` (`bytes=1000-`, `bytes=-500`) gets `206 Partial Content` with its `Content-Range`, the way a video player seeks or a download resumes. A range past the end gets `416`; several ranges at once, the whole file. With `If-Range`, the part is sent only if the file is still the version the client names (its `ETag` or its date), the whole new file otherwise.
+- **Dates**: every file has its `Last-Modified`, and `If-Modified-Since` gets `304` when the file did not change since (`If-None-Match` wins when both are sent).
+
 - **Hidden files are never served.** A file or a folder whose name starts with a dot (`public/.env`, `public/.git/config`, `public/docs/.htpasswd`) answers `404`, whatever the middlewares. The one exception is `.well-known/`, right in the served folder: what certificate tools, `security.txt` and application links are looked for in.
 - **An HTML file may run its own scripts.** Behind the shield (or `mw.security_headers`), the policy forbids inline scripts; a `.html` file of a served folder gets the same policy with the hash of each `<script>` it writes itself, so it works as written and nothing else inline can run (see [Security](/en/docs/security#the-content-security-policy)).
 - **The middlewares of the application see the files**: a gate written in Rythme guards them too (see [Middlewares](/en/docs/middlewares#static-files-404-and-405)).
 
-For a file whose path comes from the request, `send_file` takes the folder it must stay in, and treats it the same way (`..` and hidden files answer `404`):
+`send_file` answers the same way: parts, dates, and a large file read from the disk as it leaves. For a file whose path comes from the request, it takes the folder it must stay in, and treats it the same way (`..` and hidden files answer `404`):
 
 ```rythme
 fn attachment(req) = send_file(req.params.path {root: "uploads"})

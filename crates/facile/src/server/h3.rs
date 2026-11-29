@@ -19,9 +19,10 @@ use std::time::{Duration, Instant};
 use quinn_proto::{Connection as Quic, Dir, ReadError, StreamId, VarInt, WriteError};
 use rustc_hash::FxHashMap;
 
-use super::h2::{response_fields, Fate, Limits, Reading};
+use super::h2::{response_fields, Fate, Handle, Limits, Reading};
 use super::hpack::{integer, write_integer, write_text, Bad};
 use super::huffman;
+use super::{Fill, Tail, TAIL_CHUNK};
 use crate::http::Request;
 
 pub const NO_ERROR: u32 = 0x100;
@@ -319,6 +320,8 @@ struct Stream {
     /// The response, and how much of it QUIC took.
     out: Vec<u8>,
     sent: usize,
+    /// The rest of its body, read as QUIC takes what was read (a large file).
+    tail: Option<Box<Tail>>,
 }
 
 /// A stream the client opened towards us.
@@ -462,7 +465,7 @@ impl Connection {
     }
 
     /// The client opened streams: those of requests, and its own towards us.
-    pub fn opened(&mut self, quic: &mut Quic, dir: Dir, req: &mut Request, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    pub fn opened(&mut self, quic: &mut Quic, dir: Dir, req: &mut Request, handle: &mut Handle<'_>) {
         while let Some(id) = quic.streams().accept(dir) {
             if self.over {
                 continue;
@@ -486,6 +489,7 @@ impl Connection {
                         started: Instant::now(),
                         out: Vec::new(),
                         sent: 0,
+                        tail: None,
                     });
                 }
                 Dir::Uni => self.uni.push(Uni { id, control: None, buf: Vec::new() }),
@@ -496,7 +500,7 @@ impl Connection {
     }
 
     /// Bytes arrived on a stream.
-    pub fn readable(&mut self, quic: &mut Quic, id: StreamId, req: &mut Request, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    pub fn readable(&mut self, quic: &mut Quic, id: StreamId, req: &mut Request, handle: &mut Handle<'_>) {
         if self.over {
             return;
         }
@@ -704,7 +708,7 @@ impl Connection {
     }
 
     /// The client ended a request: handled now, or once fewer responses wait.
-    fn finish(&mut self, quic: &mut Quic, i: usize, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    fn finish(&mut self, quic: &mut Quic, i: usize, handle: &mut Handle<'_>) {
         let s = &self.streams[i];
         let id = s.id;
         let got = s.req.as_ref().map(|r| r.body.len());
@@ -723,13 +727,13 @@ impl Connection {
     }
 
     /// Gives a whole request to the service and writes its response.
-    fn serve(&mut self, quic: &mut Quic, i: usize, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    fn serve(&mut self, quic: &mut Quic, i: usize, handle: &mut Handle<'_>) {
         let Some(req) = self.streams[i].req.take() else { return };
         let id = self.streams[i].id;
         self.held -= req.body.len().min(self.held);
         let mut response = std::mem::take(&mut self.scratch);
         response.clear();
-        handle(&req, &mut response);
+        let tail = handle(&req, &mut response).map(Box::new);
         self.worked = true;
         self.handled = self.handled.max(id.index() * 4 + 4);
         let mut block = std::mem::take(&mut self.block);
@@ -746,6 +750,7 @@ impl Connection {
         let s = &mut self.streams[i];
         s.out.clear();
         s.sent = 0;
+        s.tail = tail;
         match body {
             Some(body) => {
                 write_varint(HEADERS, &mut s.out);
@@ -781,19 +786,46 @@ impl Connection {
     fn send(&mut self, quic: &mut Quic, i: usize) {
         let s = &mut self.streams[i];
         let mut gone = false;
-        while s.sent < s.out.len() {
-            match quic.send_stream(s.id).write(&s.out[s.sent..]) {
-                Ok(n) => {
-                    s.sent += n;
-                    self.queued -= n;
-                }
-                Err(WriteError::Blocked) => return,
-                // The client no longer wants it.
-                Err(_) => {
-                    gone = true;
-                    break;
+        loop {
+            while s.sent < s.out.len() {
+                match quic.send_stream(s.id).write(&s.out[s.sent..]) {
+                    Ok(n) => {
+                        s.sent += n;
+                        self.queued -= n;
+                    }
+                    Err(WriteError::Blocked) => return,
+                    // The client no longer wants it.
+                    Err(_) => {
+                        gone = true;
+                        break;
+                    }
                 }
             }
+            // QUIC took all that was read: the next piece of the tail, as a `DATA` frame.
+            let Some(tail) = s.tail.as_mut().filter(|_| !gone) else { break };
+            let mut piece = std::mem::take(&mut self.block);
+            piece.clear();
+            let filled = tail.fill(&mut piece, TAIL_CHUNK);
+            s.out.clear();
+            s.sent = 0;
+            match filled {
+                Fill::More => {
+                    write_varint(DATA, &mut s.out);
+                    write_varint(piece.len() as u64, &mut s.out);
+                    s.out.extend_from_slice(&piece);
+                    self.queued += s.out.len();
+                }
+                Fill::End => s.tail = None,
+                Fill::Broken => {
+                    s.tail = None;
+                    let _ = quic.send_stream(s.id).reset(VarInt::from_u32(0x102));
+                    gone = true;
+                }
+            }
+            if piece.capacity() > 1 << 20 {
+                piece = Vec::new();
+            }
+            self.block = piece;
         }
         if !gone && quic.send_stream(s.id).finish().is_ok() {
             // QUIC has it all; the client, not yet.
@@ -827,7 +859,7 @@ impl Connection {
     }
 
     /// Handles the requests that waited for room.
-    pub fn pump(&mut self, quic: &mut Quic, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    pub fn pump(&mut self, quic: &mut Quic, handle: &mut Handle<'_>) {
         while self.ready > 0 && self.queued < HIGH && !self.over {
             let Some(i) = self.streams.iter().position(|s| s.phase == Phase::Ready) else {
                 self.ready = 0;

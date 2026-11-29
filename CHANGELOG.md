@@ -276,8 +276,21 @@ starting, and the files of a new one.
   "image/png" body: bytes}}}` a form with files, and `res.bytes()` is the
   body of a response as it came.
 
+- **Large files and ranges**: a file of `assets` or of `send_file` over 1
+  MiB (8 MiB for a text, kept compressed) is no longer held in memory: the
+  engine reads it from the disk in pieces of 256 kB as the client takes them
+  (the socket, the windows of HTTP/2 and HTTP/3), on every protocol. Files
+  answer `Range` (`206`, `416`, `Accept-Ranges: bytes`, `If-Range`) and carry
+  their `Last-Modified`; `If-Modified-Since` gets `304`.
+
 Changed:
 
+- Static files and `send_file` responses carry `Accept-Ranges: bytes` and
+  `Last-Modified`; `send_file` carries an `ETag` (its size and its date). A
+  request with `Range` gets `206` and a part (it got the whole file, `200`).
+- In production, a file of `assets` over 1 MiB (over 8 MiB for a text) is no
+  longer read at startup, nor compressed: it is read from the disk at each
+  request.
 - `req.form()` reads the fields of a `multipart/form-data` form too (it gave
   a record made of the raw body).
 - A response record written by hand whose `body` is a list of whole numbers

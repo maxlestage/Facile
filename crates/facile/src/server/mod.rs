@@ -38,10 +38,78 @@ pub mod tls;
 pub mod tls;
 pub mod ws;
 
+/// The rest of a response body that the service did not write in `out`:
+/// the engine reads it as the client takes it (the socket, the windows of
+/// HTTP/2 and HTTP/3), so that a large file never sits whole in memory.
+pub enum Tail {
+    /// `left` more bytes of a file, from where it is.
+    File { file: std::fs::File, left: u64 },
+}
+
+/// What a [`Tail`] gave.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fill {
+    /// Bytes were written; more may follow.
+    More,
+    /// Nothing is left: the response is whole.
+    End,
+    /// It cannot give what the head of its response promised (a file that
+    /// became shorter, a read that failed): the response is cut, and its
+    /// connection (or its stream) ends.
+    Broken,
+}
+
+impl Tail {
+    pub fn file(file: std::fs::File, left: u64) -> Tail {
+        Tail::File { file, left }
+    }
+
+    /// Writes at most `max` more bytes at the end of `out`.
+    pub fn fill(&mut self, out: &mut Vec<u8>, max: usize) -> Fill {
+        match self {
+            Tail::File { file, left } => {
+                if *left == 0 {
+                    return Fill::End;
+                }
+                let n = (*left).min(max.max(1) as u64) as usize;
+                let at = out.len();
+                out.resize(at + n, 0);
+                let mut got = 0;
+                while got < n {
+                    match file.read(&mut out[at + got..]) {
+                        Ok(0) => break,
+                        Ok(k) => got += k,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+                out.truncate(at + got);
+                if got == 0 {
+                    return Fill::Broken;
+                }
+                *left -= got as u64;
+                Fill::More
+            }
+        }
+    }
+}
+
+/// While less than this waits to be written, a tail gives more.
+pub const TAIL_LOW: usize = 64 * 1024;
+/// What a tail gives at once.
+pub const TAIL_CHUNK: usize = 256 * 1024;
+
 /// What a worker does with the requests it reads.
 pub trait Service {
     /// Writes the whole response to `req` (status line, headers, body) at the end of `out`.
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>);
+    /// Asked right after `handle`: the rest of the body of the response it
+    /// wrote, when it did not write all of it (a large file). Its head then
+    /// says how long the body is. A service that never leaves a tail has
+    /// nothing to do (the default).
+    fn tail(&mut self) -> Option<Tail> {
+        None
+    }
     /// Called after each turn of the event loop (to write the logs, say).
     fn after_turn(&mut self) {}
     /// The engine refuses a request by itself (`413`: its body is larger
@@ -262,13 +330,18 @@ struct Conn {
     /// The connection is encrypted (the server has a certificate): what is
     /// read and written goes through TLS.
     tls: Option<Box<tls::Session>>,
+    /// The rest of the body of the response being written (HTTP/1.1): the
+    /// requests that follow wait for it.
+    tail: Option<Box<Tail>>,
+    /// Requests arrived while a tail was being written: answered after it.
+    waiting: bool,
 }
 
 impl Conn {
     /// Whether something still waits to be written to the socket.
     #[inline]
     fn pending(&self) -> bool {
-        self.wpos < self.wbuf.len() || self.tls.as_ref().is_some_and(|t| t.wants_write())
+        self.wpos < self.wbuf.len() || self.tls.as_ref().is_some_and(|t| t.wants_write()) || self.tail.is_some()
     }
 
     /// How long the connection may stay without a request.
@@ -389,7 +462,7 @@ fn run_worker(
             };
             let mut alive = true;
             if event.is_writable() || conn.writable {
-                alive = flush(conn);
+                alive = flush(conn) && feed(conn);
             }
             let was_socket = conn.ws.is_some();
             if !was_socket {
@@ -400,7 +473,12 @@ fn run_worker(
                     alive = answer(conn, config, &mut req, service.as_mut(), upgrades);
                 }
                 if alive {
-                    alive = flush(conn);
+                    alive = flush(conn) && feed(conn);
+                }
+                // A tail written whole: the requests that waited for it are answered.
+                while alive && conn.waiting && conn.tail.is_none() {
+                    conn.waiting = false;
+                    alive = answer(conn, config, &mut req, service.as_mut(), upgrades) && flush(conn) && feed(conn);
                 }
                 // Over TLS, what was left unread because the buffer was full is read once there is room.
                 while alive && conn.tls.as_ref().is_some_and(|t| t.unread) && !conn.close_after_write {
@@ -507,6 +585,8 @@ fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>, confi
                     sent_continue: false,
                     ws: None,
                     tls,
+                    tail: None,
+                    waiting: false,
                 });
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
@@ -611,6 +691,32 @@ fn flush(conn: &mut Conn) -> bool {
     true
 }
 
+/// Gives the socket more of the tail of the response being written, as
+/// long as it takes it. False when the connection is over (the tail could
+/// not give what its head promised: the client sees a body cut short).
+fn feed(conn: &mut Conn) -> bool {
+    while let Some(tail) = conn.tail.as_mut() {
+        // The socket waits to take what was given: more comes at its next writable event.
+        if conn.wbuf.len() - conn.wpos >= TAIL_LOW || conn.tls.as_ref().is_some_and(|t| t.wants_write()) {
+            return true;
+        }
+        // What already left is dropped, so the buffer stays as small as the tail's pieces.
+        if conn.wpos > 0 {
+            conn.wbuf.drain(..conn.wpos);
+            conn.wpos = 0;
+        }
+        match tail.fill(&mut conn.wbuf, TAIL_CHUNK) {
+            Fill::More => {}
+            Fill::End => conn.tail = None,
+            Fill::Broken => return false,
+        }
+        if !flush(conn) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Asks for write events only while something waits to be written.
 fn interest(poll: &Poll, key: usize, conn: &mut Conn) -> bool {
     let pending = conn.pending();
@@ -666,6 +772,11 @@ fn answer(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dyn
 /// connection: what follows it are frames.
 fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dyn Service, upgrades: bool) -> bool {
     let mut start = 0;
+    // The requests that follow a response whose body is still being written wait for it.
+    if conn.tail.is_some() {
+        conn.waiting = conn.rlen > 0;
+        return true;
+    }
     // Stop reading requests while the client does not read the answers.
     while start < conn.rlen && conn.wbuf.len() - conn.wpos < 4 << 20 && !conn.close_after_write_now() {
         let buf = &conn.rbuf[start..conn.rlen];
@@ -800,6 +911,15 @@ fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dy
         start += consumed;
         conn.sent_continue = false;
         conn.last = Instant::now();
+        if let Some(tail) = service.tail() {
+            conn.tail = Some(Box::new(tail));
+            if close {
+                conn.close_after_write = true;
+                start = conn.rlen;
+            }
+            conn.waiting = start < conn.rlen;
+            break;
+        }
         if upgrades {
             if let Some(accepted) = service.accepted() {
                 conn.ws = Some(ws::Socket::new(accepted, req));

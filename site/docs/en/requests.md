@@ -129,6 +129,8 @@ json(products)
   |> with_cookie("seen" "yes" {max_age: 86400 same_site: "lax"})
 ```
 
+`send_file` reads a large file in pieces as the client takes them, answers `Range` requests (`206`) and `If-Modified-Since` (`304`), and gives its `Last-Modified`, its `ETag` and `Accept-Ranges` (see [Static files](/en/docs/routes#static-files)).
+
 `with_cookie` sets `HttpOnly` and `SameSite=Lax` by default, and `Secure` in production and over the server's own HTTPS; `with_cookie(res "session" "" {max_age: 0})` deletes a cookie. A header cannot hold a line break: Facile refuses it.
 
 | Response | Written |

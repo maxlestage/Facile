@@ -104,11 +104,15 @@ app("Site") |> assets("/static" "public")
 
 `public/css/site.css` est servi à `/static/css/site.css`. En production, chaque fichier est lu une fois, compressé en gzip, avec un `ETag` (réponse `304` quand le navigateur l'a déjà) et `Cache-Control` ; un nom qui contient une empreinte (`app.4f3a9c1e.js`) est gardé un an. En développement, les fichiers sont relus à chaque requête.
 
+- **Les gros fichiers ne sont jamais gardés en mémoire.** Un fichier de plus de 1 Mio (8 Mio pour un texte, un script ou du WebAssembly, gardé compressé) reste sur le disque : chaque réponse le lit par morceaux de 256 ko, aussi vite que le client les prend (le socket, ou les fenêtres de HTTP/2 et HTTP/3) ; une vidéo de 2 Go coûte au serveur quelques centaines de ko par téléchargement. Son `ETag` est fait de sa taille et de sa date.
+- **Des parties d'un fichier** : chaque fichier dit `Accept-Ranges: bytes`, et `Range: bytes=0-1023` (`bytes=1000-`, `bytes=-500`) reçoit `206 Partial Content` avec son `Content-Range`, comme quand un lecteur vidéo avance ou qu'un téléchargement reprend. Une plage au-delà de la fin reçoit `416` ; plusieurs plages à la fois, le fichier entier. Avec `If-Range`, la partie n'est envoyée que si le fichier est encore la version que le client nomme (son `ETag` ou sa date), le nouveau fichier entier sinon.
+- **Les dates** : chaque fichier a son `Last-Modified`, et `If-Modified-Since` reçoit `304` quand le fichier n'a pas changé depuis (`If-None-Match` l'emporte quand les deux sont envoyés).
+
 - **Les fichiers cachés ne sont jamais servis.** Un fichier ou un dossier dont le nom commence par un point (`public/.env`, `public/.git/config`, `public/docs/.htpasswd`) répond `404`, quels que soient les middlewares. La seule exception est `.well-known/`, directement dans le dossier servi : là où les outils de certificats, `security.txt` et les liens d'applications sont cherchés.
 - **Un fichier HTML peut exécuter ses propres scripts.** Derrière le bouclier (ou `mw.security_headers`), la politique interdit les scripts en ligne ; un fichier `.html` d'un dossier servi reçoit la même politique avec l'empreinte de chaque `<script>` qu'il écrit lui-même : il marche tel qu'il est écrit, et rien d'autre en ligne ne peut s'exécuter (voir [Sécurité](/docs/security#la-content-security-policy)).
 - **Les middlewares de l'application voient les fichiers** : une barrière écrite en Rythme les garde aussi (voir [Middlewares](/docs/middlewares#fichiers-statiques-404-et-405)).
 
-Pour un fichier dont le chemin vient de la requête, `send_file` prend le dossier où il doit rester, et le traite de la même façon (`..` et les fichiers cachés répondent `404`) :
+`send_file` répond de la même façon : des parties, des dates, et un gros fichier lu sur le disque à mesure qu'il part. Pour un fichier dont le chemin vient de la requête, il prend le dossier où il doit rester, et le traite de la même façon (`..` et les fichiers cachés répondent `404`) :
 
 ```rythme
 fn piece_jointe(req) = send_file(req.params.chemin {root: "envois"})

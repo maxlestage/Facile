@@ -39,6 +39,10 @@ impl Service for Watched {
         self.inner.hub()
     }
 
+    fn tail(&mut self) -> Option<server::Tail> {
+        self.inner.tail()
+    }
+
     fn accepted(&mut self) -> Option<ws::Accepted> {
         let a = self.inner.accepted();
         if a.is_some() {

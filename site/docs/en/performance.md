@@ -68,4 +68,5 @@ The HTTP/2 numbers come from a client written for the measure (`http_2_throughpu
 - **One write per batch**: the responses to pipelined requests leave together.
 - **A short wait** before sleeping: after a busy turn, the loop looks a few microseconds more for work, which costs less than waking a sleeping thread.
 - **The clock read once per turn**, the `Date` header written once a second.
+- **Large files from the disk, as the client reads them**: a file of `assets` or `send_file` over 1 MiB is never in memory whole; the engine reads 256 kB more each time what it gave left (the socket for HTTP/1.1, the windows of HTTP/2 and HTTP/3), and the requests that follow on a connection wait for it.
 - **mimalloc**, and Rythme values built without detours (JSON read straight into records, shared shapes).

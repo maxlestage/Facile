@@ -129,6 +129,8 @@ json(produits)
   |> with_cookie("vu" "oui" {max_age: 86400 same_site: "lax"})
 ```
 
+`send_file` lit un gros fichier par morceaux à mesure que le client les prend, répond aux requêtes `Range` (`206`) et à `If-Modified-Since` (`304`), et donne son `Last-Modified`, son `ETag` et `Accept-Ranges` (voir [Fichiers statiques](/docs/routes#fichiers-statiques)).
+
 `with_cookie` pose `HttpOnly` et `SameSite=Lax` par défaut, et `Secure` en production et sur le HTTPS du serveur ; `with_cookie(res "session" "" {max_age: 0})` supprime un cookie. Un en-tête ne peut pas contenir de retour à la ligne : Facile le refuse.
 
 | Réponse | S'écrit |

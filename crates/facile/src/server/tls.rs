@@ -329,7 +329,10 @@ pub(super) fn http2(conn: &mut Conn, config: &Config, req: &mut Request, service
     let wbuf = &mut conn.wbuf;
     let h2 = session.http2.get_or_insert_with(|| Box::new(h2::Connection::new(limits(config), wbuf)));
     req.peer = Some(conn.peer.ip());
-    let read = h2.receive(&conn.rbuf[..conn.rlen], wbuf, conn.wpos, req, &mut |r, out| service.handle(r, out));
+    let read = h2.receive(&conn.rbuf[..conn.rlen], wbuf, conn.wpos, req, &mut |r, out| {
+        service.handle(r, out);
+        service.tail()
+    });
     if read > 0 {
         conn.rbuf.copy_within(read..conn.rlen, 0);
         conn.rlen -= read;

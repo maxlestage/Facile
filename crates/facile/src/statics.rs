@@ -10,7 +10,19 @@ use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
-use crate::http::{compressible, content_type, gzip};
+use crate::http::{compressible, content_type, gzip, FileBody};
+
+/// A file larger than this is not read into memory: it is read from the
+/// disk in pieces, as each client takes it...
+pub const LARGE: u64 = 1 << 20;
+/// ...but a text (a script, a style sheet, WebAssembly) up to this size,
+/// which is kept compressed and sent compressed to who accepts it.
+pub const LARGE_TEXT: u64 = 8 << 20;
+
+/// Whether a file of this length and this type is read into memory.
+pub fn in_memory(len: u64, content_type: &str) -> bool {
+    len <= LARGE || (len <= LARGE_TEXT && compressible(content_type))
+}
 
 pub struct Asset {
     pub body: Rc<[u8]>,
@@ -18,6 +30,11 @@ pub struct Asset {
     pub etag: String,
     pub content_type: &'static str,
     pub cache_control: &'static str,
+    /// A large file, left on the disk (`body` is then empty).
+    pub file: Option<Rc<FileBody>>,
+    /// When the file last changed, in seconds since 1970, and as HTTP writes it.
+    pub modified: Option<u64>,
+    pub last_modified: Option<Box<str>>,
     /// What the Content-Security-Policy must allow for this file: the hash
     /// of each script an HTML file writes itself (`script-src 'sha256-...'`),
     /// computed once for this version of the file.
@@ -33,7 +50,56 @@ impl Asset {
         let etag = format!("\"{}\"", digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>());
         let gz = (compressible(ct) && bytes.len() > 1024).then(|| gzip(&bytes)).filter(|g| g.len() < bytes.len()).map(Rc::from);
         let policy = if ct.starts_with("text/html") { inline_policy(&bytes) } else { None };
-        Asset { body: Rc::from(bytes), gz, etag, content_type: ct, cache_control, policy, head: std::cell::OnceCell::new() }
+        Asset {
+            body: Rc::from(bytes),
+            gz,
+            etag,
+            content_type: ct,
+            cache_control,
+            file: None,
+            modified: None,
+            last_modified: None,
+            policy,
+            head: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The file at `path` (served under `name`): read when it is small, left
+    /// on the disk when it is large (see [`in_memory`]). `None` when it is not a file.
+    pub fn read(path: &Path, name: &str, cache_control: &'static str) -> Option<Asset> {
+        let info = FileBody::of(path)?;
+        let large = !in_memory(info.len, content_type(name));
+        let mut asset = if large {
+            Asset {
+                body: Rc::from(Vec::new()),
+                gz: None,
+                etag: info.etag(),
+                content_type: content_type(name),
+                cache_control,
+                file: None,
+                modified: None,
+                last_modified: None,
+                policy: None,
+                head: std::cell::OnceCell::new(),
+            }
+        } else {
+            Asset::new(name, std::fs::read(path).ok()?, cache_control)
+        };
+        asset.modified = info.modified;
+        asset.last_modified = info.modified.map(|m| crate::http::http_date(m).into_boxed_str());
+        if large {
+            asset.file = Some(Rc::new(info));
+        }
+        Some(asset)
+    }
+
+    /// The length of its content.
+    pub fn len(&self) -> u64 {
+        self.file.as_ref().map_or(self.body.len() as u64, |f| f.len)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -112,9 +178,9 @@ impl Statics {
                         stack.push(p);
                     } else if let Ok(rel) = p.strip_prefix(&folder) {
                         let url = format!("{prefix}/{}", rel.to_string_lossy().replace('\\', "/"));
-                        if let Ok(bytes) = std::fs::read(&p) {
-                            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                            self.files.insert(url, Rc::new(Asset::new(&name, bytes, cache_for(&name, false))));
+                        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        if let Some(asset) = Asset::read(&p, &name, cache_for(&name, false)) {
+                            self.files.insert(url, Rc::new(asset));
                         }
                     }
                 }
@@ -140,8 +206,8 @@ impl Statics {
             let Some(rest) = path.strip_prefix(&m.prefix) else { continue };
             let Some(rest) = rest.strip_prefix('/') else { continue };
             if let Some(file) = safe_join(&m.folder, rest) {
-                if let Ok(bytes) = std::fs::read(&file) {
-                    return Some(Rc::new(Asset::new(rest, bytes, cache_for(rest, true))));
+                if let Some(asset) = Asset::read(&file, rest, cache_for(rest, true)) {
+                    return Some(Rc::new(asset));
                 }
             }
         }
@@ -235,6 +301,33 @@ mod tests {
             for path in refused {
                 assert!(statics.find(&format!("/static/{path}")).is_none(), "{name}: {path}");
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_large_file_stays_on_the_disk() {
+        let dir = std::env::temp_dir().join(format!("facile-statics-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("small.txt"), "a".repeat(2000)).unwrap();
+        std::fs::File::create(dir.join("video.mp4")).unwrap().set_len(LARGE + 1).unwrap();
+        std::fs::write(dir.join("bundle.js"), "let a = 1;\n".repeat(200_000)).unwrap();
+        for dev in [true, false] {
+            let mut statics = Statics::new(dev);
+            statics.mount("/static", dir.clone());
+            let small = statics.find("/static/small.txt").unwrap();
+            assert!(small.file.is_none() && small.body.len() == 2000 && small.gz.is_some());
+            assert!(small.last_modified.as_deref().and_then(crate::http::parse_http_date) == small.modified && small.modified.is_some());
+            let video = statics.find("/static/video.mp4").unwrap();
+            // Nothing of it was read: what it is, and where.
+            assert!(video.body.is_empty() && video.gz.is_none());
+            assert_eq!(video.file.as_ref().map(|f| f.len), Some(LARGE + 1));
+            assert_eq!((video.len(), video.content_type), (LARGE + 1, "video/mp4"));
+            assert_eq!(video.etag, video.file.as_ref().unwrap().etag());
+            // A large text stays in memory, compressed.
+            let bundle = statics.find("/static/bundle.js").unwrap();
+            assert!(bundle.file.is_none() && bundle.gz.is_some() && bundle.body.len() == 2_200_000);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

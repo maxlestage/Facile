@@ -283,6 +283,20 @@ fn storable(status: u16) -> bool {
 /// The response to a request let through (`None`: it never came): kept
 /// for the next requests with its key, or the key is free again.
 pub fn settle(p: Pending, resp: Option<&Response>) {
+    // A file of the disk (`send_file`) is kept as its bytes, when it is small enough to keep.
+    let read;
+    let resp = match resp {
+        Some(Response { status, headers, body: Body::File(f) }) => {
+            match (f.len <= MAX_BODY as u64).then(|| std::fs::read(&f.path).ok()).flatten() {
+                Some(bytes) => {
+                    read = Response { status: *status, headers: headers.clone(), body: Body::Bytes(bytes) };
+                    Some(&read)
+                }
+                None => None,
+            }
+        }
+        other => other,
+    };
     if let Some(key) = &p.shared {
         return settle_shared(key, p.fingerprint, p.ttl, resp);
     }

@@ -275,7 +275,10 @@ impl Quic {
         let mut drained = false;
         let remote = peer.quic.remote_address();
         req.peer = Some(remote.ip());
-        let handle_request = &mut |r: &Request, out: &mut Vec<u8>| service.handle(r, out);
+        let handle_request = &mut |r: &Request, out: &mut Vec<u8>| {
+            service.handle(r, out);
+            service.tail()
+        };
         // A few rounds: what a step does may give work to the one before.
         let mut progress = false;
         for _ in 0..16 {

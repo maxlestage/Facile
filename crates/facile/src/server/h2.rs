@@ -19,7 +19,12 @@
 use std::time::{Duration, Instant};
 
 use super::hpack;
+use super::{Fill, Tail, TAIL_CHUNK};
 use crate::http::Request;
+
+/// What answers a request: writes its response as HTTP/1.1 does, and gives
+/// the rest of its body when it did not write all of it.
+pub type Handle<'a> = dyn FnMut(&Request, &mut Vec<u8>) -> Option<Tail> + 'a;
 
 /// What a client sends first.
 pub const PREFACE: &[u8; 24] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -43,6 +48,7 @@ const PRIORITIZED: u8 = 0x20;
 
 pub const NO_ERROR: u32 = 0;
 pub const PROTOCOL_ERROR: u32 = 1;
+pub const INTERNAL_ERROR: u32 = 2;
 pub const FLOW_CONTROL_ERROR: u32 = 3;
 pub const STREAM_CLOSED: u32 = 5;
 pub const FRAME_SIZE_ERROR: u32 = 6;
@@ -110,6 +116,8 @@ struct Stream {
     /// The body of its response, and how much of it left.
     out: Vec<u8>,
     sent: usize,
+    /// The rest of that body, read as the windows open (a large file).
+    tail: Option<Box<Tail>>,
 }
 
 /// A header block arriving in several frames.
@@ -373,14 +381,25 @@ fn write_block(stream: u32, block: &[u8], end_stream: bool, frame: usize, out: &
 }
 
 /// Sends as much of `body[*sent..]` as the windows allow, the last frame
-/// ending the stream. True when all of it left.
-fn write_data(stream: u32, body: &[u8], sent: &mut usize, window: &mut i64, connection: &mut i64, frame: usize, out: &mut Vec<u8>) -> bool {
+/// ending the stream when the body ends there (`fin`; a tail may follow
+/// it). True when all of it left.
+#[allow(clippy::too_many_arguments)]
+fn write_data(
+    stream: u32,
+    body: &[u8],
+    fin: bool,
+    sent: &mut usize,
+    window: &mut i64,
+    connection: &mut i64,
+    frame: usize,
+    out: &mut Vec<u8>,
+) -> bool {
     while *sent < body.len() {
         let n = (body.len() - *sent).min(frame).min((*window).max(0) as usize).min((*connection).max(0) as usize);
         if n == 0 {
             return false;
         }
-        let last = *sent + n == body.len();
+        let last = fin && *sent + n == body.len();
         frame_head(n, DATA, if last { END_STREAM } else { 0 }, stream, out);
         out.extend_from_slice(&body[*sent..*sent + n]);
         *sent += n;
@@ -417,6 +436,8 @@ pub struct Connection {
     /// The bytes of the responses that wait for a window, and how many requests wait for room.
     queued: usize,
     ready: usize,
+    /// How many streams have a tail still to read.
+    tails: usize,
     abuse: u32,
     abuse_since: Instant,
     /// Nothing more is read: the connection ends once what waits is written.
@@ -465,6 +486,7 @@ impl Connection {
             stream_window,
             queued: 0,
             ready: 0,
+            tails: 0,
             abuse: 0,
             abuse_since: Instant::now(),
             over: false,
@@ -597,14 +619,7 @@ impl Connection {
     /// `handle`, which writes their HTTP/1.1 response; `req` is the
     /// engine's request, filled for each. Returns how many bytes of
     /// `input` were read: a frame that did not arrive whole stays.
-    pub fn receive(
-        &mut self,
-        input: &[u8],
-        out: &mut Vec<u8>,
-        written: usize,
-        req: &mut Request,
-        handle: &mut dyn FnMut(&Request, &mut Vec<u8>),
-    ) -> usize {
+    pub fn receive(&mut self, input: &[u8], out: &mut Vec<u8>, written: usize, req: &mut Request, handle: &mut Handle<'_>) -> usize {
         let mut at = 0;
         if !self.preface {
             let n = input.len().min(PREFACE.len());
@@ -696,22 +711,16 @@ impl Connection {
 
     /// Sends what the windows now allow, handles the requests that waited
     /// for room, and gives back to the client what it sent.
-    fn pump(&mut self, out: &mut Vec<u8>, written: usize, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    fn pump(&mut self, out: &mut Vec<u8>, written: usize, handle: &mut Handle<'_>) {
         if self.over {
             return;
         }
-        if self.queued > 0 {
+        if self.queued > 0 || self.tails > 0 {
             let mut i = 0;
             while i < self.streams.len() && out.len() - written <= HIGH {
-                let s = &mut self.streams[i];
-                if s.state == State::Sending {
-                    let before = s.sent;
-                    let done = write_data(s.id, &s.out, &mut s.sent, &mut s.send, &mut self.send, self.peer_frame, out);
-                    self.queued -= s.sent - before;
-                    if done {
-                        self.streams.remove(i);
-                        continue;
-                    }
+                if self.streams[i].state == State::Sending && self.send_more(i, out, written) {
+                    self.streams.remove(i);
+                    continue;
                 }
                 i += 1;
             }
@@ -726,12 +735,13 @@ impl Connection {
             let (id, window) = (self.streams[i].id, self.streams[i].send);
             self.unacked += req.body.len();
             match self.serve(id, window, &req, out, handle) {
-                Some((rest, window)) => {
+                Some((rest, window, tail)) => {
                     let s = &mut self.streams[i];
                     s.state = State::Sending;
                     s.send = window;
                     s.out = rest;
                     s.sent = 0;
+                    s.tail = tail;
                 }
                 None => {
                     self.streams.remove(i);
@@ -744,6 +754,44 @@ impl Connection {
         }
     }
 
+    /// Sends what the windows allow of a stream's response, reading more of
+    /// its tail as what was read leaves. True when the stream is over.
+    fn send_more(&mut self, i: usize, out: &mut Vec<u8>, written: usize) -> bool {
+        loop {
+            let s = &mut self.streams[i];
+            let before = s.sent;
+            let done = write_data(s.id, &s.out, s.tail.is_none(), &mut s.sent, &mut s.send, &mut self.send, self.peer_frame, out);
+            self.queued -= s.sent - before;
+            if !done {
+                return false;
+            }
+            let Some(tail) = s.tail.as_mut() else { return true };
+            // All that was read left: more, as much as the windows take.
+            let room = s.send.min(self.send).max(0) as usize;
+            if room == 0 || out.len() - written > HIGH {
+                return false;
+            }
+            s.out.clear();
+            s.sent = 0;
+            match tail.fill(&mut s.out, room.min(TAIL_CHUNK)) {
+                Fill::More => self.queued += s.out.len(),
+                Fill::End => {
+                    s.tail = None;
+                    self.tails -= 1;
+                    // The body ended with what already left: an empty frame ends the stream.
+                    frame_head(0, DATA, END_STREAM, s.id, out);
+                    return true;
+                }
+                Fill::Broken => {
+                    s.tail = None;
+                    self.tails -= 1;
+                    rst_stream(s.id, INTERNAL_ERROR, out);
+                    return true;
+                }
+            }
+        }
+    }
+
     /// Gives a whole request to the service, and writes its response on
     /// its stream. What the windows did not let leave is returned, with
     /// what is left of the stream's window.
@@ -753,14 +801,14 @@ impl Connection {
         window: i64,
         req: &Request,
         out: &mut Vec<u8>,
-        handle: &mut dyn FnMut(&Request, &mut Vec<u8>),
-    ) -> Option<(Vec<u8>, i64)> {
+        handle: &mut Handle<'_>,
+    ) -> Option<(Vec<u8>, i64, Option<Box<Tail>>)> {
         let mut response = std::mem::take(&mut self.scratch);
         response.clear();
-        handle(req, &mut response);
+        let tail = handle(req, &mut response).map(Box::new);
         self.worked = true;
         self.handled = self.handled.max(stream);
-        let rest = self.respond(stream, window, &response, out);
+        let rest = self.respond(stream, window, &response, tail, out);
         if response.capacity() > 1 << 20 {
             response = Vec::new();
         }
@@ -769,7 +817,14 @@ impl Connection {
     }
 
     /// Writes an HTTP/1.1 response as a header block and `DATA` frames.
-    fn respond(&mut self, stream: u32, mut window: i64, response: &[u8], out: &mut Vec<u8>) -> Option<(Vec<u8>, i64)> {
+    fn respond(
+        &mut self,
+        stream: u32,
+        mut window: i64,
+        response: &[u8],
+        tail: Option<Box<Tail>>,
+        out: &mut Vec<u8>,
+    ) -> Option<(Vec<u8>, i64, Option<Box<Tail>>)> {
         let mut block = std::mem::take(&mut self.block_out);
         block.clear();
         let encoder = &mut self.encoder;
@@ -787,14 +842,17 @@ impl Connection {
             rst_stream(stream, 2, out);
             return None;
         };
-        write_block(stream, &block, body.is_empty(), self.peer_frame, out);
+        write_block(stream, &block, body.is_empty() && tail.is_none(), self.peer_frame, out);
         self.block_out = block;
         let mut sent = 0;
-        if write_data(stream, body, &mut sent, &mut window, &mut self.send, self.peer_frame, out) {
+        if write_data(stream, body, tail.is_none(), &mut sent, &mut window, &mut self.send, self.peer_frame, out) && tail.is_none() {
             return None;
         }
         self.queued += body.len() - sent;
-        Some((body[sent..].to_vec(), window))
+        if tail.is_some() {
+            self.tails += 1;
+        }
+        Some((body[sent..].to_vec(), window, tail))
     }
 
     /// A response of the engine itself, without a body; the client is told
@@ -812,7 +870,7 @@ impl Connection {
     }
 
     /// A request arrived whole: handled now, or once fewer responses wait.
-    fn complete(&mut self, i: usize, out: &mut Vec<u8>, written: usize, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    fn complete(&mut self, i: usize, out: &mut Vec<u8>, written: usize, handle: &mut Handle<'_>) {
         if self.ready > 0 || self.queued + (out.len() - written) >= HIGH {
             self.streams[i].state = State::Ready;
             self.ready += 1;
@@ -822,12 +880,13 @@ impl Connection {
         let (id, window) = (self.streams[i].id, self.streams[i].send);
         self.unacked += req.body.len();
         match self.serve(id, window, &req, out, handle) {
-            Some((rest, window)) => {
+            Some((rest, window, tail)) => {
                 let s = &mut self.streams[i];
                 s.state = State::Sending;
                 s.send = window;
                 s.out = rest;
                 s.sent = 0;
+                s.tail = tail;
             }
             None => {
                 self.streams.remove(i);
@@ -862,7 +921,7 @@ impl Connection {
         out: &mut Vec<u8>,
         written: usize,
         req: &mut Request,
-        handle: &mut dyn FnMut(&Request, &mut Vec<u8>),
+        handle: &mut Handle<'_>,
     ) {
         // Clients open the odd streams.
         if stream == 0 || stream & 1 == 0 {
@@ -885,7 +944,7 @@ impl Connection {
         out: &mut Vec<u8>,
         written: usize,
         req: &mut Request,
-        handle: &mut dyn FnMut(&Request, &mut Vec<u8>),
+        handle: &mut Handle<'_>,
     ) {
         let Some(mut block) = self.block.take() else { return self.fail(PROTOCOL_ERROR, out) };
         block.frames += 1;
@@ -912,7 +971,7 @@ impl Connection {
         out: &mut Vec<u8>,
         written: usize,
         req: &mut Request,
-        handle: &mut dyn FnMut(&Request, &mut Vec<u8>),
+        handle: &mut Handle<'_>,
     ) {
         if stream <= self.last {
             // The fields are read whatever becomes of them: the table of the connection follows.
@@ -977,7 +1036,7 @@ impl Connection {
             }
             // The request of most streams: whole in one frame, answered at once.
             if self.ready == 0 && self.queued + (out.len() - written) < HIGH {
-                if let Some((rest, window)) = self.serve(stream, self.peer_window, &*req, out, handle) {
+                if let Some((rest, window, tail)) = self.serve(stream, self.peer_window, &*req, out, handle) {
                     self.streams.push(Stream {
                         id: stream,
                         state: State::Sending,
@@ -989,6 +1048,7 @@ impl Connection {
                         send: window,
                         out: rest,
                         sent: 0,
+                        tail,
                     });
                 }
                 return;
@@ -1013,12 +1073,16 @@ impl Connection {
             send: self.peer_window,
             out: Vec::new(),
             sent: 0,
+            tail: None,
         });
     }
 
     /// Forgets a stream whose request was not handled.
     fn drop_stream(&mut self, i: usize) {
         let s = self.streams.remove(i);
+        if s.tail.is_some() {
+            self.tails -= 1;
+        }
         match s.state {
             State::Sending => self.queued -= s.out.len() - s.sent,
             State::Ready => {
@@ -1030,7 +1094,7 @@ impl Connection {
     }
 
     /// The client ended a request whose body was arriving.
-    fn finish(&mut self, i: usize, out: &mut Vec<u8>, written: usize, handle: &mut dyn FnMut(&Request, &mut Vec<u8>)) {
+    fn finish(&mut self, i: usize, out: &mut Vec<u8>, written: usize, handle: &mut Handle<'_>) {
         let s = &self.streams[i];
         let got = s.req.as_ref().map_or(0, |r| r.body.len());
         // A body that is not as long as it said is how requests are smuggled.
@@ -1043,15 +1107,7 @@ impl Connection {
         self.complete(i, out, written, handle);
     }
 
-    fn data(
-        &mut self,
-        stream: u32,
-        flags: u8,
-        payload: &[u8],
-        out: &mut Vec<u8>,
-        written: usize,
-        handle: &mut dyn FnMut(&Request, &mut Vec<u8>),
-    ) {
+    fn data(&mut self, stream: u32, flags: u8, payload: &[u8], out: &mut Vec<u8>, written: usize, handle: &mut Handle<'_>) {
         if stream == 0 || stream > self.last {
             return self.fail(PROTOCOL_ERROR, out);
         }
@@ -1322,7 +1378,18 @@ mod tests {
                     "/echo" => req.body.clone(),
                     "/none" => {
                         out.extend_from_slice(b"HTTP/1.1 204 No Content\r\nConnection: keep-alive\r\nX-Mixed: Case\r\n\r\n");
-                        return;
+                        return None;
+                    }
+                    // A body read from a file as the windows open: its head only, here.
+                    "/file" | "/short" => {
+                        let path = std::env::temp_dir().join(format!("facile-h2-tail-{}", std::process::id()));
+                        std::fs::write(&path, (0..300_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>()).unwrap();
+                        let file = std::fs::File::open(&path).unwrap();
+                        let _ = std::fs::remove_file(&path);
+                        // `/short` promises more than the file holds.
+                        let left = if req.path() == "/short" { 400_000 } else { 300_000 };
+                        out.extend_from_slice(format!("HTTP/1.1 200 OK\r\ncontent-length: {left}\r\n\r\n").as_bytes());
+                        return Some(Tail::file(file, left));
                     }
                     _ => b"hello".to_vec(),
                 };
@@ -1332,6 +1399,7 @@ mod tests {
                 out.extend_from_slice(body.len().to_string().as_bytes());
                 out.extend_from_slice(b"\r\n\r\n");
                 out.extend_from_slice(&body);
+                None
             })
         }
 
@@ -1647,6 +1715,36 @@ mod tests {
         p.send(&frame(CONTINUATION, 0, 1, &[0; 16384]));
         p.failed_with(ENHANCE_YOUR_CALM);
         assert!(p.seen.is_empty());
+    }
+
+    #[test]
+    fn a_body_read_from_a_file_as_the_windows_open() {
+        let mut p = Peer::new();
+        p.request(1, &get("/file"));
+        let data = |frames: &[Frame], stream: u32| {
+            frames.iter().filter(|f| f.0 == DATA && f.2 == stream).flat_map(|f| f.3.clone()).collect::<Vec<u8>>()
+        };
+        // What the windows take, and no more: the rest of the file stays on the disk.
+        let mut body = data(&p.frames(), 1);
+        assert_eq!(body.len(), 65535);
+        assert!(p.c.queued <= 65535, "{}", p.c.queued);
+        p.send(&frame(WINDOW_UPDATE, 0, 0, &1_000_000u32.to_be_bytes()));
+        p.send(&frame(WINDOW_UPDATE, 0, 1, &1_000_000u32.to_be_bytes()));
+        let frames = p.frames();
+        body.extend(data(&frames, 1));
+        assert_eq!(body, (0..300_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>());
+        let last = frames.iter().rev().find(|f| f.2 == 1).unwrap();
+        assert_eq!((last.0, last.1 & END_STREAM), (DATA, END_STREAM));
+        assert_eq!((p.c.open(), p.c.tails, p.c.queued), (0, 0, 0));
+        // A file shorter than its head said: the stream is reset, the connection goes on.
+        p.request(3, &get("/short"));
+        p.send(&frame(WINDOW_UPDATE, 0, 3, &1_000_000u32.to_be_bytes()));
+        let frames = p.frames();
+        assert_eq!(data(&frames, 3).len(), 300_000);
+        assert!(frames.iter().any(|f| f.0 == RST_STREAM && f.2 == 3 && f.3 == INTERNAL_ERROR.to_be_bytes()), "{frames:?}");
+        assert_eq!((p.c.open(), p.c.tails), (0, 0));
+        p.request(5, &get("/"));
+        assert_eq!(data(&p.frames(), 5), b"hello");
     }
 
     #[test]

@@ -186,6 +186,30 @@ fn write_ipv4(a: std::net::Ipv4Addr, buf: &mut [u8; 15]) -> usize {
     n
 }
 
+/// A file answered from the disk (`send_file`, a large static file): what
+/// is known of it without reading it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileBody {
+    pub path: std::path::PathBuf,
+    pub len: u64,
+    /// When it last changed, in seconds since 1970.
+    pub modified: Option<u64>,
+}
+
+impl FileBody {
+    /// What the disk says of a file: `None` when it is not a file.
+    pub fn of(path: &std::path::Path) -> Option<FileBody> {
+        let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        Some(FileBody { path: path.to_path_buf(), len: meta.len(), modified })
+    }
+
+    /// An `ETag` made of its length and its date: the file is not read for it.
+    pub fn etag(&self) -> String {
+        format!("\"{:x}-{:x}\"", self.len, self.modified.unwrap_or(0))
+    }
+}
+
 /// A response body: shared bytes are given again without a copy.
 #[derive(Clone)]
 pub enum Body {
@@ -195,17 +219,25 @@ pub enum Body {
     Bytes(Vec<u8>),
     Shared(std::rc::Rc<[u8]>),
     Static(&'static [u8]),
+    /// A file on the disk: read when the response is written, in pieces
+    /// when it is large (it is not in `as_slice`).
+    File(std::rc::Rc<FileBody>),
 }
 
 impl Body {
     pub fn as_slice(&self) -> &[u8] {
         match self {
-            Body::Empty => &[],
+            Body::Empty | Body::File(_) => &[],
             Body::Text(t) => t.as_bytes(),
             Body::Bytes(b) => b,
             Body::Shared(b) => b,
             Body::Static(b) => b,
         }
+    }
+
+    /// Whether the body is a file still on the disk.
+    pub fn is_file(&self) -> bool {
+        matches!(self, Body::File(_))
     }
 
     pub fn len(&self) -> usize {
@@ -341,6 +373,7 @@ pub fn reason(status: u16) -> &'static str {
         413 => "Content Too Large",
         414 => "URI Too Long",
         415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
         421 => "Misdirected Request",
         422 => "Unprocessable Content",
         426 => "Upgrade Required",
@@ -409,6 +442,118 @@ pub fn http_date(secs: u64) -> String {
     let mut out = String::with_capacity(29);
     let _ = write!(out, "{weekday}, {d:02} {month} {y} {h:02}:{m:02}:{s:02} GMT");
     out
+}
+
+/// The seconds since 1970 of a date as HTTP writes it (`Sun, 06 Nov 1994
+/// 08:49:37 GMT`); the two older forms are read too (`Sunday, 06-Nov-94
+/// 08:49:37 GMT`, `Sun Nov  6 08:49:37 1994`).
+pub fn parse_http_date(s: &str) -> Option<u64> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let s = s.trim();
+    let words: Vec<&str> = s.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    let (day, month, year, time) = match words.as_slice() {
+        // IMF-fixdate.
+        [_, d, m, y, t, "GMT"] => (d.parse::<u64>().ok()?, *m, y.parse::<i64>().ok()?, *t),
+        // RFC 850: `06-Nov-94`.
+        [_, dmy, t, "GMT"] => {
+            let mut p = dmy.split('-');
+            let (d, m, y) = (p.next()?.parse::<u64>().ok()?, p.next()?, p.next()?.parse::<i64>().ok()?);
+            (
+                d,
+                m,
+                if y < 70 {
+                    2000 + y
+                } else if y < 100 {
+                    1900 + y
+                } else {
+                    y
+                },
+                *t,
+            )
+        }
+        // asctime.
+        [_, m, d, t, y] => (d.parse::<u64>().ok()?, *m, y.parse::<i64>().ok()?, *t),
+        _ => return None,
+    };
+    let month = MONTHS.iter().position(|m| *m == month)? as i64 + 1;
+    let mut hms = time.split(':').map(|x| x.parse::<u64>().ok());
+    let (h, mi, se) = (hms.next()??, hms.next()??, hms.next()??);
+    if !(1..=31).contains(&day) || h > 23 || mi > 59 || se > 60 || year < 1970 {
+        return None;
+    }
+    // Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    u64::try_from(days).ok().map(|d| d * 86400 + h * 3600 + mi * 60 + se)
+}
+
+/// What a `Range` header asks of a body of `len` bytes.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Ranged {
+    /// The whole body: no `Range`, or one that is ignored (several ranges,
+    /// another unit, a header that cannot be read).
+    Whole,
+    /// The bytes from the first to the last, both included.
+    Part(u64, u64),
+    /// A range that starts past the end: `416`.
+    Unsatisfiable,
+}
+
+/// Reads `Range: bytes=0-99`, `bytes=100-` and `bytes=-500` (the last 500).
+pub fn range(header: Option<&str>, len: u64) -> Ranged {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else { return Ranged::Whole };
+    // Several ranges would be a multipart response: the whole body is simpler, and allowed.
+    if spec.contains(',') {
+        return Ranged::Whole;
+    }
+    let Some((a, b)) = spec.trim().split_once('-') else { return Ranged::Whole };
+    let (a, b) = (a.trim(), b.trim());
+    let number = |t: &str| (!t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())).then(|| t.parse::<u64>().ok()).flatten();
+    match (a.is_empty(), number(a), number(b)) {
+        // The last bytes.
+        (true, _, Some(n)) => {
+            if n == 0 || len == 0 {
+                Ranged::Unsatisfiable
+            } else {
+                Ranged::Part(len - n.min(len), len - 1)
+            }
+        }
+        (false, Some(first), last) if b.is_empty() || last.is_some() => {
+            if last.is_some_and(|l| l < first) {
+                return Ranged::Whole;
+            }
+            if first >= len {
+                return Ranged::Unsatisfiable;
+            }
+            Ranged::Part(first, last.unwrap_or(len - 1).min(len - 1))
+        }
+        _ => Ranged::Whole,
+    }
+}
+
+/// Whether a `Range` may be answered: without `If-Range`, or with the
+/// `ETag` or the date of this very version.
+pub fn if_range(req: &Request, etag: &str, modified: Option<u64>) -> bool {
+    match req.header("if-range").map(str::trim) {
+        None => true,
+        Some(tag) if tag.starts_with('"') => tag == etag,
+        // A weak tag never matches here (RFC 9110, 13.1.5).
+        Some(tag) if tag.starts_with("W/") => false,
+        Some(date) => modified.is_some() && parse_http_date(date) == modified,
+    }
+}
+
+/// Whether the client holds this version already, by its date
+/// (`If-Modified-Since`, read only without `If-None-Match`).
+pub fn unmodified_since(req: &Request, modified: Option<u64>) -> bool {
+    let Some(modified) = modified else { return false };
+    req.header("if-none-match").is_none()
+        && req.header("if-modified-since").and_then(parse_http_date).is_some_and(|since| modified <= since)
 }
 
 /// Whether a header value holds a line break (`\r` or `\n`), which would
@@ -530,6 +675,37 @@ mod tests {
     fn dates() {
         assert_eq!(http_date(784111777), "Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+
+    #[test]
+    fn dates_read_back() {
+        for secs in [0, 784111777, 951782400, 1_700_000_000, 4_102_444_800, 1_709_164_799] {
+            assert_eq!(parse_http_date(&http_date(secs)), Some(secs), "{}", http_date(secs));
+        }
+        assert_eq!(parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT"), Some(784111777));
+        assert_eq!(parse_http_date("Sun Nov  6 08:49:37 1994"), Some(784111777));
+        for wrong in ["", "yesterday", "Sun, 06 Nov 1994 08:49:37 CET", "Sun, 32 Nov 1994 08:49:37 GMT", "Sun, 06 Foo 1994 08:49:37 GMT"] {
+            assert_eq!(parse_http_date(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn ranges() {
+        let r = |h: &str| range(Some(h), 1000);
+        assert_eq!(range(None, 1000), Ranged::Whole);
+        assert_eq!(r("bytes=0-99"), Ranged::Part(0, 99));
+        assert_eq!(r("bytes=900-"), Ranged::Part(900, 999));
+        assert_eq!(r("bytes=900-5000"), Ranged::Part(900, 999));
+        assert_eq!(r("bytes=-100"), Ranged::Part(900, 999));
+        assert_eq!(r("bytes=-5000"), Ranged::Part(0, 999));
+        assert_eq!(r("bytes=999-999"), Ranged::Part(999, 999));
+        assert_eq!(r("bytes=1000-"), Ranged::Unsatisfiable);
+        assert_eq!(r("bytes=-0"), Ranged::Unsatisfiable);
+        assert_eq!(range(Some("bytes=0-"), 0), Ranged::Unsatisfiable);
+        // Ignored: the whole body.
+        for h in ["bytes=0-1,5-6", "items=0-1", "bytes=a-b", "bytes=5-1", "bytes=-", "bytes=+1-2", "0-99"] {
+            assert_eq!(r(h), Ranged::Whole, "{h}");
+        }
     }
 
     #[test]

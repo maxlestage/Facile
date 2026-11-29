@@ -174,7 +174,11 @@ fn serve_asset(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
         ("content-type".to_string(), asset.content_type.to_string()),
         ("etag".to_string(), asset.etag.clone()),
         ("cache-control".to_string(), asset.cache_control.to_string()),
+        ("accept-ranges".to_string(), "bytes".to_string()),
     ];
+    if let Some(date) = &asset.last_modified {
+        headers.push(("last-modified".to_string(), date.to_string()));
+    }
     if let Some(policy) = &asset.policy {
         headers.push((crate::csp::ADD.to_string(), policy.to_string()));
     }
@@ -369,18 +373,29 @@ pub fn error_response(status: u16, en: &str, fr: &str) -> Response {
 fn file_response(status: u16, mut headers: Vec<(HeaderText, HeaderText)>, path: &str) -> Response {
     if path == SERVED_FILE {
         if let Some(asset) = SERVED.with(|s| s.borrow().clone()) {
-            return Response { status, headers, body: Body::Shared(asset.body.clone()) };
+            let body = match &asset.file {
+                Some(file) => Body::File(file.clone()),
+                None => Body::Shared(asset.body.clone()),
+            };
+            return Response { status, headers, body };
         }
     }
-    match std::fs::read(crate::runtime::resolve(path)) {
-        Ok(bytes) => {
-            if !headers.iter().any(|(k, _)| k == "content-type") {
-                headers.push((HeaderText::Borrowed("content-type"), HeaderText::Borrowed(crate::http::content_type(path))));
-            }
-            Response { status, headers, body: Body::Bytes(bytes) }
+    // Read when the response is written: in pieces, for a large file.
+    let Some(file) = crate::http::FileBody::of(&crate::runtime::resolve(path)) else {
+        return error_response(404, "file not found", "fichier introuvable");
+    };
+    let mut add = |name: &'static str, value: String| {
+        if !headers.iter().any(|(k, _)| k == name) {
+            headers.push((HeaderText::Borrowed(name), HeaderText::Owned(value)));
         }
-        Err(_) => error_response(404, "file not found", "fichier introuvable"),
+    };
+    add("content-type", crate::http::content_type(path).to_string());
+    add("etag", file.etag());
+    if let Some(modified) = file.modified {
+        add("last-modified", crate::http::http_date(modified));
     }
+    add("accept-ranges", "bytes".to_string());
+    Response { status, headers, body: Body::File(Rc::new(file)) }
 }
 
 fn html(_: &mut Interp, a: &[Value], _: Span) -> Fallible<Value> {
@@ -795,8 +810,8 @@ pub static RESPOND: &[Builtin] =
             1,
             2,
             send_file,
-            "The content of a file, with its media type. `{download: \"invoice.pdf\"}` asks the browser to save it under that name. For a path that comes from the request, name the folder it must stay in: `send_file(req.params.path {root: \"uploads\"})` answers 404 to `..` and to hidden files (`.env`), as `assets` does.",
-            "Le contenu d'un fichier, avec son type. `{download: \"facture.pdf\"}` demande au navigateur de l'enregistrer sous ce nom. Pour un chemin qui vient de la requête, nommez le dossier où il doit rester : `send_file(req.params.path {root: \"uploads\"})` répond 404 à `..` et aux fichiers cachés (`.env`), comme `assets`."
+            "The content of a file, with its media type, its `ETag` and its `Last-Modified`: a large one is read from the disk in pieces as the client takes it, `Range` gets a part (206), `If-Modified-Since` a 304. `{download: \"invoice.pdf\"}` asks the browser to save it under that name. For a path that comes from the request, name the folder it must stay in: `send_file(req.params.path {root: \"uploads\"})` answers 404 to `..` and to hidden files (`.env`), as `assets` does.",
+            "Le contenu d'un fichier, avec son type, son `ETag` et son `Last-Modified` : un gros fichier est lu sur le disque par morceaux à mesure que le client les prend, `Range` reçoit une partie (206), `If-Modified-Since` un 304. `{download: \"facture.pdf\"}` demande au navigateur de l'enregistrer sous ce nom. Pour un chemin qui vient de la requête, nommez le dossier où il doit rester : `send_file(req.params.path {root: \"uploads\"})` répond 404 à `..` et aux fichiers cachés (`.env`), comme `assets`."
         ),
         host!(
             "binary",
@@ -804,8 +819,8 @@ pub static RESPOND: &[Builtin] =
             1,
             2,
             binary,
-            "A response whose body is bytes, sent as they are: a list of whole numbers from 0 to 255 (`binary(req.bytes() \"image/png\")`), a file of `req.multipart()` (`binary(file file.content_type)`), or the Base64 text a `:binary` field of a model holds (`binary(photo.image \"image/png\")`). `application/octet-stream` when the type is not given. For a file on the disk, `send_file`.",
-            "Une réponse dont le corps est des octets, envoyés tels quels : une liste de nombres entiers de 0 à 255 (`binary(req.bytes() \"image/png\")`), un fichier de `req.multipart()` (`binary(file file.content_type)`), ou le texte en Base64 que garde un champ `:binary` d'un modèle (`binary(photo.image \"image/png\")`). `application/octet-stream` quand le type n'est pas donné. Pour un fichier du disque, `send_file`."
+            "A response whose body is bytes, sent as they are: a list of whole numbers from 0 to 255 (`binary(req.bytes() \"image/png\")`), a file of `req.multipart()` (`binary(file file.content_type)`), or the Base64 text a `:binary` field of a model holds (`binary(photo.image \"image/png\")`). `application/octet-stream` when the type is not given. For a file on the disk, `send_file` reads it in pieces.",
+            "Une réponse dont le corps est des octets, envoyés tels quels : une liste de nombres entiers de 0 à 255 (`binary(req.bytes() \"image/png\")`), un fichier de `req.multipart()` (`binary(file file.content_type)`), ou le texte en Base64 que garde un champ `:binary` d'un modèle (`binary(photo.image \"image/png\")`). `application/octet-stream` quand le type n'est pas donné. Pour un fichier du disque, `send_file` le lit par morceaux."
         ),
         host!("no_content", "no_content()", 0, 0, no_content, "An empty response (204).", "Une réponse vide (204)."),
         host!(

@@ -19,10 +19,11 @@ use rythme::value::Value;
 
 use crate::host::{chain, request, respond, ws};
 use crate::http::{self, IpSource, Request, Response};
+use crate::http::{FileBody, Ranged};
 use crate::natives::Natives;
 use crate::router::{params_record, Pattern, Router};
 use crate::server::ws::{Accepted, Event, Hub, Out};
-use crate::server::Service;
+use crate::server::{Service, Tail};
 use crate::statics::{safe_join, Asset, Statics};
 
 /// What the whole process knows, the same for every worker.
@@ -421,6 +422,9 @@ pub struct Runtime {
     accepted: Option<Accepted>,
     /// The `Alt-Svc` line of each response, when the server also speaks HTTP/3.
     alt_svc: Option<&'static [u8]>,
+    /// The rest of the body of the response just written, read by the
+    /// engine as the client takes it (a large file).
+    tail: Option<Tail>,
 }
 
 /// A runtime whose requests are counted (`metrics(app)`).
@@ -445,6 +449,10 @@ impl Service for Counted {
 
     fn accepted(&mut self) -> Option<Accepted> {
         self.0.accepted.take()
+    }
+
+    fn tail(&mut self) -> Option<Tail> {
+        self.0.tail.take()
     }
 
     fn socket(&mut self, socket: &mut Out<'_>, req: &Request, state: &mut dyn std::any::Any, event: Event<'_>) {
@@ -658,6 +666,7 @@ impl Runtime {
             hub,
             accepted: None,
             alt_svc: ALT_SVC.get().map(|line| &**line),
+            tail: None,
             cache_enabled: settings.cache,
             ip: settings.client_ip,
             route: None,
@@ -816,6 +825,10 @@ impl Runtime {
         } else {
             self.handle(req, &mut out);
         }
+        // The rest of a body the engine would read as the client takes it: here, all of it.
+        if let Some(mut tail) = self.tail.take() {
+            while tail.fill(&mut out, crate::server::TAIL_CHUNK) == crate::server::Fill::More {}
+        }
         out
     }
 
@@ -842,6 +855,10 @@ impl Runtime {
     }
 
     fn write(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
+        if let http::Body::File(file) = &resp.body {
+            let file = file.clone();
+            return self.write_file(req, resp, &file, started, out);
+        }
         if self.natives.etag && resp.status == 200 && matches!(req.method(), "GET" | "HEAD") {
             if let Some(tag) = etag_of(resp) {
                 if not_modified(req, &tag) {
@@ -879,15 +896,21 @@ impl Runtime {
     /// Ends a response whose head is written: the headers that depend on the
     /// request, then the body.
     fn finish(&mut self, req: &Request, status: u16, body: &[u8], gz: Option<&[u8]>, started: Option<Instant>, out: &mut Vec<u8>) {
+        let sent = gz.unwrap_or(body);
+        self.end_head(req, status, gz.is_some(), sent.len() as u64, started, out);
+        if req.method() != "HEAD" && status != 204 && status != 304 {
+            out.extend_from_slice(sent);
+        }
+    }
+
+    /// Ends the head of a response: the headers that depend on the request,
+    /// the length of its body (`len` bytes, gzipped or not), the empty line.
+    fn end_head(&mut self, req: &Request, status: u16, gzipped: bool, len: u64, started: Option<Instant>, out: &mut Vec<u8>) {
         let own_policy = std::mem::take(&mut self.own_policy);
         self.natives.dynamic_headers(req, self.route, own_policy, out);
-        let body = match gz {
-            Some(g) => {
-                out.extend_from_slice(b"content-encoding: gzip\r\nvary: accept-encoding\r\n");
-                g
-            }
-            None => body,
-        };
+        if gzipped {
+            out.extend_from_slice(b"content-encoding: gzip\r\nvary: accept-encoding\r\n");
+        }
         if self.natives.request_id {
             let id = req
                 .header("x-request-id")
@@ -913,12 +936,9 @@ impl Runtime {
             out.extend_from_slice(b"connection: keep-alive\r\n");
         }
         if status != 204 && status != 304 && !(100..200).contains(&status) {
-            http::write_length(body.len(), out);
+            http::write_length(len as usize, out);
         }
         out.extend_from_slice(b"\r\n");
-        if req.method() != "HEAD" && status != 204 && status != 304 {
-            out.extend_from_slice(body);
-        }
         if let (true, Some(t)) = (self.natives.logger, started) {
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             let _ = writeln!(self.log, "{} {} {} {:.2}ms", req.method(), req.target(), status, ms);
@@ -926,7 +946,9 @@ impl Runtime {
     }
 
     fn serve_asset(&mut self, req: &Request, asset: &Asset, started: Option<Instant>, out: &mut Vec<u8>) {
-        if req.header("if-none-match").is_some_and(|t| t.split(',').any(|x| x.trim() == asset.etag)) {
+        if req.header("if-none-match").is_some_and(|t| t.split(',').any(|x| x.trim() == asset.etag))
+            || http::unmodified_since(req, asset.modified)
+        {
             let mut r = Response::empty(304);
             r.set_header("etag", asset.etag.clone());
             r.set_header("cache-control", asset.cache_control);
@@ -934,27 +956,128 @@ impl Runtime {
             self.finish(req, 304, &[], None, started, out);
             return;
         }
-        if asset.policy.is_some() && self.natives.has_policy() {
+        // An HTML file whose policy names its scripts is sent whole (its head is written once).
+        let with_policy = asset.policy.is_some() && self.natives.has_policy();
+        let part = if with_policy { Ranged::Whole } else { wanted_part(req, asset.len(), &asset.etag, asset.modified) };
+        let (status, first, len) = match part {
+            Ranged::Whole => (200, 0, asset.len()),
+            Ranged::Part(a, b) => (206, a, b - a + 1),
+            Ranged::Unsatisfiable => {
+                for part in ["HTTP/1.1 416 Range Not Satisfiable\r\ncontent-range: bytes */", &asset.len().to_string(), "\r\n"] {
+                    out.extend_from_slice(part.as_bytes());
+                }
+                out.extend_from_slice(self.natives.static_headers());
+                return self.finish(req, 416, &[], None, started, out);
+            }
+        };
+        // A large file is opened before its head is written: one that is gone is not found.
+        let opened = match &asset.file {
+            Some(f) if req.method() != "HEAD" => match open_at(f, first) {
+                Some(file) => Some(file),
+                None => return self.answer(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out),
+            },
+            _ => None,
+        };
+        if with_policy {
             // An HTML file with a script of its own: the policy allows it, by its hash.
             self.asset_head_with_policy(req, asset, out);
         } else {
-            // What `write_head` writes for these three headers, without making the response.
+            // What `write_head` writes for these headers, without making the response.
+            let status_line =
+                if status == 206 { "HTTP/1.1 206 Partial Content\r\ncontent-type: " } else { "HTTP/1.1 200 OK\r\ncontent-type: " };
             for part in [
-                "HTTP/1.1 200 OK\r\ncontent-type: ",
+                status_line,
                 asset.content_type,
                 "\r\netag: ",
                 &asset.etag,
                 "\r\ncache-control: ",
                 asset.cache_control,
-                "\r\n",
+                "\r\naccept-ranges: bytes\r\n",
             ] {
                 out.extend_from_slice(part.as_bytes());
             }
+            if let Some(date) = &asset.last_modified {
+                out.extend_from_slice(b"last-modified: ");
+                out.extend_from_slice(date.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            if status == 206 {
+                out.extend_from_slice(format!("content-range: bytes {first}-{}/{}\r\n", first + len - 1, asset.len()).as_bytes());
+            }
             out.extend_from_slice(self.natives.static_headers());
         }
-        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip());
+        if asset.file.is_some() {
+            return self.end_with_file(req, status, opened, len, started, out);
+        }
         let body = asset.body.clone();
+        if status == 206 {
+            return self.finish(req, 206, &body[first as usize..(first + len) as usize], None, started, out);
+        }
+        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip());
         self.finish(req, 200, &body, gz, started, out);
+    }
+
+    /// Ends the head of a response whose body is `len` bytes of an opened
+    /// file: the engine reads them as the client takes them.
+    fn end_with_file(
+        &mut self,
+        req: &Request,
+        status: u16,
+        file: Option<std::fs::File>,
+        len: u64,
+        started: Option<Instant>,
+        out: &mut Vec<u8>,
+    ) {
+        self.end_head(req, status, false, len, started, out);
+        if let (Some(file), true) = (file, req.method() != "HEAD") {
+            self.tail = Some(Tail::file(file, len));
+        }
+    }
+
+    /// Writes a response whose body is a file of the disk (`send_file`): a
+    /// small one is read and sent as any body; a large one, or a part of a
+    /// file (`Range`), is read by the engine as the client takes it.
+    fn write_file(&mut self, req: &Request, resp: &Response, file: &FileBody, started: Option<Instant>, out: &mut Vec<u8>) {
+        let mut resp = Response { status: resp.status, headers: resp.headers.clone(), body: http::Body::Empty };
+        let (mut first, mut len) = (0, file.len);
+        if resp.status == 200 && matches!(req.method(), "GET" | "HEAD") {
+            let etag = resp.header("etag").map_or_else(|| file.etag(), str::to_string);
+            if not_modified(req, &etag) || http::unmodified_since(req, file.modified) {
+                let unchanged = Response { status: 304, headers: resp.headers, body: http::Body::Empty };
+                self.own_policy = self.natives.write_head(req.path(), self.route, &unchanged, out);
+                return self.finish(req, 304, &[], None, started, out);
+            }
+            match wanted_part(req, file.len, &etag, file.modified) {
+                Ranged::Whole => {}
+                Ranged::Part(a, b) => {
+                    resp.status = 206;
+                    resp.set_header("content-range", format!("bytes {a}-{b}/{}", file.len));
+                    (first, len) = (a, b - a + 1);
+                }
+                Ranged::Unsatisfiable => {
+                    let mut refused = Response::empty(416);
+                    refused.set_header("content-range", format!("bytes */{}", file.len));
+                    self.own_policy = self.natives.write_head(req.path(), self.route, &refused, out);
+                    return self.finish(req, 416, &[], None, started, out);
+                }
+            }
+        }
+        if resp.status != 206 && crate::statics::in_memory(file.len, resp.header("content-type").unwrap_or("")) {
+            // As any body: compressed, tagged by the middlewares that do it.
+            return match std::fs::read(&file.path) {
+                Ok(bytes) => {
+                    resp.body = http::Body::Bytes(bytes);
+                    self.write(req, &resp, started, out)
+                }
+                Err(_) => self.write(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out),
+            };
+        }
+        let opened = if req.method() == "HEAD" { None } else { open_at(file, first) };
+        if opened.is_none() && req.method() != "HEAD" {
+            return self.write(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out);
+        }
+        self.own_policy = self.natives.write_head(req.path(), self.route, &resp, out);
+        self.end_with_file(req, resp.status, opened, len, started, out);
     }
 
     /// The head of a static HTML file whose policy names its own scripts:
@@ -1020,14 +1143,44 @@ impl Runtime {
         if !file {
             return self.answer(req, &resp, started, out);
         }
-        if req.header("if-none-match").is_some_and(|t| t.split(',').any(|x| x.trim() == asset.etag)) {
+        if req.header("if-none-match").is_some_and(|t| t.split(',').any(|x| x.trim() == asset.etag))
+            || http::unmodified_since(req, asset.modified)
+        {
             let unchanged = Response { status: 304, headers: resp.headers.clone(), body: http::Body::Empty };
             self.own_policy = self.natives.write_head(path, self.route, &unchanged, out);
             return self.finish(req, 304, &[], None, started, out);
         }
+        let mut resp = Response { status: resp.status, headers: resp.headers, body: http::Body::Empty };
+        let (first, len) = match wanted_part(req, asset.len(), &asset.etag, asset.modified) {
+            Ranged::Whole => (0, asset.len()),
+            Ranged::Part(a, b) => {
+                resp.status = 206;
+                resp.set_header("content-range", format!("bytes {a}-{b}/{}", asset.len()));
+                (a, b - a + 1)
+            }
+            Ranged::Unsatisfiable => {
+                let mut refused = Response::empty(416);
+                refused.set_header("content-range", format!("bytes */{}", asset.len()));
+                self.own_policy = self.natives.write_head(path, self.route, &refused, out);
+                return self.finish(req, 416, &[], None, started, out);
+            }
+        };
+        let opened = match &asset.file {
+            Some(f) if req.method() != "HEAD" => match open_at(f, first) {
+                Some(file) => Some(file),
+                None => return self.answer(req, &respond::error_response(404, "file not found", "fichier introuvable"), started, out),
+            },
+            _ => None,
+        };
         self.own_policy = self.natives.write_head(path, self.route, &resp, out);
-        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip() && resp.header("content-encoding").is_none());
+        if asset.file.is_some() {
+            return self.end_with_file(req, resp.status, opened, len, started, out);
+        }
         let body = asset.body.clone();
+        if resp.status == 206 {
+            return self.finish(req, 206, &body[first as usize..(first + len) as usize], None, started, out);
+        }
+        let gz = asset.gz.as_deref().filter(|_| req.accepts_gzip() && resp.header("content-encoding").is_none());
         self.finish(req, 200, &body, gz, started, out);
     }
 
@@ -1339,6 +1492,26 @@ fn not_modified(req: &Request, tag: &str) -> bool {
     req.header("if-none-match").is_some_and(|given| given.split(',').map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == tag))
 }
 
+/// The part of a file of `len` bytes a `GET` asks for (`Range`, `If-Range`).
+fn wanted_part(req: &Request, len: u64, etag: &str, modified: Option<u64>) -> Ranged {
+    if req.method() != "GET" {
+        return Ranged::Whole;
+    }
+    match req.header("range") {
+        None => Ranged::Whole,
+        Some(asked) if http::if_range(req, etag, modified) => http::range(Some(asked), len),
+        Some(_) => Ranged::Whole,
+    }
+}
+
+/// A file opened at `first`, the byte its response starts with.
+fn open_at(file: &FileBody, first: u64) -> Option<std::fs::File> {
+    use std::io::{Seek, SeekFrom};
+    let mut f = std::fs::File::open(&file.path).ok()?;
+    f.seek(SeekFrom::Start(first)).ok()?;
+    Some(f)
+}
+
 /// What `format!("{x:016x}")` writes, without making a `String`.
 fn hex16(x: u64) -> [u8; 16] {
     let mut hex = [0u8; 16];
@@ -1418,6 +1591,10 @@ impl Service for Runtime {
         let started = self.clock();
         self.answer(req, &r, started, out);
         true
+    }
+
+    fn tail(&mut self) -> Option<Tail> {
+        self.tail.take()
     }
 
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
