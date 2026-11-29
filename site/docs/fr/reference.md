@@ -146,6 +146,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `stylesheet(href)` | Un `<link rel="stylesheet">`. |
 | `script(src)` | Un `<script type="module">` chargé depuis un fichier. |
 | `meta(attributes)` | Un élément `<meta>` : `meta({name: "author" content: "Ada"})`. |
+| `template(name values)` | Un fichier du dossier `templates/` de l'application, rendu avec minijinja (le langage de Jinja : `{{ title }}`, `{% for %}`, `{% if %}`, des filtres, `{% extends "base.html" %}` et `{% block %}`, `{% include %}`, des macros), avec un enregistrement de valeurs : `template("taches.html" {title: "Tâches" taches: db.all(taches)})`. Les valeurs sont échappées dans les fichiers `.html`, `.htm` et `.xml` (`\|safe` pour du HTML de confiance ; une vue donnée est écrite en HTML). Le résultat est une vue : un handler la renvoie en HTML, une page la contient. Les fichiers sont lus au chargement de l'application, et une erreur l'arrête avec le fichier et la ligne ; `facile dev` les recharge quand ils changent. |
 | `h(tag attributes children)` | N'importe quel élément HTML : `h("input" {name: "q"})`, `h("mon-widget" "texte")`. |
 | `raw(html)` | Du HTML écrit tel quel, sans échappement (seulement pour du HTML de confiance). |
 | `fragment(children ...)` | Plusieurs enfants sans élément autour. |

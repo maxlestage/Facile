@@ -65,6 +65,13 @@ The shield and the middlewares now do what Paquets' shield does.
   (its content was read as text).
 - The message of an unknown option of `mw.shield`, and of a wrong argument of
   `mw.rate_limit`, name the new options.
+- **A folder `templates/` next to `app.ry` is read when the application
+  loads**: its text files are compiled as templates, and one that is not
+  valid in Jinja's language stops the loading with its file and its line.
+  An application that keeps other files there moves them, or makes them
+  valid templates.
+- **The account page of `auth.accounts` has a second button**, **Log out of
+  every device**, below **Log out**.
 
 ### The database
 
@@ -171,6 +178,15 @@ The database: what the models and the queries of an application can now say.
   logging out deletes the login. `auth.logout_everywhere(user)` ends every
   login of a user on every device, and the account page has a button that
   does it, **Log out of every device**.
+- **Templates in files.** `template("tasks.html" {title: "Tasks" tasks:
+  db.all(tasks)})` renders a file of the folder `templates/` with
+  minijinja, the language of Jinja: `{% extends %}` and `{% block %}`,
+  `{% include %}`, macros, loops, filters, values escaped in `.html` files.
+  The result is a view, returned by a handler or held by a page. The files
+  are compiled when the application loads (a mistake stops `facile check`
+  with the file and the line), `facile dev` starts again when one changes,
+  and a page made from a template is kept by the cache of pure responses
+  only when its values were.
 
 ## 0.2.0 — 2026-11-29
 

@@ -260,7 +260,7 @@ fn nothing_to_build() -> String {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{admin, app, auth, chain, client, mw, ops, page, request, respond, session, store, ws};
+    use facile::host::{admin, app, auth, chain, client, mw, ops, page, request, respond, session, store, template, ws};
     use facile_core::{browser, effects, evaluate, markdown, scene, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -300,7 +300,7 @@ fn reference() -> String {
     section(
         &mut out,
         if fr { "Pages et vues" } else { "Pages and views" },
-        &[all(page::PAGE), all(view::VIEW), all(markdown::MARKDOWN)].concat(),
+        &[all(page::PAGE), all(template::TEMPLATE), all(view::VIEW), all(markdown::MARKDOWN)].concat(),
         "",
     );
     section(
@@ -517,7 +517,7 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
 /// Whether a change of this file starts the server of `facile dev` again:
 /// the Rythme files (the application, its pages, its models, its migrations,
 /// the components of the browser), the Markdown the application reads when
-/// it starts, and everything in `public/`.
+/// it starts, and everything in `public/` and in `templates/`.
 fn watched(name: &str, in_public: bool) -> bool {
     in_public || name.ends_with(".ry") || name.ends_with(".md")
 }
@@ -543,7 +543,7 @@ fn last_change(root: &Path) -> SystemTime {
                 continue;
             }
             if p.is_dir() {
-                stack.push((p, in_public || (name == "public" && dir == root)));
+                stack.push((p, in_public || ((name == "public" || name == facile::templates::FOLDER) && dir == root)));
             } else if watched(&name, in_public) {
                 if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
                     newest = newest.max(t);

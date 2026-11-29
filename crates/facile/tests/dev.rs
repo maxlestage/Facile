@@ -149,3 +149,33 @@ fn facile_dev_starts_the_server_again_when_a_file_changes() {
     assert_eq!(live().as_deref(), Some(name.as_str()));
     drop(dev);
 }
+
+/// The templates of `templates/` are compiled when the server starts:
+/// `facile dev` starts it again when one changes, or when one is added.
+#[cfg(unix)]
+#[test]
+fn facile_dev_reloads_the_templates_when_they_change() {
+    use std::os::unix::process::CommandExt;
+    let dir = std::env::temp_dir().join(format!("facile-dev-templates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write(&dir, "app.ry", "app(\"Dev\") |> on_get(\"/\" fn(req) = template(\"home.html\" {n: 1}))\n");
+    write(&dir, "templates/home.html", "<p>first {{ n }}</p>\n");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let child = Command::new(env!("CARGO_BIN_EXE_facile"))
+        .args(["dev", dir.to_str().unwrap(), "--port", &port.to_string(), "--workers", "1", "--lang", "en"])
+        .env_remove("PORT")
+        .env_remove("DATABASE_URL")
+        .env_remove("NUAGE_URL")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("facile dev starts");
+    let dev = Dev { child, dir: dir.clone() };
+    wait("the first template", || fetch(port, "/").filter(|b| b.contains("<p>first 1</p>")));
+    std::thread::sleep(Duration::from_millis(1100));
+    write(&dir, "templates/home.html", "{% include \"parts/hello.html\" %}\n");
+    write(&dir, "templates/parts/hello.html", "<p>second {{ n }}</p>\n");
+    wait("the server to start again with the new templates", || fetch(port, "/").filter(|b| b.contains("<p>second 1</p>")));
+    drop(dev);
+}

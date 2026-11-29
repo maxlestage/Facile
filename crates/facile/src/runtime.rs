@@ -620,6 +620,9 @@ impl Runtime {
         crate::auth::prepare(value, seed, production).map_err(LoadError)?;
         // The admin panel: its models and who gets in.
         crate::admin::prepare(value).map_err(LoadError)?;
+        // The templates of `templates/`, compiled now: a mistake stops the loading.
+        let root = entry.parent().map(|p| if p.as_os_str().is_empty() { Path::new(".") } else { p }).unwrap_or(Path::new("."));
+        crate::templates::prepare(root).map_err(LoadError)?;
         if settings.quiet {
             natives.logger = false;
         }

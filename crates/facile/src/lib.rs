@@ -25,6 +25,7 @@ pub mod secure;
 pub mod server;
 pub mod session;
 pub mod statics;
+pub mod templates;
 pub mod testing;
 
 pub use facile_core;

@@ -146,6 +146,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `stylesheet(href)` | A `<link rel="stylesheet">`. |
 | `script(src)` | A `<script type="module">` loaded from a file. |
 | `meta(attributes)` | A `<meta>` element: `meta({name: "author" content: "Ada"})`. |
+| `template(name values)` | A file of the folder `templates/` of the application, rendered with minijinja (Jinja's language: `{{ title }}`, `{% for %}`, `{% if %}`, filters, `{% extends "base.html" %}` and `{% block %}`, `{% include %}`, macros), given a record of values: `template("tasks.html" {title: "Tasks" tasks: db.all(tasks)})`. Values are escaped in `.html`, `.htm` and `.xml` files (`\|safe` for HTML you trust; a view given is written as HTML). The result is a view: a handler returns it as HTML, a page holds it. The files are read when the application loads, and a mistake stops it with the file and the line; `facile dev` reloads them when they change. |
 | `h(tag attributes children)` | Any HTML element: `h("input" {name: "q"})`, `h("my-widget" "text")`. |
 | `raw(html)` | HTML written as it is, without escaping (only for HTML you trust). |
 | `fragment(children ...)` | Several children without an element around them. |

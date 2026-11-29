@@ -1,0 +1,35 @@
+# Pages made from the files of templates/ (minijinja: Jinja's language).
+# tests/templates.rs loads this application.
+#   facile serve crates/facile/tests/apps/templates --port 3307
+
+tasks = model("tasks" {title: field(:text {required: true}) done: field(:bool {default: false})})
+
+fn home(req) = template("home.html" {title: "Home" visitor: unwrap_or(get(req.query "name") "stranger")})
+
+fn about(req) = template("about.html")
+
+fn list(req) = template("tasks.html" {title: "Tasks" tasks: db.all(tasks |> order_by(:id))})
+
+fn agent(req) = template("agent.txt" {agent: unwrap_or(req.header("user-agent") "?")})
+
+fn card(req) = page({title: "A card"} [h1("A card") template("parts/card.html" {name: "<b>Ada</b>" badge: strong("admin")})])
+
+fn missing(req) = template("nowhere.html")
+
+fn wrong(req) = template("wrong.html" {user: None})
+
+fn seed() = if db.count(tasks) > 0
+  then Ok([])
+  else db.insert_all(tasks [{title: "Write <tests>"} {title: "Ship" done: true}])
+
+app("Templates")
+  |> models([tasks])
+  |> resource("/api/tasks" tasks)
+  |> on_get("/" home)
+  |> on_get("/about" about)
+  |> on_get("/tasks" list)
+  |> on_get("/agent" agent)
+  |> on_get("/card" card)
+  |> on_get("/missing" missing)
+  |> on_get("/wrong" wrong)
+  |> on_start(seed)

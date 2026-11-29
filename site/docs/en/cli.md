@@ -196,6 +196,7 @@ facile db:seed
 |---|---|
 | a `.ry` file, anywhere in the project | the application, its pages, its models, its migrations, the components of `client/` |
 | a file of `public/` (changed, added, removed) | stylesheets, scripts, images |
+| a file of `templates/` (changed, added, removed) | the templates of `template(...)`, compiled when the server starts |
 | a `.md` file | the Markdown the application reads when it starts (`read("docs/guide.md")`) |
 | `.env` | the settings |
 

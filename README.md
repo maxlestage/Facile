@@ -255,6 +255,7 @@ app("Shop")
 - **Views** are functions named after the HTML elements (`div`, `h1`, `a`, `form`, `table`..., `h("any-tag")`), with `fragment`, `raw`, `render`, `stylesheet`, `script` and `meta`; texts are always escaped.
 - **`page`** writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter, JSON-LD, hreflang, icon. `theme: true` gives a built-in theme, `transitions`, `prefetch` and `prerender` make page changes feel like an application.
 - **`markdown`** renders documentation, with Rythme code colored (`highlight`) and a table of contents (`toc`).
+- **`template(name values)`** renders a file of `templates/` in Jinja's language (minijinja: inheritance, includes, macros, loops, filters, values escaped).
 - **`pwa`** serves a web app manifest and a service worker: the application installs, and works offline.
 - **The Content-Security-Policy** of the shield allows exactly what a page writes, by its hash; `with_csp` adds a source for one response.
 

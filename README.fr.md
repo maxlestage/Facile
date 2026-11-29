@@ -258,6 +258,7 @@ app("Boutique")
 - **Les vues** sont des fonctions qui portent le nom des éléments HTML (`div`, `h1`, `a`, `form`, `table`..., `h("une-balise")`), avec `fragment`, `raw`, `render`, `stylesheet`, `script` et `meta` ; les textes sont toujours échappés.
 - **`page`** écrit tout le `<head>` : titre, description, URL canonique, Open Graph, Twitter, JSON-LD, hreflang, icône. `theme: true` donne un thème intégré, `transitions`, `prefetch` et `prerender` rendent les changements de page aussi vifs que dans une application.
 - **`markdown`** rend la documentation, avec le code Rythme coloré (`highlight`) et un sommaire (`toc`).
+- **`template(nom valeurs)`** rend un fichier de `templates/` dans le langage de Jinja (minijinja : héritage, inclusions, macros, boucles, filtres, valeurs échappées).
 - **`pwa`** sert un manifeste et un service worker : l'application s'installe, et marche hors ligne.
 - **La Content-Security-Policy** du bouclier autorise exactement ce qu'écrit une page, par son empreinte ; `with_csp` ajoute une source pour une réponse.
 

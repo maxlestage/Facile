@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% from "parts/macros.html" import done_mark %}
+{% block body %}
+<h1>{{ title }} ({{ tasks|length }})</h1>
+<ul>
+{% for task in tasks %}  <li id="task-{{ task.id }}">{% include "parts/item.html" %}{{ done_mark(task) }}</li>
+{% endfor %}</ul>
+{% endblock %}

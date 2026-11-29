@@ -195,3 +195,57 @@ fn page_guide(req) = page({title: "Guide"} markdown(guide))
 `markdown(texte)` rend titres (avec ancres), emphase, code (le code Rythme est coloré), liens, images, listes, citations et tableaux. Le HTML écrit dans le texte est affiché comme du texte. `toc(texte)` donne la liste des titres pour une table des matières, `highlight(code)` colore du code Rythme.
 
 > Un fichier lu au premier niveau de l'application (`guide = read(...)`) est lu **une fois**, au démarrage : les pages qui l'affichent restent pures et profitent du cache.
+
+## Des modèles dans des fichiers
+
+Les vues sont des fonctions de Rythme. Des pages déjà écrites dans le langage de Jinja, ou écrites par quelqu'un qui le connaît, peuvent rester des fichiers : `template(nom valeurs)` rend un fichier du dossier `templates/`, à côté d'`app.ry`, avec [minijinja](https://docs.rs/minijinja), le langage de Jinja.
+
+```text
+app.ry
+templates/
+  base.html
+  taches.html
+  parties/tache.html
+```
+
+```html
+<!-- templates/base.html -->
+<!doctype html>
+<html lang="fr">
+<head><title>{% block title %}{{ titre }}{% endblock %} · Tâches</title></head>
+<body>{% block body %}{% endblock %}</body>
+</html>
+```
+
+```html
+<!-- templates/taches.html -->
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ titre }} ({{ taches|length }})</h1>
+<ul>
+{% for tache in taches %}  <li>{% include "parties/tache.html" %}</li>
+{% endfor %}</ul>
+{% endblock %}
+```
+
+```html
+<!-- templates/parties/tache.html -->
+{{ loop.index }}. {{ tache.titre }}{% if tache.faite %} ✓{% endif %}
+```
+
+```rythme
+taches = model("taches" {titre: :text faite: field(:bool {default: false})})
+
+fn liste(req) = template("taches.html" {titre: "Tâches" taches: db.all(taches)})
+
+app("Tâches") |> models([taches]) |> on_get("/taches" liste)
+```
+
+- **Le langage** est celui de Jinja : `{{ valeur }}`, `{% for %}` (avec `loop.index`, `loop.first`...), `{% if %}`, `{% set %}`, des filtres (`upper`, `length`, `join`, `default`, `replace`...), `{% extends %}` et `{% block %}`, `{% include %}`, `{% macro %}` et `{% import %}`. Les noms sont ceux des fichiers, depuis `templates/` : `"parties/tache.html"`.
+- **Les valeurs** sont un enregistrement : des textes, des nombres, `true` et `false` (écrits `True` et `False`, comme dans Jinja), des listes, des enregistrements (`tache.titre`), `Some(x)` est `x`, `None` est rien (`{% if note is none %}`). Une vue donnée est écrite en HTML : `template("carte.html" {badge: strong("admin")})`.
+- **Échappées.** Dans les fichiers dont le nom finit par `.html`, `.htm` ou `.xml`, chaque valeur est échappée (`<`, `>`, `&`, les guillemets, `/`) : `"<script>"` est affiché, jamais exécuté. `{{ html|safe }}` écrit tel quel du HTML de confiance. Les autres fichiers (`.txt`) sont écrits tels quels.
+- **Le résultat est une vue.** Un handler qui la renvoie répond du HTML (`text/html`) ; une page peut la contenir, et lui donne alors son `<head>`, son SEO et sa Content-Security-Policy : `page({title: "Tâches"} [template("parties/liste.html" {taches: lignes})])`. Un document entier écrit par un modèle et renvoyé par un handler reçoit la politique du bouclier telle quelle : gardez ses scripts dans des fichiers d'`assets`.
+- **Lus une fois.** Chaque fichier de `templates/`, sous-dossiers compris, est lu et compilé au chargement de l'application ; les workers les partagent. Une erreur du langage arrête `facile check`, `facile serve` et `facile dev` avec le fichier et la ligne (`templates/base.html, ligne 2 : syntax error: ...`). Une erreur pendant qu'une page est faite (le champ d'une valeur indéfinie, un nom qui n'est pas un fichier) répond `500` avec le fichier et la ligne. `facile dev` redémarre quand un fichier de `templates/` change, est ajouté ou supprimé.
+- **Gardées comme toute page.** Le rendu ne lit aucun fichier : une page faite d'un modèle est gardée par le [cache des réponses pures](/docs/requests) quand ses valeurs viennent du chemin et de la requête seulement, et calculée à chaque requête quand elles viennent de la requête, de la session, de la base ou de l'horloge, comme toute réponse.
+
+Comme dans Jinja, le dernier retour à la ligne d'un fichier n'est pas écrit ; un fichier qui n'est pas du texte UTF-8 (une image rangée là) est laissé de côté.

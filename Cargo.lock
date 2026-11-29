@@ -744,6 +744,7 @@ dependencies = [
  "httparse",
  "memoire-orm",
  "mimalloc",
+ "minijinja",
  "mio",
  "mongodb",
  "mysql",
@@ -1611,6 +1612,12 @@ checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
 dependencies = [
  "libmimalloc-sys",
 ]
+
+[[package]]
+name = "minijinja"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
 
 [[package]]
 name = "minimal-lexical"

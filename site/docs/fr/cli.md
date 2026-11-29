@@ -196,6 +196,7 @@ facile db:seed
 |---|---|
 | un fichier `.ry`, n'importe où dans le projet | l'application, ses pages, ses modèles, ses migrations, les composants de `client/` |
 | un fichier de `public/` (modifié, ajouté, supprimé) | les feuilles de style, les scripts, les images |
+| un fichier de `templates/` (modifié, ajouté, supprimé) | les modèles de `template(...)`, compilés au démarrage du serveur |
 | un fichier `.md` | le Markdown que l'application lit au démarrage (`read("docs/guide.md")`) |
 | `.env` | les réglages |
 

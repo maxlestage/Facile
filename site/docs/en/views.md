@@ -195,3 +195,57 @@ fn guide_page(req) = page({title: "Guide"} markdown(guide))
 `markdown(text)` renders headings (with anchors), emphasis, code (Rythme code is colored), links, images, lists, quotes and tables. HTML written in the text is shown as text. `toc(text)` gives the headings for a table of contents, `highlight(code)` colors Rythme code.
 
 > A file read at the top level of the application (`guide = read(...)`) is read **once**, at startup: the pages that show it stay pure and use the cache.
+
+## Templates in files
+
+Views are functions of Rythme. Pages already written in Jinja's language, or written by someone who knows it, can stay files: `template(name values)` renders a file of the folder `templates/`, next to `app.ry`, with [minijinja](https://docs.rs/minijinja), the language of Jinja.
+
+```text
+app.ry
+templates/
+  base.html
+  tasks.html
+  parts/task.html
+```
+
+```html
+<!-- templates/base.html -->
+<!doctype html>
+<html lang="en">
+<head><title>{% block title %}{{ title }}{% endblock %} · Tasks</title></head>
+<body>{% block body %}{% endblock %}</body>
+</html>
+```
+
+```html
+<!-- templates/tasks.html -->
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ title }} ({{ tasks|length }})</h1>
+<ul>
+{% for task in tasks %}  <li>{% include "parts/task.html" %}</li>
+{% endfor %}</ul>
+{% endblock %}
+```
+
+```html
+<!-- templates/parts/task.html -->
+{{ loop.index }}. {{ task.title }}{% if task.done %} ✓{% endif %}
+```
+
+```rythme
+tasks = model("tasks" {title: :text done: field(:bool {default: false})})
+
+fn list(req) = template("tasks.html" {title: "Tasks" tasks: db.all(tasks)})
+
+app("Tasks") |> models([tasks]) |> on_get("/tasks" list)
+```
+
+- **The language** is Jinja's: `{{ value }}`, `{% for %}` (with `loop.index`, `loop.first`...), `{% if %}`, `{% set %}`, filters (`upper`, `length`, `join`, `default`, `replace`...), `{% extends %}` and `{% block %}`, `{% include %}`, `{% macro %}` and `{% import %}`. The names are those of the files, from `templates/`: `"parts/task.html"`.
+- **The values** are a record: texts, numbers, `true` and `false` (written `True` and `False`, as in Jinja), lists, records (`task.title`), `Some(x)` is `x`, `None` is none (`{% if note is none %}`). A view given is written as HTML: `template("card.html" {badge: strong("admin")})`.
+- **Escaped.** In the files whose name ends with `.html`, `.htm` or `.xml`, every value is escaped (`<`, `>`, `&`, quotes, `/`): `"<script>"` is shown, never run. `{{ html|safe }}` writes HTML you trust as it is. The other files (`.txt`) are written as they are.
+- **The result is a view.** A handler that returns it answers HTML (`text/html`); a page can hold it, and then gives it its `<head>`, its SEO and its Content-Security-Policy: `page({title: "Tasks"} [template("parts/list.html" {tasks: rows})])`. A whole document written by a template and returned by a handler gets the policy of the shield as it is: keep its scripts in files of `assets`.
+- **Read once.** Every file of `templates/`, subfolders included, is read and compiled when the application loads; the workers share them. A mistake of the language stops `facile check`, `facile serve` and `facile dev` with the file and the line (`templates/base.html, line 2: syntax error: ...`). A mistake while a page is made (the field of an undefined value, a name that is no file) answers `500` with the file and the line. `facile dev` starts again when a file of `templates/` changes, is added or is removed.
+- **Kept like any page.** Rendering reads no file: a page made from a template is kept by the [cache of pure responses](/en/docs/requests) when its values come from the path and the query only, and computed for each request when they come from the request, the session, the database or the clock, like any response.
+
+As in Jinja, the last line break of a file is not written; a file that is not UTF-8 text (an image kept there) is left aside.

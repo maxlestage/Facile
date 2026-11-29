@@ -1,0 +1,16 @@
+# The pages made from templates, tested in memory.
+#   facile test crates/facile/tests/apps/templates
+
+test "a template that extends another one, with the values given"
+  response = client.get("/" {query: {name: "Ada"}})
+  assert_eq(response.status 200)
+  assert(response.body.contains("<title>Home · Templates</title>") "the block of the layout")
+  assert(response.body.contains("<h1>Hello Ada</h1>") "the value given")
+end
+
+test "a loop over the rows of the database, escaped"
+  body = client.get("/tasks").body
+  assert(body.contains("<h1>Tasks (2)</h1>") "a filter")
+  assert(body.contains("1. Write &lt;tests&gt;") "escaped")
+  assert(body.contains("2. Ship ✓") "a macro")
+end

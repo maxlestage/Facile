@@ -73,6 +73,9 @@ aes-gcm = { version = "0.11", default-features = false, features = ["aes", "allo
 hkdf = "0.13"
 subtle = "2.6"
 getrandom = "0.4"
+# Templates in files (`template("page.html" data)`): Jinja's language, pure
+# Rust, without dependencies of its own.
+minijinja = "3.1"
 signal-hook = { version = "0.4", default-features = false }
 mimalloc = { version = "0.1", default-features = false }
 rusqlite = { version = "0.41", features = ["bundled", "functions"], optional = true }
