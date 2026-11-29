@@ -888,6 +888,14 @@ mod tests {
         // `include(:projet)` needs the field that says which project.
         let with = Query { pick: vec!["titre".into()], includes: vec!["projet".into()], ..Query::default() };
         assert_eq!(projection(&m, &with).to_string(), r#"{"_id":1,"titre":1,"projet_id":1}"#);
+
+        // A field kept under another column name is asked by that name.
+        let mut renamed = model();
+        renamed.fields[0].column = Some("intitule".into());
+        renamed.store();
+        let stored = renamed.stored.clone().unwrap();
+        let q = picked.renamed(&renamed);
+        assert_eq!(projection(&stored, &q).to_string(), r#"{"_id":1,"intitule":1}"#);
     }
 
     #[test]

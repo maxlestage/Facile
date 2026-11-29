@@ -340,7 +340,7 @@ impl Query {
             limit: self.limit,
             offset: self.offset,
             includes: self.includes.clone(),
-            pick: self.pick.clone(),
+            pick: self.pick.iter().map(|p| m.column_of(p).to_string()).collect(),
             matches: self.matches,
         }
     }
