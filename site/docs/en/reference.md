@@ -50,6 +50,9 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `req.ip()` | The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :heroku})` names it. |
 | `req.session()` | The session of the visitor: the record written by `with_session`, or `{}`. Read from a signed cookie: a cookie that was changed, or has expired, is no session. |
 | `req.user()` | The user who is logged in: `Some({id email name admin two_factor created_at updated_at})`, or `None` for a visitor. Needs `auth.accounts(app)`. |
+| `req.bytes()` | The body of the request as it came, whatever it holds: a list of bytes, whole numbers from 0 to 255 (`req.body()` is the same body read as text). Also `file.bytes()` for a file of `req.multipart()`, and `res.bytes()` for a response in a test. `bytes("text")` stays Rythme's: the bytes of a text. |
+| `req.multipart(options)` | A form sent with `enctype="multipart/form-data"`: `Ok({fields files})`, where `fields` is a record of the fields that are not files and `files` the list of the files, each `{name filename content_type size}` (`name` is the field of the form, `filename` the name the browser gave, without any folder: never trust it as a path). `file.save("uploads/photo.png")` writes a file, `file.bytes()` gives its bytes, `file.body()` its content as text; a `:binary` field of a model takes the file itself, and `binary(file file.content_type)` sends it back. `Err({status error})` otherwise, which `?` answers: 415 when the request is not such a form, 400 when it cannot be read, 413 past a limit. Options, under the body limit: `{max_file: 5000000}` (the largest file, in bytes), `{max_files: 20}`, `{max_parts: 100}`, `{max_field: 1048576}` (the largest field that is not a file). |
+| `file.save(path)` | Writes a file of `req.multipart()` under a path of the application's folder (its folders are made): `Ok(path)` or `Err(message)`. Choose the name yourself (`"uploads/{uuid()}.png"`): the one the browser gave is the visitor's. (`save(key value)` stays the effect of islands.) |
 
 ## Responses
 
@@ -62,6 +65,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `with_header(response name value)` | The response with a header. |
 | `with_cookie(response name value options)` | The response with a cookie (HttpOnly, SameSite=Lax, Secure in production and over the server's own HTTPS). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it. |
 | `send_file(path options)` | The content of a file, with its media type. `{download: "invoice.pdf"}` asks the browser to save it under that name. For a path that comes from the request, name the folder it must stay in: `send_file(req.params.path {root: "uploads"})` answers 404 to `..` and to hidden files (`.env`), as `assets` does. |
+| `binary(bytes content_type)` | A response whose body is bytes, sent as they are: a list of whole numbers from 0 to 255 (`binary(req.bytes() "image/png")`), a file of `req.multipart()` (`binary(file file.content_type)`), or the Base64 text a `:binary` field of a model holds (`binary(photo.image "image/png")`). `application/octet-stream` when the type is not given. For a file on the disk, `send_file`. |
 | `no_content()` | An empty response (204). |
 | `problem(status detail)` | A JSON error: `problem(422 "the title is missing")` gives `{"error": "the title is missing"}`. |
 
@@ -279,7 +283,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | Function | Effect |
 |---|---|
 | `client.get(path options)` | In a test (`facile test`): sends `GET path` to the application of the project, without a port, and gives the response, `{status headers body json}` (`json` is the body read as JSON, or `None`). Options: `{headers: {accept: "text/html"} query: {page: 2}}`. `client.get(app path options)` asks an application built in the test. The cookies a response sets are sent back by the next requests of the test; redirections are not followed. |
-| `client.post(path options)` | Sends `POST path`, with one body: `{json: {title: "Milk"}}`, `{form: {email: "ada@example.com"}}` or `{body: "text"}`; also `headers` and `query`. Gives `{status headers body json}`. With an application first, asks that one. |
+| `client.post(path options)` | Sends `POST path`, with one body: `{json: {title: "Milk"}}`, `{form: {email: "ada@example.com"}}`, `{body: "text"}` (or bytes, `{body: [137 80 78 71]}`) or a form with files, `{multipart: {title: "Hello" photo: {filename: "me.png" content_type: "image/png" body: bytes}}}`; also `headers` and `query`. Gives `{status headers body json}`; `res.bytes()` is its body as it came. With an application first, asks that one. |
 | `client.put(path options)` | Sends `PUT path`, like `client.post`. |
 | `client.patch(path options)` | Sends `PATCH path`, like `client.post`. |
 | `client.delete(path options)` | Sends `DELETE path`, like `client.post`. |

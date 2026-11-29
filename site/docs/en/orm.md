@@ -47,7 +47,7 @@ Each table has an `id` (an integer made by the database) and, unless `model(... 
 | `:time` | a text `08:30:00` (`"08:30"` is accepted, and kept with its seconds) |
 | `:json` | any value (list, record...) |
 | `:uuid` | a text `550e8400-e29b-41d4-a716-446655440000`, in lowercase; **made for a new row that gives none** |
-| `:binary` | bytes, as a Base64 text (`"aGVsbG8="`), in records and in JSON; a list of bytes (`bytes("hello")`) is accepted when writing |
+| `:binary` | bytes, as a Base64 text (`"aGVsbG8="`), in records and in JSON; a list of bytes (`bytes("hello")`, `req.bytes()`) and a file of `req.multipart()` are accepted when writing; `binary(row.image "image/png")` sends them back |
 
 A `:uuid` field you do not give gets a new one (version 4, random): a token, a public identifier. Given as `None`, an optional one stays empty and a `required` one is made; `field(:uuid {default: None})` never makes one. `min` and `max` on a `:binary` field count its bytes. The three are kept as texts by every database, and compared as they are kept: a UUID whatever its case, a time with or without its seconds.
 

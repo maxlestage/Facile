@@ -1004,6 +1004,16 @@ fn check_value(f: &Field, v: &Value) -> Result<Cell, String> {
                 tr("must be bytes: whole numbers from 0 to 255", "doit être des octets : des nombres entiers de 0 à 255")
             })?))
         }
+        // A file of `req.multipart()`: its bytes, read in the body of its request.
+        (Kind::Binary, Value::Record(r)) if crate::host::request::is_upload(r) => match crate::host::request::upload_bytes(r) {
+            Some(bytes) => Cell::Text(base64(&bytes)),
+            None => {
+                return Err(tr(
+                    "is a file of a request that is over: store it in the handler that got it",
+                    "est un fichier d'une requête terminée : enregistrez-le dans le handler qui l'a reçu",
+                ))
+            }
+        },
         (Kind::Binary, Value::Text(t)) => match base64_bytes(t) {
             Some(bytes) => Cell::Text(base64(&bytes)),
             None => return Err(tr("must be bytes written in Base64", "doit être des octets écrits en Base64")),

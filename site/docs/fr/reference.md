@@ -50,6 +50,9 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `req.ip()` | L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :heroku})` le nomme. |
 | `req.session()` | La session du visiteur : l'enregistrement écrit par `with_session`, ou `{}`. Lue dans un cookie signé : un cookie modifié, ou expiré, n'est pas une session. |
 | `req.user()` | L'utilisateur connecté : `Some({id email name admin two_factor created_at updated_at})`, ou `None` pour un visiteur. Demande `auth.accounts(app)`. |
+| `req.bytes()` | Le corps de la requête tel qu'il est arrivé, quoi qu'il contienne : une liste d'octets, des nombres entiers de 0 à 255 (`req.body()` est le même corps lu comme du texte). Aussi `file.bytes()` pour un fichier de `req.multipart()`, et `res.bytes()` pour une réponse dans un test. `bytes("texte")` reste celui de Rythme : les octets d'un texte. |
+| `req.multipart(options)` | Un formulaire envoyé avec `enctype="multipart/form-data"` : `Ok({fields files})`, où `fields` est un enregistrement des champs qui ne sont pas des fichiers et `files` la liste des fichiers, chacun `{name filename content_type size}` (`name` est le champ du formulaire, `filename` le nom donné par le navigateur, sans aucun dossier : ne vous y fiez jamais comme chemin). `file.save("uploads/photo.png")` écrit un fichier, `file.bytes()` donne ses octets, `file.body()` son contenu en texte ; un champ `:binary` d'un modèle prend le fichier lui-même, et `binary(file file.content_type)` le renvoie. `Err({status error})` sinon, que `?` répond : 415 quand la requête n'est pas un tel formulaire, 400 quand il est illisible, 413 au-delà d'une limite. Options, sous la limite de corps : `{max_file: 5000000}` (le plus gros fichier, en octets), `{max_files: 20}`, `{max_parts: 100}`, `{max_field: 1048576}` (le plus gros champ qui n'est pas un fichier). |
+| `file.save(path)` | Écrit un fichier de `req.multipart()` sous un chemin du dossier de l'application (ses dossiers sont créés) : `Ok(chemin)` ou `Err(message)`. Choisissez le nom vous-même (`"uploads/{uuid()}.png"`) : celui donné par le navigateur est celui du visiteur. (`save(clé valeur)` reste l'effet des îlots.) |
 
 ## Réponses
 
@@ -62,6 +65,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `with_header(response name value)` | La réponse avec un en-tête. |
 | `with_cookie(response name value options)` | La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production et sur le HTTPS du serveur). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime. |
 | `send_file(path options)` | Le contenu d'un fichier, avec son type. `{download: "facture.pdf"}` demande au navigateur de l'enregistrer sous ce nom. Pour un chemin qui vient de la requête, nommez le dossier où il doit rester : `send_file(req.params.path {root: "uploads"})` répond 404 à `..` et aux fichiers cachés (`.env`), comme `assets`. |
+| `binary(bytes content_type)` | Une réponse dont le corps est des octets, envoyés tels quels : une liste de nombres entiers de 0 à 255 (`binary(req.bytes() "image/png")`), un fichier de `req.multipart()` (`binary(file file.content_type)`), ou le texte en Base64 que garde un champ `:binary` d'un modèle (`binary(photo.image "image/png")`). `application/octet-stream` quand le type n'est pas donné. Pour un fichier du disque, `send_file`. |
 | `no_content()` | Une réponse vide (204). |
 | `problem(status detail)` | Une erreur JSON : `problem(422 "le titre manque")` donne `{"error": "le titre manque"}`. |
 
@@ -279,7 +283,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | Fonction | Effet |
 |---|---|
 | `client.get(path options)` | Dans un test (`facile test`) : envoie `GET chemin` à l'application du projet, sans port, et donne la réponse, `{status headers body json}` (`json` est le corps lu comme du JSON, ou `None`). Options : `{headers: {accept: "text/html"} query: {page: 2}}`. `client.get(app chemin options)` interroge une application construite dans le test. Les cookies qu'une réponse pose sont renvoyés par les requêtes suivantes du test ; les redirections ne sont pas suivies. |
-| `client.post(path options)` | Envoie `POST chemin`, avec un corps : `{json: {titre: "Lait"}}`, `{form: {email: "ada@example.com"}}` ou `{body: "texte"}` ; aussi `headers` et `query`. Donne `{status headers body json}`. Avec une application en premier, interroge celle-là. |
+| `client.post(path options)` | Envoie `POST chemin`, avec un corps : `{json: {titre: "Lait"}}`, `{form: {email: "ada@example.com"}}`, `{body: "texte"}` (ou des octets, `{body: [137 80 78 71]}`) ou un formulaire avec des fichiers, `{multipart: {titre: "Bonjour" photo: {filename: "moi.png" content_type: "image/png" body: octets}}}` ; aussi `headers` et `query`. Donne `{status headers body json}` ; `res.bytes()` est son corps tel qu'il est arrivé. Avec une application en premier, interroge celle-là. |
 | `client.put(path options)` | Envoie `PUT chemin`, comme `client.post`. |
 | `client.patch(path options)` | Envoie `PATCH chemin`, comme `client.post`. |
 | `client.delete(path options)` | Envoie `DELETE chemin`, comme `client.post`. |

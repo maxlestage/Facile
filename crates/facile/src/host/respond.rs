@@ -315,6 +315,11 @@ pub fn from_value(v: &Value) -> Response {
                 if let Some(Value::Text(path)) = r.get("file") {
                     return file_response(status, headers, path);
                 }
+                // Bytes (`binary`), kept as Base64.
+                if let Some(Value::Text(encoded)) = r.get("binary") {
+                    let body = crate::orm::model::base64_bytes(encoded).map_or(Body::Empty, Body::Bytes);
+                    return Response { status, headers, body };
+                }
             }
             let body = match b {
                 Some(Value::Text(s)) => Body::Text(s.clone()),
@@ -458,7 +463,7 @@ fn with_header(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 pub(crate) fn keep_file(from: &Value, to: Value) -> Value {
     let mut to = to;
     if let Some(inner) = inner_response(from) {
-        for key in ["file", "body"] {
+        for key in ["file", "binary", "body"] {
             let kept = match (key, inner.get(key)) {
                 ("body", Some(b @ Value::List(_))) => Some(b),
                 ("body", _) => None,
@@ -644,18 +649,42 @@ fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
-/// `binary(bytes "image/png")`: a response whose body is bytes.
+/// `binary(bytes "image/png")`: a response whose body is bytes. They are
+/// kept in its record as Base64 (the field `binary`), the way a `:binary`
+/// field of a model keeps them: a middleware passes them on as they are.
 fn binary(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
-    if super::request::bytes_of(&a[0]).is_none() {
-        return Err(error(
+    let not_bytes = || {
+        error(
             "binary",
             tr(
-                "the body is a list of bytes, whole numbers from 0 to 255: `binary(req.bytes())`, `binary([137 80 78 71] \"image/png\")`",
-                "le corps est une liste d'octets, des nombres entiers de 0 à 255 : `binary(req.bytes())`, `binary([137 80 78 71] \"image/png\")`",
+                "the body is bytes: a list of whole numbers from 0 to 255 (`binary(req.bytes())`, `binary([137 80 78 71] \"image/png\")`), a file of `req.multipart()`, or a Base64 text, as a `:binary` field holds them",
+                "le corps est des octets : une liste de nombres entiers de 0 à 255 (`binary(req.bytes())`, `binary([137 80 78 71] \"image/png\")`), un fichier de `req.multipart()`, ou un texte en Base64, comme les garde un champ `:binary`",
             ),
             span,
-        ));
-    }
+        )
+    };
+    let encoded = match &a[0] {
+        // A file of `req.multipart()`: its bytes, without a list of numbers on the way.
+        Value::Record(r) if super::request::is_upload(r) => match super::request::upload_bytes(r) {
+            Some(bytes) => Value::text(&crate::orm::model::base64(&bytes)),
+            None => {
+                return Err(error(
+                    "binary",
+                    tr(
+                        "this file came with a request that is over: send it back in the handler that got it",
+                        "ce fichier est venu avec une requête terminée : renvoyez-le dans le handler qui l'a reçu",
+                    ),
+                    span,
+                ))
+            }
+        },
+        v @ Value::List(_) => match super::request::bytes_of(v) {
+            Some(bytes) => Value::text(&crate::orm::model::base64(&bytes)),
+            None => return Err(not_bytes()),
+        },
+        Value::Text(t) if crate::orm::model::base64_bytes(t).is_some() => a[0].clone(),
+        _ => return Err(not_bytes()),
+    };
     let kind = match a.get(1) {
         None => "application/octet-stream",
         Some(Value::Text(t)) if !t.is_empty() && !crate::http::breaks_line(t) => t,
@@ -671,7 +700,10 @@ fn binary(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         }
     };
     let headers = Value::list(vec![Value::list(vec![Value::text("content-type"), Value::text(kind)])]);
-    Ok(record_of(200, headers, a[0].clone()))
+    Ok(match record_of(200, headers, Value::text("")) {
+        Value::Record(r) => util::with_field(&r, "binary", encoded),
+        r => r,
+    })
 }
 
 fn no_content(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
@@ -772,8 +804,8 @@ pub static RESPOND: &[Builtin] =
             1,
             2,
             binary,
-            "A response whose body is bytes, a list of whole numbers from 0 to 255 (`req.bytes()`, `file.bytes()`), sent as they are: `binary(file.bytes() \"image/png\")`. `application/octet-stream` when the type is not given. For a file on the disk, `send_file` copies nothing.",
-            "Une réponse dont le corps est des octets, une liste de nombres entiers de 0 à 255 (`req.bytes()`, `file.bytes()`), envoyés tels quels : `binary(file.bytes() \"image/png\")`. `application/octet-stream` quand le type n'est pas donné. Pour un fichier du disque, `send_file` ne copie rien."
+            "A response whose body is bytes, sent as they are: a list of whole numbers from 0 to 255 (`binary(req.bytes() \"image/png\")`), a file of `req.multipart()` (`binary(file file.content_type)`), or the Base64 text a `:binary` field of a model holds (`binary(photo.image \"image/png\")`). `application/octet-stream` when the type is not given. For a file on the disk, `send_file`.",
+            "Une réponse dont le corps est des octets, envoyés tels quels : une liste de nombres entiers de 0 à 255 (`binary(req.bytes() \"image/png\")`), un fichier de `req.multipart()` (`binary(file file.content_type)`), ou le texte en Base64 que garde un champ `:binary` d'un modèle (`binary(photo.image \"image/png\")`). `application/octet-stream` quand le type n'est pas donné. Pour un fichier du disque, `send_file`."
         ),
         host!("no_content", "no_content()", 0, 0, no_content, "An empty response (204).", "Une réponse vide (204)."),
         host!(

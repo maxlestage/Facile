@@ -256,6 +256,34 @@ starting, and the files of a new one.
   names of Paquets in Facile, then the differences that remain, one line
   each.
 
+### Bodies
+
+- **`req.bytes()`**: the body as it came, whatever it holds, as a list of
+  bytes (whole numbers from 0 to 255, what `bytes("text")` gives and
+  `ws.send_binary` takes); `req.body()` stays the text. **`binary(bytes
+  type)`** sends bytes back as they are: a list, a file of a form, or the
+  Base64 text a `:binary` field holds. They pass through the middlewares
+  unchanged.
+- **File uploads**: `req.multipart(options)` reads a form sent with
+  `enctype="multipart/form-data"`: `Ok({fields files})`, each file
+  `{name filename content_type size}` with `file.save("uploads/x.png")`,
+  `file.bytes()` and `file.body()`. `415` when the request is not such a
+  form, `400` when it cannot be read, `413` past a limit: `{max_file
+  max_files max_parts max_field}`, under the body limit. A `:binary` field
+  takes the file itself: `db.insert(photos {image: file})`.
+- **In tests**, `client.post(path {body: [137 80 78 71]})` sends bytes,
+  `{multipart: {title: "Hi" photo: {filename: "me.png" content_type:
+  "image/png" body: bytes}}}` a form with files, and `res.bytes()` is the
+  body of a response as it came.
+
+Changed:
+
+- `req.form()` reads the fields of a `multipart/form-data` form too (it gave
+  a record made of the raw body).
+- A response record written by hand whose `body` is a list of whole numbers
+  from 0 to 255 sends those bytes (it sent the list as text).
+- In tests, `{body: [1 2 3]}` sends three bytes (it sent the text `[1, 2, 3]`).
+
 ## 0.2.0 — 2026-11-29
 
 Facile now does what Paquets, the Rust framework of the same family, does:

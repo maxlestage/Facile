@@ -38,10 +38,35 @@ fn photo(req)
   end
 end
 
+## A file of a form kept in the database, then sent from it.
+photos = model("photos" {caption: field(:text) image: field(:binary)})
+
+fn store(req)
+  sent = req.multipart()?
+  row = db.insert(photos {caption: sent.fields.title image: sent.files[0]})?
+  {id: row.id}
+end
+
+fn shown(req)
+  row = db.find(photos parse_int(req.params.id)?)?
+  binary(row.image "image/png")
+end
+
+## The file of a form, sent back as it came.
+fn back(req)
+  sent = req.multipart()?
+  file = sent.files[0]
+  binary(file file.content_type)
+end
+
 ## A file sent by the application, through a middleware written in Rythme.
 fn stamp(req next) = next(req) |> with_header("x-seen" "yes")
 
 app("Bodies")
+  |> models([photos])
+  |> on_post("/photos" store)
+  |> on_get("/photos/:id" shown)
+  |> on_post("/back" back)
   |> on_post("/echo" echo)
   |> on_any("/sizes" sizes)
   |> on_post("/upload" upload)
@@ -129,12 +154,20 @@ fn what_reads_the_body_is_never_given_again_from_the_cache() {
 
 #[test]
 fn binary_wants_bytes() {
-    let app = "fn bad(req) = binary([1 2 300])\nfn worse(req) = binary(\"text\")\napp(\"B\") |> on_get(\"/bad\" bad) |> on_get(\"/worse\" worse)\n";
+    let app = r#"
+fn bad(req) = binary([1 2 300])
+fn worse(req) = binary("not Base64!")
+fn kind(req) = binary([1] 42)
+fn base64(req) = binary("aGVsbG8=" "text/plain")
+app("B") |> on_get("/bad" bad) |> on_get("/worse" worse) |> on_get("/kind" kind) |> on_get("/base64" base64)
+"#;
     with_app("bytes-bad", &[("app.ry", app)], |rt| {
-        for path in ["/bad", "/worse"] {
+        for path in ["/bad", "/worse", "/kind"] {
             let a = send(rt, "GET", path, &[], b"");
             assert_eq!(a.status, 500, "{path}");
         }
+        // A Base64 text, as a `:binary` field holds it.
+        assert_eq!(send(rt, "GET", "/base64", &[], b"").body, b"hello");
     });
 }
 
@@ -175,6 +208,23 @@ fn a_file_saved_then_sent_back() {
         // A form without a file.
         let empty = facile::multipart::write("xyz", &[("title", None, b"x")]);
         assert_eq!(send(rt, "POST", "/photo", &[("content-type", kind)], &empty).status, 422);
+    });
+}
+
+#[test]
+fn a_file_kept_in_the_database_and_sent_back() {
+    with_app("multipart-db", &[("app.ry", APP)], |rt| {
+        let kind = "multipart/form-data; boundary=xyz";
+        let a = send(rt, "POST", "/photos", &[("content-type", kind)], &form("xyz"));
+        assert_eq!(a.status, 200, "{}", a.text());
+        let id = json(&a)["id"].as_i64().unwrap();
+        let a = send(rt, "GET", &format!("/photos/{id}"), &[], b"");
+        assert_eq!((a.status, a.header("content-type")), (200, Some("image/png")));
+        assert_eq!(a.body, all_bytes());
+        // The file itself, sent back without a list of bytes on the way.
+        let a = send(rt, "POST", "/back", &[("content-type", kind)], &form("xyz"));
+        assert_eq!((a.status, a.header("content-type"), a.header("x-seen")), (200, Some("image/png"), Some("yes")));
+        assert_eq!(a.body, all_bytes());
     });
 }
 

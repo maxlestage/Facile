@@ -212,7 +212,7 @@ thread_local! {
 const UPLOADS_PER_REQUEST: u64 = 1 << 16;
 
 /// Whether a record is a file of `req.multipart()`.
-fn is_upload(r: &Record) -> bool {
+pub(crate) fn is_upload(r: &Record) -> bool {
     UPLOAD.with(|s| Rc::ptr_eq(s, r.shape())) || (r.get("upload").is_some() && r.get("filename").is_some())
 }
 
@@ -237,6 +237,12 @@ fn upload_content<R>(file: &Record, f: &str, span: Span, g: impl FnOnce(&[u8]) -
     });
     let Some((start, end)) = place else { return Err(gone()) };
     current(f, span, |r| r.body.get(start..end).map(g))?.ok_or_else(gone)
+}
+
+/// The bytes of a file of `req.multipart()`, while its request is answered
+/// (a `:binary` field takes the file itself).
+pub(crate) fn upload_bytes(file: &Record) -> Option<Vec<u8>> {
+    upload_content(file, "multipart", Span::default(), <[u8]>::to_vec).ok()
 }
 
 const MULTIPART_OPTIONS: [&str; 4] = ["max_file", "max_files", "max_parts", "max_field"];
@@ -466,8 +472,8 @@ pub static BODIES: &[Builtin] = &[
         1,
         2,
         multipart_of,
-        "A form sent with `enctype=\"multipart/form-data\"`: `Ok({fields files})`, where `fields` is a record of the fields that are not files and `files` the list of the files, each `{name filename content_type size}` (`name` is the field of the form, `filename` the name the browser gave, without any folder: never trust it as a path). `file.save(\"uploads/photo.png\")` writes a file, `file.bytes()` gives its bytes, `file.body()` its content as text. `Err({status error})` otherwise, which `?` answers: 415 when the request is not such a form, 400 when it cannot be read, 413 past a limit. Options, under the body limit: `{max_file: 5000000}` (the largest file, in bytes), `{max_files: 20}`, `{max_parts: 100}`, `{max_field: 1048576}` (the largest field that is not a file).",
-        "Un formulaire envoyé avec `enctype=\"multipart/form-data\"` : `Ok({fields files})`, où `fields` est un enregistrement des champs qui ne sont pas des fichiers et `files` la liste des fichiers, chacun `{name filename content_type size}` (`name` est le champ du formulaire, `filename` le nom donné par le navigateur, sans aucun dossier : ne vous y fiez jamais comme chemin). `file.save(\"uploads/photo.png\")` écrit un fichier, `file.bytes()` donne ses octets, `file.body()` son contenu en texte. `Err({status error})` sinon, que `?` répond : 415 quand la requête n'est pas un tel formulaire, 400 quand il est illisible, 413 au-delà d'une limite. Options, sous la limite de corps : `{max_file: 5000000}` (le plus gros fichier, en octets), `{max_files: 20}`, `{max_parts: 100}`, `{max_field: 1048576}` (le plus gros champ qui n'est pas un fichier)."
+        "A form sent with `enctype=\"multipart/form-data\"`: `Ok({fields files})`, where `fields` is a record of the fields that are not files and `files` the list of the files, each `{name filename content_type size}` (`name` is the field of the form, `filename` the name the browser gave, without any folder: never trust it as a path). `file.save(\"uploads/photo.png\")` writes a file, `file.bytes()` gives its bytes, `file.body()` its content as text; a `:binary` field of a model takes the file itself, and `binary(file file.content_type)` sends it back. `Err({status error})` otherwise, which `?` answers: 415 when the request is not such a form, 400 when it cannot be read, 413 past a limit. Options, under the body limit: `{max_file: 5000000}` (the largest file, in bytes), `{max_files: 20}`, `{max_parts: 100}`, `{max_field: 1048576}` (the largest field that is not a file).",
+        "Un formulaire envoyé avec `enctype=\"multipart/form-data\"` : `Ok({fields files})`, où `fields` est un enregistrement des champs qui ne sont pas des fichiers et `files` la liste des fichiers, chacun `{name filename content_type size}` (`name` est le champ du formulaire, `filename` le nom donné par le navigateur, sans aucun dossier : ne vous y fiez jamais comme chemin). `file.save(\"uploads/photo.png\")` écrit un fichier, `file.bytes()` donne ses octets, `file.body()` son contenu en texte ; un champ `:binary` d'un modèle prend le fichier lui-même, et `binary(file file.content_type)` le renvoie. `Err({status error})` sinon, que `?` répond : 415 quand la requête n'est pas un tel formulaire, 400 quand il est illisible, 413 au-delà d'une limite. Options, sous la limite de corps : `{max_file: 5000000}` (le plus gros fichier, en octets), `{max_files: 20}`, `{max_parts: 100}`, `{max_field: 1048576}` (le plus gros champ qui n'est pas un fichier)."
     ),
     host!(
         "save",

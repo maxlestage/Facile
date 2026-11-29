@@ -47,7 +47,7 @@ Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {time
 | `:time` | un texte `08:30:00` (`"08:30"` est accepté, et gardé avec ses secondes) |
 | `:json` | n'importe quelle valeur (liste, enregistrement...) |
 | `:uuid` | un texte `550e8400-e29b-41d4-a716-446655440000`, en minuscules ; **fait pour une nouvelle ligne qui n'en donne pas** |
-| `:binary` | des octets, en texte Base64 (`"aGVsbG8="`), dans les enregistrements et en JSON ; une liste d'octets (`bytes("hello")`) est acceptée à l'écriture |
+| `:binary` | des octets, en texte Base64 (`"aGVsbG8="`), dans les enregistrements et en JSON ; une liste d'octets (`bytes("hello")`, `req.bytes()`) et un fichier de `req.multipart()` sont acceptés à l'écriture ; `binary(ligne.image "image/png")` les renvoie |
 
 Un champ `:uuid` que vous ne donnez pas en reçoit un nouveau (version 4, aléatoire) : un jeton, un identifiant public. Donné à `None`, un champ facultatif reste vide et un champ `required` est fait ; `field(:uuid {default: None})` n'en fait jamais. `min` et `max` sur un champ `:binary` comptent ses octets. Les trois sont gardés en texte par chaque base, et comparés comme ils sont gardés : un UUID quelle que soit sa casse, une heure avec ou sans ses secondes.
 
