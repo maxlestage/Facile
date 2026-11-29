@@ -1,0 +1,70 @@
+# Marbles that fall on a wall of cubes, in 3D. The scene is data: the browser
+# draws it with WebGL 2 and moves the bodies; this component only says what
+# is there. A click on a body pushes it.
+
+type Message = Lacher | Vider | Pointeur(evenement)
+
+couleurs = ["#7c5cff" "#22d3ee" "#f472b6" "#fbbf24" "#34d399"]
+
+fn init(props) = {billes: [0 1 2] suivante: 3 textes: props}
+
+## At most twelve marbles: the oldest ones leave.
+fn lacher(etat) = {..etat billes: (etat.billes + [etat.suivante]).last(12) suivante: etat.suivante + 1}
+
+fn pousser(etat evenement) = match evenement.hit
+  Some(touche) -> if evenement.type == :down then with_effects(etat [push3d(touche.id [0 3 -4])]) else etat
+  None -> etat
+end
+
+fn update(etat message) = match message
+  Lacher -> lacher(etat)
+  Vider -> {..etat billes: []}
+  Pointeur(evenement) -> pousser(etat evenement)
+end
+
+sol = {
+  id: "sol"
+  geometry: {type: :box size: [9 0.4 9]}
+  position: [0 -0.2 0]
+  material: {color: "#1b1b2e" roughness: 0.9}
+  body: {type: :static}
+}
+
+fn cube(i) = {
+  id: "cube{i}"
+  geometry: {type: :box size: [0.6 0.6 0.6]}
+  position: [(i % 3 - 1) * 0.62 0.3 + (i // 3) * 0.6 0]
+  material: {color: "#e9e9f4" roughness: 0.6}
+  body: {mass: 0.4}
+}
+
+## Where a marble starts: always the same place for the same number.
+fn bille(n) = {
+  id: "bille{n}"
+  geometry: {type: :sphere radius: 0.3}
+  position: [(n * 37 % 9 - 4) * 0.22 2.8 + n % 3 * 0.6 (n * 53 % 7 - 3) * 0.12]
+  material: {color: couleurs[n % 5] roughness: 0.3 metalness: 0.1}
+  body: {mass: 1 restitution: 0.5}
+}
+
+fn view(etat) = div({class: "billes"} [
+  scene3d({
+    class: "billes-scene"
+    label: etat.textes.label
+    camera: {position: [0 3.2 7.5] look_at: [0 0.9 0] fov: 45}
+    controls: :orbit
+    lights: [
+      {type: :hemisphere sky: "#c8c8ff" ground: "#1b1b2e" intensity: 1.2}
+      {type: :directional position: [4 8 5] intensity: 3 shadow: true}
+    ]
+    meshes: [sol, ..(0..5).map(cube), ..etat.billes.map(bille)]
+    on_pointer: Pointeur
+  })
+  div({class: "actions"} [
+    button({class: "lancer" on_click: Lacher} etat.textes.lacher)
+    button({class: "exemple" on_click: Vider} etat.textes.vider)
+    span({class: "compte"} "{etat.billes.size} / 12")
+  ])
+])
+
+component = {name: "billes" init update view}

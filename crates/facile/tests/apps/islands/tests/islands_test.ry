@@ -1,0 +1,68 @@
+# The islands of the application, tested as what they are: functions.
+#   facile test crates/facile/tests/apps/islands
+
+use ../client/fall
+use ../client/tasks
+use ../client/basket
+
+test "the page of a scene comes with an empty canvas and announces the 3D module"
+  response = client.get("/fall")
+  assert_eq(response.status 200)
+  assert(response.body.contains("<canvas class=\"stage\"") "the canvas")
+  assert(response.body.contains("data-scene3d=\"\"></canvas>") "nothing is drawn on the server")
+  assert(response.body.contains("<link rel=\"modulepreload\" href=\"/_facile/scene.js\">") "the 3D module")
+  assert(not client.get("/cart").body.contains("scene.js") "only the pages that have a scene")
+end
+
+test "a frame tells the island where the ball is"
+  state = fall.component.init({})
+  told = fall.component.update(state fall.Frame({time: 0.5 dt: 0.016 bodies: {ball: {position: [0 1.25 0]}}}))
+  assert_eq(told.y 1.25)
+  assert_eq(told.frames 1)
+  assert_eq(fall.component.update(told fall.Paint).color "#2e86de")
+end
+
+test "the pointer and the collisions come as records"
+  state = fall.component.init({})
+  on_ball = fall.component.update(state fall.Pointer({type: :down x: 0 y: 0 hit: Some({id: "ball"})}))
+  assert_eq(on_ball.picked "ball")
+  assert_eq(fall.component.update(state fall.Pointer({type: :down x: 0 y: 0 hit: None})).picked "nothing")
+  assert_eq(fall.component.update(state fall.Pointer({type: :move x: 0 y: 0 hit: None})).picked "")
+  assert_eq(fall.component.update(state fall.Hit({type: :start a: "ball" b: "floor"})).hits 1)
+  assert_eq(fall.component.update(state fall.Hit({type: :end a: "ball" b: "floor"})).hits 0)
+end
+
+test "a push is an effect, like a request"
+  asked = fall.component.update(fall.component.init({}) fall.Push)
+  assert_eq(asked.effects.map { |e| e.effect }, [:push3d])
+  assert_eq(asked.effects[0].id "ball")
+  assert_eq(asked.effects[0].impulse [0 6 0])
+end
+
+test "the list asks for shared data, and a change says which data it makes stale"
+  first = tasks.component.init({})
+  assert_eq(first.effects[0].effect :query)
+  assert_eq(first.effects[0].key "tasks")
+  assert_eq(first.effects[0].url "/api/tasks")
+  typed = tasks.component.update(first.state tasks.Typed("Milk"))
+  sent = tasks.component.update(typed tasks.Add)
+  assert_eq(sent.state.draft "")
+  assert_eq(sent.effects[0].effect :mutate)
+  assert_eq(sent.effects[0].method "POST")
+  assert_eq(sent.effects[0].body {title: "Milk"})
+  assert_eq(sent.effects[0].invalidates, ["tasks"])
+  loaded = tasks.component.update(sent.state tasks.Loaded(Ok([{id: 1 title: "Milk"}])))
+  assert_eq(loaded.loads 1)
+  assert_eq(tasks.component.update(loaded tasks.Refresh).effects[0].keys ["tasks"])
+end
+
+test "the cart follows the value it saves"
+  first = basket.component.init({})
+  assert_eq(first.effects[0].effect :watch)
+  assert_eq(first.effects[0].key "cart")
+  filled = basket.component.update(first.state basket.Cart(Some(["apple 1"])))
+  saved = basket.component.update(filled basket.Add)
+  assert_eq(saved.effects[0].effect :save)
+  assert_eq(saved.effects[0].value ["apple 1" "apple 2"])
+  assert_eq(basket.component.update(filled basket.Cart(None)).items [])
+end

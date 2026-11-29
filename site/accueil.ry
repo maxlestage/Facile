@@ -6,6 +6,7 @@ use mise_en_page
 use performances
 use client/compteur
 use client/essai
+use client/billes
 
 ## The code shown in the window of the home page (read once, when the site starts).
 fn _fichier(chemin) = unwrap_or(read(chemin) "")
@@ -144,6 +145,12 @@ fn demos(t) = section({class: "section" id: "essayer"} [
         h3([t.demo_essai])
         p([t.demo_essai_texte])
         island(essai.component {code: essai.exemples[0][1]})
+      ])
+      div({class: "demo large" "data-reveal": 2} [
+        span({class: "live"} "WebGL 2")
+        h3([t.demo_billes])
+        markdown(t.demo_billes_texte)
+        island(billes.component t.demo_billes_props)
       ])
     ])
   ])

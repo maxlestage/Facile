@@ -1,4 +1,5 @@
-# A scene without physics, turned with the pointer.
+# A scene without physics, turned with the pointer; one of its meshes is
+# covered with an image.
 
 fn init(props) = {}
 
@@ -11,6 +12,7 @@ fn view(state) = scene3d({
   meshes: [
     {id: "box" geometry: {type: :box size: [1 1 1]} position: [2 0 0] material: {type: :basic color: "#e4572e"}}
     {id: "post" geometry: {type: :cylinder radius: 0.1 height: 2} material: {type: :basic color: "#2e86de"}}
+    {id: "sign" geometry: {type: :plane size: [1.5 1.5]} position: [-2 0 0] material: {type: :basic map: "/static/green.png" side: :double}}
   ]
 })
 

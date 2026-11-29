@@ -35,14 +35,14 @@ const look = (page) => page.evaluate(() => new Promise((done) => requestAnimatio
   const ctx = copy.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(gl, 0, 0);
   const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
-  const sums = { red: [0, 0, 0], blue: [0, 0, 0] };
+  const sums = { red: [0, 0, 0], blue: [0, 0, 0], green: [0, 0, 0] };
   const colors = new Set();
   for (let y = 0; y < copy.height; y++) {
     for (let x = 0; x < copy.width; x++) {
       const i = (y * copy.width + x) * 4;
       const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
       if ((x + y) % 7 === 0) colors.add((r >> 4) + "," + (g >> 4) + "," + (b >> 4));
-      const which = r > 120 && r > g * 1.6 && r > b * 1.6 ? "red" : b > 120 && b > r * 1.6 && b > g * 1.15 ? "blue" : null;
+      const which = r > 120 && r > g * 1.6 && r > b * 1.6 ? "red" : b > 120 && b > r * 1.6 && b > g * 1.15 ? "blue" : g > 120 && g > r * 2 && g > b * 2 ? "green" : null;
       if (!which) continue;
       sums[which][0] += x;
       sums[which][1] += y;
@@ -58,6 +58,7 @@ const look = (page) => page.evaluate(() => new Promise((done) => requestAnimatio
     colors: colors.size,
     red: middle(sums.red),
     blue: middle(sums.blue),
+    green: middle(sums.green),
     // From the pixels of the drawing to the pixels of the page.
     left: box.left,
     top: box.top,
@@ -151,6 +152,8 @@ out.modules = fall.asked.filter((p) => p.startsWith("/_facile/scene"));
 const orbit = await open("/orbit");
 await orbit.waitForSelector("canvas[data-scene3d=live]", { timeout: 30000 });
 await orbit.waitForTimeout(300);
+// The image of a material comes after the first frames: the mesh takes its color then.
+for (let i = 0; i < 40 && (await look(orbit)).green.n < 200; i++) await orbit.waitForTimeout(100);
 const before = await look(orbit);
 const box = await orbit.locator("canvas[data-scene3d]").boundingBox();
 await orbit.mouse.move(box.x + 60, box.y + 250);
@@ -159,7 +162,8 @@ await orbit.mouse.move(box.x + 180, box.y + 250, { steps: 8 });
 await orbit.mouse.up();
 await orbit.waitForTimeout(400);
 const after = await look(orbit);
-out.orbit = { size: [before.width, before.height], before: before.red, after: after.red, blue: after.blue.n };
+out.orbit = { size: [before.width, before.height], before: before.red, after: after.red, blue: after.blue.n, image: before.green.n };
+out.image_asked = orbit.asked.includes("/static/green.png");
 out.orbit_refused = await orbit.evaluate(() => window.refused);
 
 // ----- a page without a scene does not load the 3D module ------------------------
@@ -194,6 +198,8 @@ const ok =
   // Dragged to the right, the camera turns around the post: the box is seen elsewhere.
   out.orbit.before.n > 100 && out.orbit.after.n > 100 && out.orbit.blue > 20 &&
   Math.abs(out.orbit.after.x - out.orbit.before.x) > 15 &&
+  // The image of the sign was fetched and covers it.
+  out.image_asked && out.orbit.image > 200 &&
   !out.without_scene.some((p) => p.startsWith("/_facile/scene")) && out.without_scene.includes("/_facile/facile.wasm") &&
   out.errors.length === 0;
 if (!ok) process.exit(1);
