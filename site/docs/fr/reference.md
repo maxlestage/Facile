@@ -219,12 +219,15 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.insert_all(model records)` | Ajoute plusieurs lignes, toutes ou aucune : `Ok(enregistrements)` ou la première `Err`. |
 | `db.update(model id changes)` | Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422 ...})` (409 pour une valeur unique déjà prise). |
 | `db.save(model record)` | Insère un enregistrement sans id, met à jour un enregistrement qui en a un. |
+| `db.upsert(model record options)` | Insère l'enregistrement, ou change la ligne qui est déjà là : celle qui a son `id`, ou sa valeur d'un champ unique (`{on: :slug}`) ou de champs uniques ensemble (`{on: [:membre :equipe]}`). `Ok(enregistrement)` ou l'`Err` de `db.insert`. |
+| `db.increment(by)` | Dans les changements de `db.update` et `db.update_where` : ajoute un nombre (1 sans rien) à ce que contient le champ, en une seule étape de la base : `db.update_where(q {vues: db.increment(1)})`. Un champ vide compte pour 0. |
+| `db.decrement(by)` | `db.increment` de l'opposé : `db.update(comptes id {solde: db.decrement(50)})`. |
 | `db.update_where(query changes)` | Change toutes les lignes d'une requête : `Ok(nombre de lignes)`. |
 | `db.delete(model id)` | Supprime une ligne : si elle existait. Les lignes qui lui appartiennent suivent leur `on_delete` ; quand l'une d'elles la retient (`:restrict`), `Err({status: 409 error})` et rien n'est supprimé. |
 | `db.delete_where(query)` | Supprime les lignes d'une requête : combien (ou `Err({status: 409 error})`, et rien de supprimé, quand des lignes d'un autre modèle en retiennent une). |
 | `db.paginate(query page per_page)` | Une page de lignes : `{items page per_page total pages}` (20 par page sauf indication). |
 | `db.transaction(function)` | Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. Quand la base signale un conflit avec une autre transaction (un interblocage, un échec de sérialisation), la fonction est exécutée de nouveau, cinq fois en tout. |
-| `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`. |
+| `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` pour une instruction qui lit, `Ok(nombre de lignes changées)` pour une qui écrit, ou `Err(message)`. |
 | `db.validate(model record)` | Vérifie un enregistrement selon les règles des champs, sans l'écrire. |
 
 ## Nuage DB, migrations et données de départ

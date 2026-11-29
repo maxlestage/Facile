@@ -303,6 +303,62 @@ end
 # The columns are what the model says: `db.sql` reads them by their names.
 fn colonnes(req) = db.sql("SELECT fonction, e_mail, annee FROM adhesions ORDER BY id")
 
+# Writes: insert or change in one call, numbers added by the database itself.
+compteurs = model("compteurs" {
+  cle: field(:text {required: true unique: true})
+  vues: field(:int {default: 0})
+  note: :float
+  stock: :int
+})
+
+fn ecritures(req)
+  db.delete_where(compteurs)
+  # On a unique field: inserted the first time, changed the second.
+  a = ok(db.upsert(compteurs {cle: "accueil" vues: 1} {on: :cle}))
+  b = ok(db.upsert(compteurs {cle: "accueil" vues: 5} {on: :cle}))
+  assert_eq([a.id == b.id b.vues db.count(compteurs)] [true 5 1])
+  # On the id: the fields given change, the others stay.
+  c = ok(db.upsert(compteurs {id: a.id note: 1.5}))
+  assert_eq([c.cle c.vues c.note] ["accueil" 5 1.5])
+  # Without an id, a new row; with an id no row has, nothing (the database makes integer ids).
+  d = ok(db.upsert(compteurs {cle: "contact"}))
+  assert(d.id != a.id "a new row")
+  assert_eq(db.upsert(compteurs {id: 999999 cle: "nulle part"}) Err(:not_found))
+  assert_eq(db.count(compteurs) 2)
+  # The rules of the fields apply, to the field that finds the row too.
+  assert_eq(refused(db.upsert(compteurs {vues: 3} {on: :cle})).status 422)
+  assert_eq(refused(db.upsert(compteurs {cle: "accueil" vues: "beaucoup"} {on: :cle})).status 422)
+  # A group of fields that is unique together.
+  db.delete_where(adhesions)
+  m1 = ok(db.upsert(adhesions {equipe: "rouge" depuis: 2020 courriel: "a@exemple.fr"} {on: :courriel}))
+  m2 = ok(db.upsert(adhesions {equipe: "bleue" courriel: "a@exemple.fr"} {on: :courriel}))
+  assert_eq([m1.id == m2.id m2.equipe m2.depuis] [true "bleue" 2020])
+
+  # Numbers added by the database, on one row or on those of a query.
+  assert_eq(ok(db.update(compteurs a.id {vues: db.increment(2)})).vues 7)
+  e = ok(db.update(compteurs a.id {vues: db.decrement() note: db.increment(0.5) stock: 4}))
+  assert_eq([e.vues e.note e.stock] [6 2.0 4])
+  # An empty field counts as 0.
+  assert_eq(ok(db.update_where(compteurs {stock: db.increment(10)})) 2)
+  assert_eq(compteurs |> order_by(:id) |> db.all |> map(fn(x) = x.stock) [14 10])
+  assert_eq(ok(db.update_where(compteurs |> where(:cle "contact") {stock: db.decrement(3) vues: 9 note: db.increment(1)})) 1)
+  assert_eq(compteurs |> where(:cle "contact") |> db.first |> map(fn(f) = [f.stock f.vues f.note]) Some([7 9 1.0]))
+  assert_eq(db.update(compteurs 999999 {vues: db.increment(1)}) Err(:not_found))
+  # Not on a text, not in a new row, not on a unique field.
+  assert_eq(refused(db.update(compteurs a.id {cle: db.increment(1)})).status 422)
+  assert_eq(refused(db.update(compteurs a.id {vues: db.increment(0.5)})).status 422)
+  assert_eq(refused(db.insert(compteurs {cle: "x" vues: db.increment(1)})).status 422)
+  assert_eq(ok(db.update(compteurs a.id {vues: 0})).vues 0)
+  "ok"
+end
+
+# One more view of the home page: asked by several workers at once.
+fn compte(req) = db.update_where(compteurs |> where(:cle "accueil") {vues: db.increment(1)}) |> map(fn(n) = "{n}")
+fn vues(req) = compteurs |> where(:cle "accueil") |> db.first |> map(fn(c) = "{c.vues}")
+
+# A statement that writes says how many rows it changed.
+fn ecrit(req) = db.sql("UPDATE comptes SET solde = solde + 1 WHERE solde >= ?", [0])
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -349,11 +405,15 @@ fn refus(req) = match req.query.cas
 end
 
 app("ORM")
-  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions])
+  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs])
   |> on_get("/scenario" scenario)
   |> on_get("/references" references)
   |> on_get("/ensemble" ensemble)
   |> on_get("/colonnes" colonnes)
+  |> on_get("/ecritures" ecritures)
+  |> on_get("/compte" compte)
+  |> on_get("/vues" vues)
+  |> on_get("/ecrit" ecrit)
   |> on_get("/sql" brut)
   |> on_get("/croise" croise)
   |> on_get("/lent" lent)

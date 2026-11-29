@@ -62,7 +62,7 @@ fn scenario(url: &str) {
         let (status, body) = get(rt, "/scenario");
         assert_eq!((status, body.as_str()), (200, "ok"), "{body}");
         // What a database must do the same as the others, one part at a time.
-        for part in ["/references", "/ensemble"] {
+        for part in ["/references", "/ensemble", "/ecritures"] {
             let (status, body) = get(rt, part);
             assert_eq!((status, body.as_str()), (200, "ok"), "{part}: {body}");
         }
@@ -85,6 +85,45 @@ fn scenario(url: &str) {
         let (s, _) = get(rt, &format!("/api/taches/{id}"));
         assert_eq!(s, 404);
     });
+    counted(url);
+}
+
+/// Several workers add 1 to the same number at once: none is lost.
+fn counted(url: &str) {
+    const WORKERS: usize = 4;
+    const EACH: usize = 20;
+    let ready = std::sync::Arc::new(std::sync::Barrier::new(WORKERS));
+    let workers: Vec<_> = (0..WORKERS)
+        .map(|_| {
+            let (url, ready) = (url.to_string(), ready.clone());
+            std::thread::spawn(move || {
+                with_app(&url, move |rt| {
+                    ready.wait();
+                    for _ in 0..EACH {
+                        let (s, b) = get(rt, "/compte");
+                        assert_eq!((s, b.as_str()), (200, "1"), "one row, counted once more");
+                    }
+                })
+            })
+        })
+        .collect();
+    for w in workers {
+        w.join().unwrap();
+    }
+    with_app(url, |rt| assert_eq!(get(rt, "/vues").1, (WORKERS * EACH).to_string()));
+}
+
+/// `db.sql` says how many rows a statement that writes changed, and still gives the rows of one that reads.
+fn sql_counts(url: &str) {
+    with_app(url, |rt| {
+        assert_eq!(get(rt, "/depart").0, 200);
+        assert_eq!(get(rt, "/ecrit"), (200, "2".to_string()));
+        assert_eq!(get(rt, "/vite").0, 200);
+        assert_eq!(get(rt, "/ecrit"), (200, "2".to_string()));
+        assert_eq!(get(rt, "/soldes").1, "[2,2,-1]");
+        let (s, b) = get(rt, "/sql");
+        assert!(s == 200 && b.starts_with("[{\"n\":"), "{s} {b}");
+    });
 }
 
 #[test]
@@ -104,8 +143,9 @@ fn sqlite() {
         assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
         // A field kept under another name is a column of that name.
         let (s, b) = get(rt, "/colonnes");
-        assert_eq!((s, b.as_str()), (200, r#"[{"fonction":"membre","e_mail":"bob@exemple.fr","annee":2024}]"#));
+        assert_eq!((s, b.as_str()), (200, r#"[{"fonction":"membre","e_mail":"a@exemple.fr","annee":2020}]"#));
     });
+    sql_counts(&format!("sqlite://{}", file.display()));
     let _ = std::fs::remove_file(&file);
 }
 
@@ -131,6 +171,7 @@ fn nuage_in_a_folder() {
     });
     refusals(&url);
     never_kept(&url);
+    sql_counts(&url);
     health(&url, "nuage");
     // Two transactions on the same table: the one that ends second runs again.
     lost_race(&url);
@@ -157,6 +198,7 @@ fn nuage_on_a_server() {
     });
     refusals(&url);
     never_kept(&url);
+    sql_counts(&url);
     health(&url, "nuage");
     lost_race(&url);
     deadlock(&url);
@@ -546,6 +588,7 @@ fn postgres() {
     scenario(&url);
     scenario(&url);
     refusals(&url);
+    sql_counts(&url);
     deadlock(&url);
 }
 
@@ -563,6 +606,7 @@ fn mysql() {
         let (s, b) = get(rt, "/sql");
         assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
     });
+    sql_counts(&url);
     deadlock(&url);
 }
 

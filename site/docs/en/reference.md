@@ -219,12 +219,15 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.insert_all(model records)` | Adds several rows, all or none: `Ok(records)` or the first `Err`. |
 | `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})` (409 for a unique value already taken). |
 | `db.save(model record)` | Inserts a record without id, updates a record with one. |
+| `db.upsert(model record options)` | Inserts the record, or changes the row that is already there: the one with its `id`, or with its value of a unique field (`{on: :slug}`) or of fields unique together (`{on: [:user :team]}`). `Ok(record)` or the `Err` of `db.insert`. |
+| `db.increment(by)` | In the changes of `db.update` and `db.update_where`: adds a number (1 without one) to what the field holds, in one step of the database: `db.update_where(q {views: db.increment(1)})`. An empty field counts as 0. |
+| `db.decrement(by)` | `db.increment` of the opposite: `db.update(accounts id {balance: db.decrement(50)})`. |
 | `db.update_where(query changes)` | Changes every row of a query: `Ok(number of rows)`. |
 | `db.delete(model id)` | Deletes a row: whether it existed. The rows that belong to it follow their `on_delete`; when one of them holds it back (`:restrict`), `Err({status: 409 error})` and nothing is deleted. |
 | `db.delete_where(query)` | Deletes the rows of a query: how many (or `Err({status: 409 error})`, and nothing deleted, when rows of another model hold one back). |
 | `db.paginate(query page per_page)` | A page of rows: `{items page per_page total pages}` (20 per page unless given). |
 | `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all. |
-| `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` or `Err(message)`. |
+| `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` for a statement that reads, `Ok(number of rows changed)` for one that writes, or `Err(message)`. |
 | `db.validate(model record)` | Checks a record by the rules of the fields, without writing it. |
 
 ## Nuage DB, migrations and seeds

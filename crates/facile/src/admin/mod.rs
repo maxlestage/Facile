@@ -852,10 +852,10 @@ pub fn save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     }
     let again = |f: &Field| sent(f, &o.s.form);
     if !errors.is_empty() {
-        also(&mut errors, rule_errors(&m, &record, Some(id)));
+        also(&mut errors, rule_errors(&m, &record, Some(&Cell::Int(id))));
     }
     if errors.is_empty() {
-        match update_checked(&m, id, &record) {
+        match update_checked(&m, &Cell::Int(id), &record) {
             Ok(()) => return done(see_other(&format!("{}?notice=saved", o.panel.base(index)))),
             Err(Refused::Missing) => return Ok(o.not_found()),
             Err(refused) => {

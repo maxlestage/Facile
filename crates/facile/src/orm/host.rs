@@ -24,9 +24,9 @@ use rythme::source::Span;
 use rythme::symbol::Sym;
 use rythme::value::{List, Record, Shape, Value};
 
-use super::model::{model_named, model_of, valid_name, Field, Kind, Model, OnDelete, KINDS};
+use super::model::{model_named, model_of, valid_name, Field, Kind, Model, OnDelete, Through, KINDS};
 use super::query::{cell_of, Cond, Filter, Op, Query, OPERATORS};
-use super::{Cell, Refusal};
+use super::{Cell, Ran, Refusal};
 
 // ----- models -----------------------------------------------------------
 
@@ -641,14 +641,65 @@ pub fn rows(it: &mut Interp, qv: &Value, span: Span) -> Fallible<Vec<Value>> {
     Ok(values)
 }
 
-fn id_of(v: &Value) -> Option<i64> {
+/// The `id` a value names, for a model: the id itself (`7`, `"7"`, or a
+/// text for a model whose ids are texts), a row (its `id`), or `Some` of
+/// one. `None` when it cannot be an id of this model.
+pub(crate) fn key_of(m: &Model, v: &Value) -> Option<Cell> {
     match v {
-        Value::Int(n) => Some(*n),
-        Value::Record(r) => match r.get("id") {
-            Some(Value::Int(n)) => Some(*n),
-            _ => None,
-        },
-        Value::Variant(var) if variant_name(v).as_deref() == Some("Some") => id_of(&var.fields[0]),
+        Value::Record(r) => r.get("id").and_then(|id| key_of(m, id)),
+        Value::Variant(var) if variant_name(v).as_deref() == Some("Some") => key_of(m, &var.fields[0]),
+        Value::Int(n) => Some(match m.key {
+            Kind::Int => Cell::Int(*n),
+            Kind::Uuid => return None,
+            _ => Cell::Text(n.to_string()),
+        }),
+        Value::Text(t) => key_of_text(m, t),
+        Value::Symbol(s) => key_of_text(m, &s.name()),
+        _ => None,
+    }
+}
+
+/// The `id` a text names (in a path, a form): `None` when no row of the model can have it.
+pub(crate) fn key_of_text(m: &Model, t: &str) -> Option<Cell> {
+    match m.key {
+        Kind::Int => t.trim().parse().ok().map(Cell::Int),
+        Kind::Uuid => uuid_text(t.trim()).map(Cell::Text),
+        _ => (!t.is_empty()).then(|| Cell::Text(t.to_string())),
+    }
+}
+
+/// A UUID as it is kept: 36 characters, lowercase. `None` when the text is not one.
+pub(crate) fn uuid_text(t: &str) -> Option<String> {
+    let b = t.as_bytes();
+    let shaped = b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    shaped.then(|| t.to_ascii_lowercase())
+}
+
+/// A new UUID (version 4, random).
+pub(crate) fn new_uuid() -> String {
+    let mut b = [0u8; 16];
+    crate::secure::random(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// An id as the key of a map: rows are matched with the rows they refer to.
+#[derive(Hash, PartialEq, Eq, Clone)]
+enum Key {
+    Int(i64),
+    Text(String),
+}
+
+fn key(c: &Cell) -> Option<Key> {
+    match c {
+        Cell::Int(n) => Some(Key::Int(*n)),
+        Cell::Text(t) => Some(Key::Text(t.clone())),
         _ => None,
     }
 }
@@ -663,26 +714,59 @@ fn related(table: &str, span: Span) -> Fallible<Rc<Model>> {
     })
 }
 
+/// The rows of a model whose `column` is one of the values.
+fn rows_among(m: &Model, column: &str, values: Vec<Cell>, span: Span) -> Fallible<Vec<super::Row>> {
+    let q = Query { filters: vec![Filter::One(Cond::among(column, Op::In, values))], ..Query::default() };
+    super::select(m, &q).map_err(|e| error("include", e, span))
+}
+
+/// The two fields of the table between two models that have many of each
+/// other: the one that refers to `m`, and the one that refers to `other`.
+fn link_fields(m: &Model, other: &Model, between: &Model, t: &Through, span: Span) -> Fallible<(String, String)> {
+    let named = |given: &Option<String>, table: &str, not: Option<&str>| -> Fallible<String> {
+        let found = match given {
+            Some(f) => between.field(f).map(|f| f.name.clone()),
+            None => between
+                .fields
+                .iter()
+                .find(|f| f.refers.as_ref().is_some_and(|(to, _)| to == table) && Some(f.name.as_str()) != not)
+                .map(|f| f.name.clone()),
+        };
+        found.ok_or_else(|| {
+            error(
+                "include",
+                tr(
+                    &format!(
+                        "`{}` needs a field that refers to `{table}` (`belongs_to(\"{table}\")`), or name it: `has_many(\"{}\" {{through: \"{}\" from: :field to: :field}})`",
+                        between.table, other.table, between.table
+                    ),
+                    &format!(
+                        "`{}` a besoin d'un champ qui renvoie à `{table}` (`belongs_to(\"{table}\")`), ou nommez-le : `has_many(\"{}\" {{through: \"{}\" from: :champ to: :champ}})`",
+                        between.table, other.table, between.table
+                    ),
+                ),
+                span,
+            )
+        })
+    };
+    let from = named(&t.from, &m.table, None)?;
+    let to = named(&t.to, &other.table, Some(&from))?;
+    Ok((from, to))
+}
+
 /// Adds the relation `rel` to each row: the row it belongs to, or the rows it has.
 fn attach(it: &mut Interp, m: &Model, rel: &str, values: Vec<Value>, span: Span) -> Fallible<Vec<Value>> {
     if let Some(f) = m.fields.iter().find(|f| f.refers.as_ref().is_some_and(|(_, r)| r == rel)) {
         let (table, _) = f.refers.clone().unwrap_or_default();
         let other = related(&table, span)?;
-        let ids: Vec<Cell> = values.iter().filter_map(|v| field(v, &f.name).and_then(id_of)).map(Cell::Int).collect();
-        let q = Query { filters: vec![Filter::One(Cond::among("id", Op::In, ids))], ..Query::default() };
-        let found = super::select(&other, &q).map_err(|e| error("include", e, span))?;
+        let named = |v: &Value| field(v, &f.name).and_then(|x| key_of(&other, x));
+        let found = rows_among(&other, "id", values.iter().filter_map(named).collect(), span)?;
         let reader = RowReader::new(&other);
-        let by_id: HashMap<i64, Value> = found
-            .iter()
-            .filter_map(|r| match r.first() {
-                Some(Cell::Int(id)) => Some((*id, reader.value(it, r))),
-                _ => None,
-            })
-            .collect();
+        let by_id: HashMap<Key, Value> = found.iter().filter_map(|r| Some((key(r.first()?)?, reader.value(it, r)))).collect();
         return Ok(values
             .into_iter()
             .map(|v| {
-                let target = field(&v, &f.name).and_then(id_of).and_then(|id| by_id.get(&id).cloned());
+                let target = named(&v).and_then(|id| by_id.get(&key(&id)?).cloned());
                 let x = it.option(target);
                 match &v {
                     Value::Record(r) => util::with_field(r, rel, x),
@@ -691,41 +775,62 @@ fn attach(it: &mut Interp, m: &Model, rel: &str, values: Vec<Value>, span: Span)
             })
             .collect());
     }
-    if let Some(h) = m.has_many.iter().find(|h| h.name == rel) {
-        let other = related(&h.table, span)?;
-        if other.kind_of(&h.foreign).is_none() {
-            return Err(error(
-                "include",
-                tr(
-                    &format!("`{}` has no field `{}`", other.table, h.foreign),
-                    &format!("`{}` n'a pas de champ `{}`", other.table, h.foreign),
-                ),
-                span,
-            ));
-        }
-        let ids: Vec<Cell> = values.iter().filter_map(|v| field(v, "id").and_then(id_of)).map(Cell::Int).collect();
-        let q = Query { filters: vec![Filter::One(Cond::among(&h.foreign, Op::In, ids))], ..Query::default() };
-        let found = super::select(&other, &q).map_err(|e| error("include", e, span))?;
-        let fk = other.columns().iter().position(|c| *c == h.foreign).unwrap_or(0);
-        let mut groups: HashMap<i64, Vec<Value>> = HashMap::new();
-        let reader = RowReader::new(&other);
-        for r in &found {
-            if let Some(Cell::Int(p)) = r.get(fk) {
-                groups.entry(*p).or_default().push(reader.value(it, r));
+    let Some(h) = m.has_many.iter().find(|h| h.name == rel) else { return Ok(values) };
+    let other = related(&h.table, span)?;
+    let own = |v: &Value| field(v, "id").and_then(|x| key_of(m, x));
+    let ids: Vec<Cell> = values.iter().filter_map(own).collect();
+    let reader = RowReader::new(&other);
+    let mut groups: HashMap<Key, Vec<Value>> = HashMap::new();
+    match &h.through {
+        // Many to many: the rows of the table between the two, then the rows they name.
+        Some(t) => {
+            let between = related(&t.table, span)?;
+            let (from, to) = link_fields(m, &other, &between, t, span)?;
+            let (from_at, to_at) = (between.position(&from).unwrap_or(0), between.position(&to).unwrap_or(0));
+            let links = rows_among(&between, &from, ids, span)?;
+            let mut wanted: Vec<Cell> = Vec::new();
+            for l in &links {
+                if let Some(c) = l.get(to_at).filter(|c| !matches!(c, Cell::Null) && !wanted.contains(c)) {
+                    wanted.push(c.clone());
+                }
+            }
+            let found = rows_among(&other, "id", wanted, span)?;
+            let by_id: HashMap<Key, Value> = found.iter().filter_map(|r| Some((key(r.first()?)?, reader.value(it, r)))).collect();
+            for l in &links {
+                let (Some(owner), Some(target)) = (l.get(from_at).and_then(key), l.get(to_at).and_then(key)) else { continue };
+                if let Some(row) = by_id.get(&target) {
+                    groups.entry(owner).or_default().push(row.clone());
+                }
             }
         }
-        return Ok(values
-            .into_iter()
-            .map(|v| {
-                let kids = field(&v, "id").and_then(id_of).and_then(|id| groups.remove(&id)).unwrap_or_default();
-                match &v {
-                    Value::Record(r) => util::with_field(r, rel, Value::list(kids)),
-                    _ => v,
+        None => {
+            let Some(fk) = other.position(&h.foreign) else {
+                return Err(error(
+                    "include",
+                    tr(
+                        &format!("`{}` has no field `{}`", other.table, h.foreign),
+                        &format!("`{}` n'a pas de champ `{}`", other.table, h.foreign),
+                    ),
+                    span,
+                ));
+            };
+            for r in &rows_among(&other, &h.foreign, ids, span)? {
+                if let Some(owner) = r.get(fk).and_then(key) {
+                    groups.entry(owner).or_default().push(reader.value(it, r));
                 }
-            })
-            .collect());
+            }
+        }
     }
-    Ok(values)
+    Ok(values
+        .into_iter()
+        .map(|v| {
+            let kids = own(&v).and_then(|id| groups.remove(&key(&id)?)).unwrap_or_default();
+            match &v {
+                Value::Record(r) => util::with_field(r, rel, Value::list(kids)),
+                _ => v,
+            }
+        })
+        .collect())
 }
 
 // ----- validation -------------------------------------------------------
@@ -765,7 +870,7 @@ fn is_blank(v: &Value) -> bool {
 /// The messages of a record that does not follow the rules, by field.
 type Invalid = Vec<(String, String)>;
 
-fn prepare(m: &Model, input: &Record, partial: bool, current_id: Option<i64>) -> Result<(Vec<String>, Vec<Cell>), Invalid> {
+fn prepare(m: &Model, input: &Record, partial: bool, current_id: Option<&Cell>) -> Result<(Vec<String>, Vec<Cell>), Invalid> {
     let mut cols = Vec::new();
     let mut cells = Vec::new();
     let mut errors: Vec<(String, String)> = Vec::new();
@@ -844,11 +949,18 @@ fn check_value(f: &Field, v: &Value) -> Result<Cell, String> {
             &format!("doit être de sorte {} (reçu {})", f.kind.name(), util::short(v)),
         )
     };
+    if stepped(v).is_some() {
+        return Err(tr(
+            "`db.increment` and `db.decrement` are for `db.update` and `db.update_where`: a new row is given its value",
+            "`db.increment` et `db.decrement` sont pour `db.update` et `db.update_where` : une nouvelle ligne reçoit sa valeur",
+        ));
+    }
     let v = match v {
         Value::Variant(var) if variant_name(v).as_deref() == Some("Some") => var.fields[0].clone(),
-        Value::Record(_) if f.refers.is_some() => match id_of(v) {
-            Some(id) => Value::Int(id),
-            None => return Err(wrong()),
+        // A row given for a reference: its id.
+        Value::Record(r) if f.refers.is_some() => match r.get("id") {
+            Some(id) if !is_blank(id) => id.clone(),
+            _ => return Err(wrong()),
         },
         other => other.clone(),
     };
@@ -896,10 +1008,10 @@ fn check_value(f: &Field, v: &Value) -> Result<Cell, String> {
     Ok(cell)
 }
 
-fn unique_taken(m: &Model, f: &Field, c: &Cell, current: Option<i64>) -> bool {
+fn unique_taken(m: &Model, f: &Field, c: &Cell, current: Option<&Cell>) -> bool {
     let mut filters = vec![Filter::One(Cond::new(&f.name, Op::Eq, c.clone()))];
     if let Some(id) = current {
-        filters.push(Filter::One(Cond::new("id", Op::Ne, Cell::Int(id))));
+        filters.push(Filter::One(Cond::new("id", Op::Ne, id.clone())));
     }
     let q = Query { filters, ..Query::default() };
     matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
@@ -908,7 +1020,7 @@ fn unique_taken(m: &Model, f: &Field, c: &Cell, current: Option<i64>) -> bool {
 /// Whether another row already has the values this one gets for a group
 /// of fields that is unique together. The fields of the group that are not
 /// being written are read from the row; an empty one is never taken.
-fn group_taken(m: &Model, group: &[String], cols: &[String], cells: &[Cell], current: Option<i64>) -> bool {
+fn group_taken(m: &Model, group: &[String], cols: &[String], cells: &[Cell], current: Option<&Cell>) -> bool {
     let mut row: Option<Vec<Cell>> = None;
     let mut filters = Vec::with_capacity(group.len() + 1);
     for g in group {
@@ -931,7 +1043,7 @@ fn group_taken(m: &Model, group: &[String], cols: &[String], cells: &[Cell], cur
         filters.push(Filter::One(Cond::new(g, Op::Eq, value)));
     }
     if let Some(id) = current {
-        filters.push(Filter::One(Cond::new("id", Op::Ne, Cell::Int(id))));
+        filters.push(Filter::One(Cond::new("id", Op::Ne, id.clone())));
     }
     let q = Query { filters, ..Query::default() };
     matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
@@ -1003,8 +1115,8 @@ fn model_arg(a: &[Value], f: &str, span: Span) -> Fallible<Rc<Model>> {
     model_of(&a[0]).map_err(|e| error(f, e, span))
 }
 
-fn by_id(id: i64) -> Query {
-    Query::eq("id", Cell::Int(id))
+fn by_id(id: &Cell) -> Query {
+    Query::eq("id", id.clone())
 }
 
 fn db_all(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -1021,24 +1133,17 @@ fn db_first(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 
 fn db_find(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let q = query_arg(a, "db.find", span)?;
-    let id = match &a[1] {
-        Value::Int(n) => *n,
-        Value::Text(t) => match t.trim().parse() {
-            Ok(n) => n,
-            Err(_) => return Ok(it.none()),
-        },
-        other => match id_of(other) {
-            Some(n) => n,
-            None => {
-                return Err(error(
-                    "db.find",
-                    tr("an id is an Int (or a text of digits)", "un id est un Int (ou un texte de chiffres)"),
-                    span,
-                ))
-            }
-        },
+    let m = model_of(&a[0]).map_err(|e| error("db.find", e, span))?;
+    let id = match key_of(&m, &a[1]) {
+        Some(Cell::Int(n)) => Value::Int(n),
+        Some(c) => Value::text(&c.as_text()),
+        // A text no row can have for id (in a path, say): no row.
+        None if matches!(&a[1], Value::Text(_) | Value::Int(_)) => return Ok(it.none()),
+        None => {
+            return Err(error("db.find", tr("an id is an Int (or a text of digits)", "un id est un Int (ou un texte de chiffres)"), span))
+        }
     };
-    let cond = util::record(vec![("field", Value::text("id")), ("op", Value::text("=")), ("value", Value::Int(id))]);
+    let cond = util::record(vec![("field", Value::text("id")), ("op", Value::text("=")), ("value", id)]);
     let q = push(q, "wheres", cond);
     let Value::Record(qr) = &q else { unreachable!() };
     let q = util::with_field(qr, "limit", Value::Int(1));
@@ -1131,7 +1236,11 @@ fn db_insert(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 }
 
 fn insert_one(it: &mut Interp, m: &Model, input: &Record, span: Span) -> Fallible<Value> {
-    together(it, m, |it| match prepare(m, input, false, None) {
+    together(it, m, |it| insert_row(it, m, input)).map_err(|e| error("db.insert", e, span))
+}
+
+fn insert_row(it: &mut Interp, m: &Model, input: &Record) -> Value {
+    match prepare(m, input, false, None) {
         Err(errors) => invalid(it, errors),
         Ok((cols, cells)) => match super::insert(m, &cols, cells) {
             Ok(row) => {
@@ -1140,8 +1249,7 @@ fn insert_one(it: &mut Interp, m: &Model, input: &Record, span: Span) -> Fallibl
             }
             Err(e) => db_error(it, e),
         },
-    })
-    .map_err(|e| error("db.insert", e, span))
+    }
 }
 
 /// A write of Facile's own code (the admin panel), in one transaction
@@ -1181,13 +1289,13 @@ pub(crate) fn insert_checked(m: &Model, input: &Record) -> Result<super::Row, Re
 
 /// What the rules of the fields say of a record, without writing it: of
 /// a new row, or of changes to the row of an id.
-pub(crate) fn rule_errors(m: &Model, input: &Record, id: Option<i64>) -> Vec<(String, String)> {
+pub(crate) fn rule_errors(m: &Model, input: &Record, id: Option<&Cell>) -> Vec<(String, String)> {
     mark_impure();
     prepare(m, input, id.is_some(), id).err().unwrap_or_default()
 }
 
 /// What `db.update` does with the fields given for the row of an id.
-pub(crate) fn update_checked(m: &Model, id: i64, input: &Record) -> Result<(), Refused> {
+pub(crate) fn update_checked(m: &Model, id: &Cell, input: &Record) -> Result<(), Refused> {
     mark_impure();
     together_checked(m, || {
         let (cols, cells) = prepare(m, input, true, Some(id)).map_err(Refused::Invalid)?;
@@ -1227,24 +1335,36 @@ fn db_insert_all(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(it.ok(Value::list(out)))
 }
 
-fn id_arg(a: &[Value], i: usize, f: &str, span: Span) -> Fallible<i64> {
-    match a.get(i) {
-        Some(Value::Text(t)) => t.trim().parse().map_err(|_| error(f, tr("an id is a number", "un id est un nombre"), span)),
-        Some(v) => id_of(v).ok_or_else(|| {
-            error(f, tr("an id is an Int (or a record with an id)", "un id est un Int (ou un enregistrement avec un id)"), span)
-        }),
-        None => Err(error(f, "missing id", span)),
-    }
+fn id_arg(m: &Model, a: &[Value], i: usize, f: &str, span: Span) -> Fallible<Cell> {
+    let Some(v) = a.get(i) else { return Err(error(f, "missing id", span)) };
+    key_of(m, v).ok_or_else(|| {
+        let said = match m.key {
+            Kind::Int => tr("an id is an Int (or a record with an id)", "un id est un Int (ou un enregistrement avec un id)"),
+            Kind::Uuid => tr(
+                &format!("an id of `{}` is a UUID (or a record with an id)", m.table),
+                &format!("un id de `{}` est un UUID (ou un enregistrement avec un id)", m.table),
+            ),
+            _ => tr(
+                &format!("an id of `{}` is a text (or a record with an id)", m.table),
+                &format!("un id de `{}` est un texte (ou un enregistrement avec un id)", m.table),
+            ),
+        };
+        error(f, said, span)
+    })
 }
 
-fn update_one(it: &mut Interp, m: &Model, id: i64, input: &Record, partial: bool, span: Span) -> Fallible<Value> {
+fn update_one(it: &mut Interp, m: &Model, id: &Cell, input: &Record, partial: bool, span: Span) -> Fallible<Value> {
     together(it, m, |it| update_row(it, m, id, input, partial)).map_err(|e| error("db.update", e, span))
 }
 
-fn update_row(it: &mut Interp, m: &Model, id: i64, input: &Record, partial: bool) -> Value {
-    match prepare(m, input, partial, Some(id)) {
+fn update_row(it: &mut Interp, m: &Model, id: &Cell, input: &Record, partial: bool) -> Value {
+    let (input, adds) = match additions(m, input) {
+        Ok(split) => split,
+        Err(errors) => return invalid(it, errors),
+    };
+    match prepare(m, &input, partial, Some(id)) {
         Err(errors) => invalid(it, errors),
-        Ok((cols, cells)) => match super::update(m, &by_id(id), &cols, cells) {
+        Ok((cols, cells)) => match change(m, &by_id(id), &cols, cells, &adds) {
             Ok(0) => it.err(util::sym("not_found")),
             Ok(_) => match super::select(m, &by_id(id)) {
                 Ok(rows) => match rows.first() {
@@ -1261,12 +1381,221 @@ fn update_row(it: &mut Interp, m: &Model, id: i64, input: &Record, partial: bool
     }
 }
 
+/// Changes the rows of a query; with numbers to add, in one step of the database.
+fn change(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+    if adds.is_empty() {
+        super::update(m, q, cols, cells)
+    } else {
+        super::adjust(m, q, cols, cells, adds)
+    }
+}
+
+/// `db.increment(2)`: a number to add to what a field holds, when it is written.
+fn stepped(v: &Value) -> Option<&Value> {
+    match v {
+        Value::Record(r) if r.get("facile").and_then(name_of).as_deref() == Some("increment") => r.get("by"),
+        _ => None,
+    }
+}
+
+/// Takes the additions (`{views: db.increment(1)}`) out of the changes of
+/// rows: the other changes, and the number to add to each field.
+fn additions(m: &Model, input: &Record) -> Result<(Record, Vec<(String, Cell)>), Invalid> {
+    if !input.iter().any(|(_, v)| stepped(v).is_some()) {
+        return Ok((input.clone(), Vec::new()));
+    }
+    let mut rest = Record::new();
+    let mut adds = Vec::new();
+    let mut errors = Vec::new();
+    for (k, v) in input.iter() {
+        let Some(by) = stepped(v) else {
+            rest.set(k.clone(), v.clone());
+            continue;
+        };
+        let by = match (m.field(k).map(|f| f.kind), by) {
+            (Some(Kind::Int), Value::Int(n)) => Some(Cell::Int(*n)),
+            (Some(Kind::Float), Value::Int(n)) => Some(Cell::Float(*n as f64)),
+            (Some(Kind::Float), Value::Float(x)) => Some(Cell::Float(*x)),
+            _ => None,
+        };
+        let together = m.field(k).is_some_and(|f| f.unique) || m.uniques.iter().any(|g| g.iter().any(|c| **c == **k));
+        match by {
+            Some(_) if together => errors.push((
+                k.to_string(),
+                tr(
+                    "is unique: give it its new value, not a number to add",
+                    "est unique : donnez-lui sa nouvelle valeur, pas un nombre à ajouter",
+                ),
+            )),
+            Some(by) => adds.push((k.to_string(), by)),
+            None => errors.push((
+                k.to_string(),
+                tr(
+                    "`db.increment` and `db.decrement` add a number to an :int or :float field (a whole number for an :int)",
+                    "`db.increment` et `db.decrement` ajoutent un nombre à un champ :int ou :float (un nombre entier pour un :int)",
+                ),
+            )),
+        }
+    }
+    if errors.is_empty() {
+        Ok((rest, adds))
+    } else {
+        Err(errors)
+    }
+}
+
+/// `db.increment(n)`, `db.decrement(n)`: see [`additions`].
+fn step(a: &[Value], f: &str, sign: i64, span: Span) -> Fallible<Value> {
+    let by = match a.first() {
+        None => Value::Int(sign),
+        Some(Value::Int(n)) => Value::Int(sign * n),
+        Some(Value::Float(x)) => Value::Float(sign as f64 * x),
+        Some(_) => {
+            return Err(error(
+                f,
+                tr(&format!("give a number: `{f}(2)` (1 without one)"), &format!("donnez un nombre : `{f}(2)` (1 sans rien)")),
+                span,
+            ))
+        }
+    };
+    Ok(util::record(vec![("facile", util::sym("increment")), ("by", by)]))
+}
+
+fn db_increment(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    step(a, "db.increment", 1, span)
+}
+
+fn db_decrement(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    step(a, "db.decrement", -1, span)
+}
+
+/// The fields `db.upsert` finds the row by: `{on: :slug}`, `{on: [:user
+/// :team]}`, or `id` without the option. They must be unique: a unique
+/// field, a group that is unique together, or the id.
+fn upsert_on(m: &Model, options: Option<&Record>, span: Span) -> Fallible<Vec<String>> {
+    let Some(on) = options.and_then(|o| o.get("on")) else { return Ok(vec!["id".to_string()]) };
+    let listed: Vec<Value> = match on {
+        Value::List(l) => l.iter().cloned().collect(),
+        one => vec![one.clone()],
+    };
+    let mut names = Vec::new();
+    for v in &listed {
+        let n = name_of(v).unwrap_or_default();
+        // A field, or the relation of a `belongs_to`.
+        let found = m.fields.iter().find(|f| f.name == n || f.refers.as_ref().is_some_and(|(_, r)| *r == n)).map(|f| f.name.clone());
+        match found {
+            Some(name) => names.push(name),
+            None if n == "id" => names.push(n),
+            None => {
+                return Err(error(
+                    "db.upsert",
+                    tr(&format!("`{}` has no field `{n}`", m.table), &format!("`{}` n'a pas de champ `{n}`", m.table)),
+                    span,
+                ))
+            }
+        }
+    }
+    let same = |g: &Vec<String>| g.len() == names.len() && g.iter().all(|c| names.contains(c));
+    let unique = match names.as_slice() {
+        [one] => one == "id" || m.field(one).is_some_and(|f| f.unique),
+        _ => m.uniques.iter().any(same),
+    };
+    if !unique {
+        return Err(error(
+            "db.upsert",
+            tr(
+                &format!(
+                    "`on` names what tells one row from the others: `{}` must be `unique: true` (several fields: a group of the model's `unique` option)",
+                    names.join(", ")
+                ),
+                &format!(
+                    "`on` nomme ce qui distingue une ligne des autres : `{}` doit être `unique: true` (plusieurs champs : un groupe de l'option `unique` du modèle)",
+                    names.join(", ")
+                ),
+            ),
+            span,
+        ));
+    }
+    Ok(names)
+}
+
+/// `db.upsert(model record options)`: the row that has the record's `id`
+/// (or its value of the unique field named by `{on: :slug}`) gets the
+/// fields given; without such a row, the record is inserted.
+fn db_upsert(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    mark_impure();
+    let m = model_arg(a, "db.upsert", span)?;
+    let input = record_arg(a, 1, "db.upsert", span)?;
+    let options = match a.get(2) {
+        Some(Value::Record(o)) => Some(&**o),
+        Some(_) => {
+            return Err(error(
+                "db.upsert",
+                tr("the options are a record: `{on: :slug}`", "les options sont un enregistrement : `{on: :slug}`"),
+                span,
+            ))
+        }
+        None => None,
+    };
+    let on = upsert_on(&m, options, span)?;
+    let said = |e: String| error("db.upsert", e, span);
+    // The check and the write in one transaction; a row another request
+    // inserted in between is found by a second look.
+    super::transaction(|| {
+        let mut out = upsert_once(it, &m, input, &on);
+        if matches!(&out, Ok(v) if field(&util::payload(v), "status").is_some_and(|s| matches!(s, Value::Int(409)))) {
+            out = upsert_once(it, &m, input, &on);
+        }
+        let keep = matches!(&out, Ok(v) if variant_name(v).as_deref() != Some("Err"));
+        (out, keep)
+    })
+    .map_err(said)?
+    .map_err(said)
+}
+
+fn upsert_once(it: &mut Interp, m: &Model, input: &Record, on: &[String]) -> Result<Value, String> {
+    // The row to change, found by the values the record gives for `on`.
+    let mut filters = Vec::with_capacity(on.len());
+    for name in on {
+        let cell = if name == "id" {
+            match input.get("id").filter(|v| !is_blank(v)) {
+                Some(v) => match key_of(m, v) {
+                    Some(c) => c,
+                    None => return Ok(invalid(it, vec![("id".into(), tr("is not an id of this model", "n'est pas un id de ce modèle"))])),
+                },
+                // No id: a new row (its id is made by the database, or asked for by the rules).
+                None => return Ok(insert_row(it, m, input)),
+            }
+        } else {
+            let f = m.field(name).expect("a field of the model");
+            let relation = f.refers.as_ref().map(|(_, r)| r.as_str());
+            let given = input.get(name).or_else(|| relation.and_then(|r| input.get(r))).filter(|v| !is_blank(v));
+            match given.map(|v| check_value(f, v)) {
+                Some(Ok(c)) => c,
+                Some(Err(e)) => return Ok(invalid(it, vec![(name.clone(), e)])),
+                None => return Ok(invalid(it, vec![(name.clone(), tr("is required", "est obligatoire"))])),
+            }
+        };
+        filters.push(Filter::One(Cond::new(name, Op::Eq, cell)));
+    }
+    let q = Query { filters, limit: Some(1), ..Query::default() };
+    match super::select(m, &q)?.into_iter().next().and_then(|r| r.into_iter().next()) {
+        Some(id) => {
+            let rest = input.without("id").without("created_at").without("updated_at");
+            Ok(update_row(it, m, &id, &rest, true))
+        }
+        // An integer id is made by the database: a row cannot be inserted under one it is given.
+        None if on == ["id"] && m.key == Kind::Int => Ok(it.err(util::sym("not_found"))),
+        None => Ok(insert_row(it, m, input)),
+    }
+}
+
 fn db_update(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.update", span)?;
-    let id = id_arg(a, 1, "db.update", span)?;
+    let id = id_arg(&m, a, 1, "db.update", span)?;
     let input = record_arg(a, 2, "db.update", span)?;
-    update_one(it, &m, id, input, true, span)
+    update_one(it, &m, &id, input, true, span)
 }
 
 /// `db.save(taches tache)`: inserts a record without id, updates one with an id.
@@ -1274,11 +1603,11 @@ fn db_save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.save", span)?;
     let input = record_arg(a, 1, "db.save", span)?;
-    match input.get("id").and_then(id_of) {
+    match input.get("id").and_then(|id| key_of(&m, id)) {
         Some(id) => {
             let rest = input.without("id");
             let rest = rest.without("created_at").without("updated_at");
-            update_one(it, &m, id, &rest, true, span)
+            update_one(it, &m, &id, &rest, true, span)
         }
         None => insert_one(it, &m, input, span),
     }
@@ -1313,9 +1642,13 @@ fn db_update_where(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> 
             span,
         ));
     }
-    together(it, &m, |it| match prepare(&m, input, true, None) {
+    let (input, adds) = match additions(&m, input) {
+        Ok(split) => split,
+        Err(errors) => return Ok(invalid(it, errors)),
+    };
+    together(it, &m, |it| match prepare(&m, &input, true, None) {
         Err(errors) => invalid(it, errors),
-        Ok((cols, cells)) => match super::update(&m, &q, &cols, cells) {
+        Ok((cols, cells)) => match change(&m, &q, &cols, cells, &adds) {
             Ok(n) => it.ok(Value::Int(n)),
             Err(e) => db_error(it, e),
         },
@@ -1326,8 +1659,8 @@ fn db_update_where(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> 
 fn db_delete(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.delete", span)?;
-    let id = id_arg(a, 1, "db.delete", span)?;
-    match super::delete_checked(&m, &by_id(id)) {
+    let id = id_arg(&m, a, 1, "db.delete", span)?;
+    match super::delete_checked(&m, &by_id(&id)) {
         Ok(n) => Ok(Value::Bool(n > 0)),
         Err(Refusal::Restricted(why)) => Ok(restricted(it, why)),
         Err(Refusal::Database(e)) => Err(error("db.delete", e, span)),
@@ -1403,8 +1736,8 @@ fn db_sql(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         None => Vec::new(),
     };
     let text = if super::kind() == "postgres" { numbered(text) } else { text.to_string() };
-    match super::raw(&text, params) {
-        Ok((names, rows)) => {
+    match super::run(&text, params) {
+        Ok(Ran::Rows(names, rows)) => {
             let shape = Rc::new(Shape::new(names.iter().map(|n| Rc::from(n.as_str())).collect()));
             let out = rows
                 .iter()
@@ -1412,6 +1745,8 @@ fn db_sql(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
                 .collect();
             Ok(it.ok(Value::list(out)))
         }
+        // A statement that writes: how many rows it changed.
+        Ok(Ran::Changed(n)) => Ok(it.ok(Value::Int(n))),
         Err(e) => Ok(it.err(Value::text(&e))),
     }
 }
@@ -1440,7 +1775,8 @@ fn numbered(sql: &str) -> String {
 fn db_validate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let m = model_arg(a, "db.validate", span)?;
     let input = record_arg(a, 1, "db.validate", span)?;
-    Ok(match prepare(&m, input, false, input.get("id").and_then(id_of)) {
+    let id = input.get("id").and_then(|id| key_of(&m, id));
+    Ok(match prepare(&m, input, false, id.as_ref()) {
         Ok(_) => it.ok(a[1].clone()),
         Err(errors) => invalid(it, errors),
     })
@@ -1593,6 +1929,33 @@ pub static DB: &[Builtin] = &[
         "Insère un enregistrement sans id, met à jour un enregistrement qui en a un."
     ),
     host!(
+        "upsert",
+        "db.upsert(model record options)",
+        2,
+        3,
+        db_upsert,
+        "Inserts the record, or changes the row that is already there: the one with its `id`, or with its value of a unique field (`{on: :slug}`) or of fields unique together (`{on: [:user :team]}`). `Ok(record)` or the `Err` of `db.insert`.",
+        "Insère l'enregistrement, ou change la ligne qui est déjà là : celle qui a son `id`, ou sa valeur d'un champ unique (`{on: :slug}`) ou de champs uniques ensemble (`{on: [:membre :equipe]}`). `Ok(enregistrement)` ou l'`Err` de `db.insert`."
+    ),
+    host!(
+        "increment",
+        "db.increment(by)",
+        0,
+        1,
+        db_increment,
+        "In the changes of `db.update` and `db.update_where`: adds a number (1 without one) to what the field holds, in one step of the database: `db.update_where(q {views: db.increment(1)})`. An empty field counts as 0.",
+        "Dans les changements de `db.update` et `db.update_where` : ajoute un nombre (1 sans rien) à ce que contient le champ, en une seule étape de la base : `db.update_where(q {vues: db.increment(1)})`. Un champ vide compte pour 0."
+    ),
+    host!(
+        "decrement",
+        "db.decrement(by)",
+        0,
+        1,
+        db_decrement,
+        "`db.increment` of the opposite: `db.update(accounts id {balance: db.decrement(50)})`.",
+        "`db.increment` de l'opposé : `db.update(comptes id {solde: db.decrement(50)})`."
+    ),
+    host!(
         "update_where",
         "db.update_where(query changes)",
         2,
@@ -1643,8 +2006,8 @@ pub static DB: &[Builtin] = &[
         1,
         2,
         db_sql,
-        "SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` or `Err(message)`.",
-        "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`."
+        "SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` for a statement that reads, `Ok(number of rows changed)` for one that writes, or `Err(message)`.",
+        "Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` pour une instruction qui lit, `Ok(nombre de lignes changées)` pour une qui écrit, ou `Err(message)`."
     ),
     host!(
         "validate",

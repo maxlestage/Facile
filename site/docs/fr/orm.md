@@ -190,6 +190,25 @@ db.validate(taches {titre: "x"})                        # vérifie sans écrire
 
 Chaque écriture est vérifiée par les règles des champs : un enregistrement qu'elles refusent donne `Err({status: 422 ...})`, un champ inconnu aussi ; une valeur `unique` qu'une autre ligne a déjà donne `Err({status: 409 ...})`, avec le champ dans `fields` tout de même.
 
+**Insérer ou changer : `db.upsert`.** La ligne qui est déjà là reçoit les champs donnés (les autres gardent leurs valeurs) ; sans elle, l'enregistrement est inséré. La ligne est trouvée par l'`id` de l'enregistrement, ou par ce que nomme `on` : un champ `unique`, ou des champs uniques ensemble.
+
+```rythme
+db.upsert(pages {slug: "accueil" titre: "Bienvenue"} {on: :slug})       # Ok(enregistrement), Err({status: 422 ...})
+db.upsert(adhesions {membre: ada equipe: rouge role: "chef"} {on: [:membre :equipe]})
+db.upsert(pays {id: "fr" nom: "France"})                                # sur l'id (un modèle avec `{id: :text}`)
+```
+
+La vérification et l'écriture se font dans une seule transaction. Nommer dans `on` un champ qui n'est pas unique arrête la requête, en disant quoi écrire. Un `id` entier est fait par la base : `db.upsert(taches {id: 99 ...})` change la ligne 99 ou donne `Err(:not_found)` ; sans `id`, il insère.
+
+**Des nombres ajoutés par la base : `db.increment`, `db.decrement`.** Dans les changements de `db.update` et `db.update_where`, ils ajoutent à ce que contient le champ au moment où la ligne est écrite, en une seule étape : deux requêtes qui comptent au même moment comptent toutes les deux.
+
+```rythme
+db.update_where(pages |> where(:slug "accueil") {vues: db.increment()})    # Ok(1) : une ligne, une vue de plus
+db.update(comptes 7 {solde: db.decrement(50) note: "loyer"})               # Ok(enregistrement), avec le nouveau solde
+```
+
+Ils sont pour les champs `:int` et `:float` (un nombre entier pour un `:int`) ; un champ vide compte pour 0. Les règles `min` et `max` ne sont pas demandées sur le résultat, et un champ `unique` prend une valeur, pas une addition.
+
 ## Transactions
 
 ```rythme
@@ -210,6 +229,8 @@ Tout ce que la fonction écrit est gardé, sauf si elle renvoie `Err(...)` ou s'
 db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? AND fait = ? GROUP BY statut" [3 false])
 # Ok([{statut: "ouverte", n: 4}, ...]) ou Err(message)
 ```
+
+Une instruction qui lit donne ses lignes ; une instruction qui écrit donne le nombre de lignes qu'elle a ajoutées, changées ou supprimées (`db.sql("UPDATE taches SET fait = ? WHERE priorite < ?", [true 2])` vaut `Ok(3)`), et une instruction avec `RETURNING` ses lignes.
 
 Les `?` sont des paramètres (Facile les écrit `$1`, `$2`... pour PostgreSQL). `db.sql` est fait pour les bases qui lisent du SQL (SQLite, PostgreSQL, MySQL, Nuage DB) ; avec les autres il donne `Err(message)`. Mettez une virgule entre le texte et la liste : une liste juste après un texte en prendrait un caractère.
 

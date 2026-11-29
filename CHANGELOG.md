@@ -17,6 +17,17 @@ The database: what the models and the queries of an application can now say.
 - **Added: fields unique, or indexed, together**: `model("memberships"
   {...} {unique: [[:user :team]] index: [[:team :role]]})`. A second row
   with the same pair gets a `409`; each field alone may repeat.
+- **Added: `db.upsert(model record {on: :slug})`** inserts the record, or
+  changes the row that is already there: the one with its `id`, with its
+  value of a unique field, or of fields unique together (`{on: [:user
+  :team]}`).
+- **Added: `db.increment(n)` and `db.decrement(n)`** in the changes of
+  `db.update` and `db.update_where`: the database adds to what the field
+  holds, in one step (`db.update_where(q {views: db.increment()})`); two
+  requests that count at once both count, on every database.
+- **Changed: `db.sql` gives the number of rows a statement that writes
+  changed** (`Ok(3)` for an `UPDATE`, where it gave `Ok([])`); a statement
+  that reads, or has `RETURNING`, still gives its rows.
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

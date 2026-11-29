@@ -190,6 +190,25 @@ db.validate(tasks {title: "x"})                         # checks without writing
 
 Every write is checked by the rules of the fields: a record they refuse gives `Err({status: 422 ...})`, an unknown field too; a `unique` value another row already has gives `Err({status: 409 ...})`, with the field in `fields` all the same.
 
+**Insert or change: `db.upsert`.** The row that is already there gets the fields given (the others keep their values); without one, the record is inserted. The row is found by the record's `id`, or by what `on` names: a `unique` field, or fields that are unique together.
+
+```rythme
+db.upsert(pages {slug: "home" title: "Welcome"} {on: :slug})           # Ok(record), Err({status: 422 ...})
+db.upsert(memberships {user: ada team: red role: "lead"} {on: [:user :team]})
+db.upsert(countries {id: "fr" name: "France"})                         # on the id (a model with `{id: :text}`)
+```
+
+The check and the write run in one transaction. Naming a field that is not unique in `on` stops the request, with what to write. An integer `id` is made by the database: `db.upsert(tasks {id: 99 ...})` changes the row 99 or gives `Err(:not_found)`; without an `id` it inserts.
+
+**Numbers added by the database: `db.increment`, `db.decrement`.** In the changes of `db.update` and `db.update_where`, they add to what the field holds when the row is written, in one step: two requests that count at the same moment both count.
+
+```rythme
+db.update_where(pages |> where(:slug "home") {views: db.increment()})      # Ok(1): one row, one more view
+db.update(accounts 7 {balance: db.decrement(50) note: "rent"})             # Ok(record), with the new balance
+```
+
+They are for `:int` and `:float` fields (a whole number for an `:int`); an empty field counts as 0. The rules `min` and `max` are not asked about the result, and a `unique` field takes a value, not an addition.
+
 ## Transactions
 
 ```rythme
@@ -210,6 +229,8 @@ Everything the function writes is kept, unless it returns `Err(...)` or stops on
 db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? AND done = ? GROUP BY status" [3 false])
 # Ok([{status: "open", n: 4}, ...]) or Err(message)
 ```
+
+A statement that reads gives its rows; a statement that writes gives the number of rows it added, changed or removed (`db.sql("UPDATE tasks SET done = ? WHERE priority < ?", [true 2])` is `Ok(3)`), and a statement with `RETURNING` its rows.
 
 The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the databases that read SQL (SQLite, PostgreSQL, MySQL, Nuage DB); with the others it gives `Err(message)`. Put a comma between the text and the list: a list right after a text would take a character out of it.
 
