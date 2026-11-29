@@ -64,16 +64,144 @@ fn theme_of(v: Option<&Value>) -> Theme {
 }
 
 /// What every page of the application gets, unless it says otherwise:
-/// the theme of `settings(app {theme: true})`, the tags of `pwa(app ...)`.
+/// the theme of `settings(app {theme: true})`, the tags of `pwa(app ...)`,
+/// and the SEO settings the application gives once (`title_template`,
+/// `base_url`, `locale`, `twitter`, `site_name`).
 #[derive(Default)]
 pub struct Defaults {
     theme: Theme,
     pwa: Option<Arc<crate::pwa::Head>>,
+    title_template: Option<String>,
+    base_url: Option<String>,
+    locale: Option<String>,
+    twitter: Option<String>,
+    site_name: Option<String>,
 }
 
 impl Defaults {
-    pub fn new(theme: Option<&Value>, pwa: Option<Arc<crate::pwa::Head>>) -> Defaults {
-        Defaults { theme: theme_of(theme), pwa }
+    /// From the settings of the application (`settings` checked them).
+    pub fn new(settings: Option<&Value>, pwa: Option<Arc<crate::pwa::Head>>) -> Defaults {
+        let text = |k: &str| settings.and_then(|s| opt_text(s, k));
+        Defaults {
+            theme: theme_of(settings.and_then(|s| field(s, "theme"))),
+            pwa,
+            title_template: text("title_template"),
+            base_url: text("base_url"),
+            locale: text("locale"),
+            twitter: text("twitter"),
+            site_name: text("site_name"),
+        }
+    }
+}
+
+/// The settings `page` knows: another one is a mistake, said with the nearest.
+pub const SETTINGS: &[&str] = &[
+    "title",
+    "description",
+    "lang",
+    "url",
+    "canonical",
+    "image",
+    "icon",
+    "css",
+    "js",
+    "style",
+    "head",
+    "json_ld",
+    "theme_color",
+    "alternates",
+    "noindex",
+    "nofollow",
+    "robots",
+    "status",
+    "theme",
+    "transitions",
+    "prefetch",
+    "prerender",
+    "pwa",
+    "base_css",
+    "manifest",
+    "preload",
+    "body_class",
+    "type",
+    "site_name",
+    "title_template",
+    "base_url",
+    "locale",
+    "twitter",
+];
+
+/// What the settings of a page must look like, said before it is written.
+fn check_settings(opts: &Value) -> Result<(), String> {
+    let Value::Record(r) = opts else { return Ok(()) };
+    for (k, v) in r.iter() {
+        let k: &str = k;
+        if !SETTINGS.contains(&k) {
+            let nearest = rythme::suggest::closest(k, SETTINGS.iter().copied());
+            return Err(match nearest {
+                Some(n) => tr(
+                    &format!("`{k}` is not a setting of `page`: did you mean `{n}`?"),
+                    &format!("`{k}` n'est pas un réglage de `page` : vouliez-vous dire `{n}` ?"),
+                ),
+                None => tr(
+                    &format!("`{k}` is not a setting of `page`, which takes {}", SETTINGS.join(", ")),
+                    &format!("`{k}` n'est pas un réglage de `page`, qui prend {}", SETTINGS.join(", ")),
+                ),
+            });
+        }
+        let given = !matches!(v, Value::Unit) && util::variant_name(v).as_deref() != Some("None");
+        match (k, v) {
+            (_, _) if !given => {}
+            ("title_template", Value::Text(t)) if t.contains("%s") => {}
+            ("title_template", Value::Bool(false)) => {}
+            ("title_template", _) => {
+                return Err(tr(
+                    "`title_template` is the title of every page, where `%s` is the page's: `{title_template: \"%s · Shop\"}` (`false`: the title alone)",
+                    "`title_template` est le titre de chaque page, où `%s` est celui de la page : `{title_template: \"%s · Boutique\"}` (`false` : le titre seul)",
+                ))
+            }
+            ("base_url", Value::Text(t)) if t.starts_with("https://") || t.starts_with("http://") => {}
+            ("base_url", _) => {
+                return Err(tr(
+                    "`base_url` is the address of the site, which makes the canonical URL, the image and the other languages absolute: `{base_url: \"https://shop.example.com\"}`",
+                    "`base_url` est l'adresse du site, qui rend absolues l'URL canonique, l'image et les autres langues : `{base_url: \"https://boutique.example.com\"}`",
+                ))
+            }
+            ("locale" | "twitter" | "site_name", Value::Text(_)) => {}
+            ("locale", _) => {
+                return Err(tr(
+                    "`locale` is the language and the country of the page, for Open Graph: `{locale: \"en_US\"}`",
+                    "`locale` est la langue et le pays de la page, pour Open Graph : `{locale: \"fr_FR\"}`",
+                ))
+            }
+            ("twitter", _) => {
+                return Err(tr(
+                    "`twitter` is the account of the site on X (Twitter): `{twitter: \"@shop\"}`",
+                    "`twitter` est le compte du site sur X (Twitter) : `{twitter: \"@boutique\"}`",
+                ))
+            }
+            ("style", Value::Text(css)) if !css.to_ascii_lowercase().contains("</style") => {}
+            ("style", Value::List(l))
+                if l.iter().all(|c| matches!(c, Value::Text(css) if !css.to_ascii_lowercase().contains("</style"))) => {}
+            ("style", _) => {
+                return Err(tr(
+                    "`style` is CSS written in the page, a text or a list of texts, without `</style`: `{style: \":root \\{ --accent: #e11d48 }\"}`",
+                    "`style` est du CSS écrit dans la page, un texte ou une liste de textes, sans `</style` : `{style: \":root \\{ --accent: #e11d48 }\"}`",
+                ))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `url` made absolute with the address of the site, when it is a path.
+fn absolute(base: Option<&str>, url: &str) -> String {
+    match base {
+        Some(base) if !url.contains("://") && !url.starts_with("//") && !url.starts_with("data:") => {
+            format!("{}/{}", base.trim_end_matches('/'), url.trim_start_matches('/'))
+        }
+        _ => url.to_string(),
     }
 }
 
@@ -182,6 +310,18 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     // What the page writes inline, for its policy.
     let (mut scripts, mut styles) = (String::new(), String::new());
     let title = opt_text(opts, "title").unwrap_or_else(|| "Facile".into());
+    // `title_template: "%s · Shop"`: the page's, or the application's (`false`: none).
+    let template = match given(opts, "title_template") {
+        Some(Value::Bool(false)) => None,
+        Some(v) => Some(v.display()),
+        None => defaults.title_template.clone(),
+    };
+    let full_title = match &template {
+        Some(t) if t.contains("%s") => t.replace("%s", &title),
+        _ => title.clone(),
+    };
+    let base_url = opt_text(opts, "base_url").or_else(|| defaults.base_url.clone());
+    let base = base_url.as_deref();
     let lang = opt_text(opts, "lang").unwrap_or_else(crate::runtime::default_lang);
     let mut body_html = String::new();
     view::render_into(body, &mut body_html);
@@ -195,7 +335,7 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
         h.push('"');
     }
     h.push_str(">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
-    h.push_str(&escaped(&title));
+    h.push_str(&escaped(&full_title));
     h.push_str("</title>\n");
     let meta = |h: &mut String, attr: &str, name: &str, content: &str| {
         h.push_str(&format!("<meta {attr}=\"{}\" content=\"{}\">\n", escaped(name), escaped(content)));
@@ -218,7 +358,7 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     if let Some(c) = opt_text(opts, "theme_color").or_else(|| pwa.map(|p| p.theme_color.clone())) {
         meta(&mut h, "name", "theme-color", &c);
     }
-    let url = opt_text(opts, "url").or_else(|| opt_text(opts, "canonical"));
+    let url = opt_text(opts, "url").or_else(|| opt_text(opts, "canonical")).map(|u| absolute(base, &u));
     if let Some(u) = &url {
         h.push_str(&format!("<link rel=\"canonical\" href=\"{}\">\n", escaped(u)));
     }
@@ -231,14 +371,21 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     if let Some(u) = &url {
         meta(&mut h, "property", "og:url", u);
     }
-    if let Some(s) = opt_text(opts, "site_name") {
+    if let Some(s) = opt_text(opts, "site_name").or_else(|| defaults.site_name.clone()) {
         meta(&mut h, "property", "og:site_name", &s);
     }
-    let image = opt_text(opts, "image");
+    if let Some(l) = opt_text(opts, "locale").or_else(|| defaults.locale.clone()) {
+        meta(&mut h, "property", "og:locale", &l);
+    }
+    let image = opt_text(opts, "image").map(|i| absolute(base, &i));
     if let Some(i) = &image {
         meta(&mut h, "property", "og:image", i);
     }
     meta(&mut h, "name", "twitter:card", if image.is_some() { "summary_large_image" } else { "summary" });
+    if let Some(t) = opt_text(opts, "twitter").or_else(|| defaults.twitter.clone()) {
+        let handle = if t.starts_with('@') { t } else { format!("@{t}") };
+        meta(&mut h, "name", "twitter:site", &handle);
+    }
     meta(&mut h, "name", "twitter:title", &title);
     if let Some(d) = &description {
         meta(&mut h, "name", "twitter:description", d);
@@ -249,7 +396,11 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     // Other languages of the page: `alternates: {en: "/en/", fr: "/"}`.
     if let Some(Value::Record(alts)) = field(opts, "alternates") {
         for (k, v) in alts.iter() {
-            h.push_str(&format!("<link rel=\"alternate\" hreflang=\"{}\" href=\"{}\">\n", escaped(k), escaped(&v.display())));
+            h.push_str(&format!(
+                "<link rel=\"alternate\" hreflang=\"{}\" href=\"{}\">\n",
+                escaped(k),
+                escaped(&absolute(base, &v.display()))
+            ));
         }
     }
     let icon = opt_text(opts, "icon").unwrap_or_else(|| "/_facile/icon.svg".into());
@@ -271,6 +422,14 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
     for css in list_texts(opts, "css") {
         h.push_str(&format!("<link rel=\"stylesheet\" href=\"{}\">\n", escaped(&css)));
     }
+    // CSS written in the page (`style: "..."`), allowed by its hash where the policy forbids inline styles.
+    for css in list_texts(opts, "style") {
+        h.push_str("<style>");
+        h.push_str(&css);
+        h.push_str("</style>\n");
+        styles.push(' ');
+        styles.push_str(&crate::csp::hash_source(&css));
+    }
     for p in list_texts(opts, "preload") {
         let kind = if p.ends_with(".woff2") {
             "font\" type=\"font/woff2\" crossorigin"
@@ -291,10 +450,14 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
         for x in extra.iter() {
             view::render_into(x, &mut h);
         }
-        // A script written in the head by the application (`raw("<script>...")`) is its own.
+        // A script or a style written in the head by the application (`raw("<script>...")`) is its own.
         for code in crate::csp::inline_scripts(&h[start..]) {
             scripts.push(' ');
             scripts.push_str(&crate::csp::hash_source(code));
+        }
+        for css in crate::csp::inline_styles(&h[start..]) {
+            styles.push(' ');
+            styles.push_str(&crate::csp::hash_source(css));
         }
     }
     if flag("transitions") {
@@ -378,6 +541,7 @@ fn page(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         Some(Value::Int(n)) => *n as u16,
         _ => 200,
     };
+    check_settings(&opts).map_err(|e| error("page", e, span))?;
     for k in ["prefetch", "prerender"] {
         moment(&opts, k).map_err(|e| error("page", e, span))?;
     }
@@ -463,8 +627,8 @@ fn meta_fn(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 
 pub static PAGE: &[Builtin] = &[
     host!("page", "page(settings content...)", 1, util::MANY, page,
-        "A whole HTML page. Settings: `{title description lang url image icon css: [...] js: [...] head: [...] json_ld theme_color alternates noindex status}`, the built-in theme (`theme: true`, `:light`, `:dark`), animated changes of page (`transitions: true`), the next pages loaded before the click (`prefetch` and `prerender`: `:hover`, `:press`, `:visible`).",
-        "Une page HTML entière. Réglages : `{title description lang url image icon css: [...] js: [...] head: [...] json_ld theme_color alternates noindex status}`, le thème intégré (`theme: true`, `:light`, `:dark`), les changements de page animés (`transitions: true`), les pages suivantes chargées avant le clic (`prefetch` et `prerender` : `:hover`, `:press`, `:visible`)."),
+        "A whole HTML page. Settings: `{title description lang url image icon css: [...] js: [...] style head: [...] json_ld theme_color alternates noindex nofollow robots status}`; for search engines and social networks, `type` (Open Graph's, `\"website\"` without it), `site_name`, `locale` (`\"en_US\"`), `twitter` (`\"@shop\"`), `title_template` (`\"%s · Shop\"`: the `<title>`, `%s` being the page's) and `base_url` (`\"https://shop.example.com\"`: the canonical URL, the image and the other languages made absolute), each also given once for every page by `settings(app {...})`; `style: \"...\"` is CSS written in the page, allowed by its hash; the built-in theme (`theme: true`, `:light`, `:dark`), animated changes of page (`transitions: true`), the next pages loaded before the click (`prefetch` and `prerender`: `:hover`, `:press`, `:visible`). Another setting is a mistake, said with the nearest one.",
+        "Une page HTML entière. Réglages : `{title description lang url image icon css: [...] js: [...] style head: [...] json_ld theme_color alternates noindex nofollow robots status}` ; pour les moteurs de recherche et les réseaux sociaux, `type` (celui d'Open Graph, `\"website\"` sans lui), `site_name`, `locale` (`\"fr_FR\"`), `twitter` (`\"@boutique\"`), `title_template` (`\"%s · Boutique\"` : le `<title>`, `%s` étant celui de la page) et `base_url` (`\"https://boutique.example.com\"` : l'URL canonique, l'image et les autres langues rendues absolues), chacun donné aussi une fois pour toutes les pages par `settings(app {...})` ; `style: \"...\"` est du CSS écrit dans la page, permis par son empreinte ; le thème intégré (`theme: true`, `:light`, `:dark`), les changements de page animés (`transitions: true`), les pages suivantes chargées avant le clic (`prefetch` et `prerender` : `:hover`, `:press`, `:visible`). Un autre réglage est une erreur, dite avec le plus proche."),
     host!("with_csp", "with_csp(response sources)", 2, 2, with_csp,
         "The response with sources added to its Content-Security-Policy, for itself only: `with_csp(res \"script-src https://cdn.example.com\")`.",
         "La réponse avec des sources ajoutées à sa Content-Security-Policy, pour elle seule : `with_csp(res \"script-src https://cdn.example.com\")`."),

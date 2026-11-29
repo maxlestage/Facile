@@ -224,6 +224,19 @@ starting, and the files of a new one.
   English, like the pages of the accounts: `settings(app {lang})`, then
   `--lang`, then `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`, then English.
   They were in French whatever the language.
+- **Pages: the rest of the SEO.** `page({... title_template: "%s · Shop"
+  base_url: "https://shop.example" locale: "en_US" twitter: "@shop"})`: the
+  `<title>` made from a template, the canonical URL, the image and the
+  addresses of `alternates` made absolute, `og:locale`, `twitter:site`.
+  Given to `settings(app {...})` with `site_name`, they are those of every
+  page. `type` and `site_name` are in the reference.
+- **`page({style: ":root \{ --accent: #e11d48 }"})`**: CSS written in the
+  page, allowed by its hash where the policy forbids inline styles (the
+  `<style>` of `head: [...]` too). The shield keeps `'unsafe-inline'` for
+  styles: the `style` attributes of views and islands need it.
+- **Changed: a setting `page` does not know is a mistake**, said with the
+  nearest one (`` `twiter` is not a setting of `page`: did you mean
+  `twitter`? ``). It used to be ignored without a word.
 - **`/files` matches `/files/*path`**, with an empty `path`, as `/files/`
   did.
 - **`facile new` deploys from GitHub, even from a phone.** Its

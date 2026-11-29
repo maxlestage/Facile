@@ -323,3 +323,134 @@ app("Headers")
         assert_eq!((policy(&a), a.header("x-app")), ("script-src 'self'", Some("1")));
     });
 }
+
+#[test]
+fn the_seo_of_a_page_and_of_every_page() {
+    let app = r#"fn article(req) = page({
+  title: "Our oak chair"
+  description: "Solid oak."
+  url: "/blog/oak-chair"
+  image: "/images/chair.jpg"
+  type: "article"
+  alternates: {en: "/blog/oak-chair" fr: "/fr/blog/chaise"}
+} [h1("Our oak chair")])
+
+fn own(req) = page({
+  title: "Elsewhere"
+  title_template: "%s | Other"
+  base_url: "https://other.example"
+  url: "https://cdn.example/x"
+  locale: "fr_FR"
+  twitter: "other"
+  site_name: "Other"
+  image: "img/x.png"
+} [h1("Elsewhere")])
+
+fn bare(req) = page({title: "Shop" title_template: false} [h1("Shop")])
+
+app("Shop")
+  |> on_get("/article" article)
+  |> on_get("/own" own)
+  |> on_get("/bare" bare)
+  |> settings({title_template: "%s · Shop" base_url: "https://shop.example/" locale: "en_US" twitter: "@shop" site_name: "Shop"})
+"#;
+    with_app("seo", &[("app.ry", app)], |rt| {
+        let a = get(rt, "/article");
+        for tag in [
+            "<title>Our oak chair · Shop</title>",
+            "<meta property=\"og:title\" content=\"Our oak chair\">",
+            "<meta property=\"og:type\" content=\"article\">",
+            "<link rel=\"canonical\" href=\"https://shop.example/blog/oak-chair\">",
+            "<meta property=\"og:url\" content=\"https://shop.example/blog/oak-chair\">",
+            "<meta property=\"og:site_name\" content=\"Shop\">",
+            "<meta property=\"og:locale\" content=\"en_US\">",
+            "<meta property=\"og:image\" content=\"https://shop.example/images/chair.jpg\">",
+            "<meta name=\"twitter:card\" content=\"summary_large_image\">",
+            "<meta name=\"twitter:site\" content=\"@shop\">",
+            "<meta name=\"twitter:image\" content=\"https://shop.example/images/chair.jpg\">",
+            "<link rel=\"alternate\" hreflang=\"fr\" href=\"https://shop.example/fr/blog/chaise\">",
+        ] {
+            assert!(a.body.contains(tag), "{tag} is missing:\n{}", a.body);
+        }
+        // A page says otherwise for itself; an address that is whole stays as it is.
+        let a = get(rt, "/own");
+        for tag in [
+            "<title>Elsewhere | Other</title>",
+            "<link rel=\"canonical\" href=\"https://cdn.example/x\">",
+            "<meta property=\"og:locale\" content=\"fr_FR\">",
+            "<meta name=\"twitter:site\" content=\"@other\">",
+            "<meta property=\"og:site_name\" content=\"Other\">",
+            "<meta property=\"og:image\" content=\"https://other.example/img/x.png\">",
+        ] {
+            assert!(a.body.contains(tag), "{tag} is missing:\n{}", a.body);
+        }
+        assert!(get(rt, "/bare").body.contains("<title>Shop</title>"));
+    });
+    // Without them, as before.
+    with_app(
+        "seo-none",
+        &[("app.ry", "app(\"Plain\") |> on_get(\"/\" fn(req) = page({title: \"Home\" url: \"/\"} [h1(\"Home\")]))\n")],
+        |rt| {
+            let a = get(rt, "/");
+            assert!(a.body.contains("<title>Home</title>") && a.body.contains("<link rel=\"canonical\" href=\"/\">"), "{}", a.body);
+            assert!(!a.body.contains("og:locale") && !a.body.contains("twitter:site") && !a.body.contains("og:site_name"));
+        },
+    );
+}
+
+#[test]
+fn css_written_in_the_page_is_allowed_by_its_hash() {
+    let app = r#"fn home(req) = page({title: "Home" style: ":root \{ --accent: #e11d48 }"} [h1("Home")])
+
+fn two(req) = page({title: "Two" style: ["a \{ color: red }" "b \{ color: blue }"] head: [raw("<style>p \{ margin: 0 }</style>")]} [h1("Two")])
+
+app("Styles")
+  |> on_get("/" home)
+  |> on_get("/two" two)
+  |> middleware(SECURITY)
+"#;
+    let browser = [("user-agent", "Mozilla/5.0"), ("accept", "text/html")];
+    with_app("style", &[("app.ry", &app.replace("SECURITY", "mw.shield()"))], move |rt| {
+        let a = send(rt, "GET", "/", &browser, "");
+        assert!(a.body.contains("<style>:root { --accent: #e11d48 }</style>\n"), "{}", a.body);
+        // The shield allows inline styles already: its policy is as it was.
+        assert!(sources(policy(&a), "style-src").contains(&"'unsafe-inline'"), "{}", policy(&a));
+    });
+    let strict = "mw.security_headers({csp: \"default-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'\"})";
+    with_app("style-strict", &[("app.ry", &app.replace("SECURITY", strict))], move |rt| {
+        // A policy without `'unsafe-inline'` gets the hash of each block the page writes.
+        let a = send(rt, "GET", "/two", &browser, "");
+        let styles = sources(policy(&a), "style-src");
+        for css in ["a { color: red }", "b { color: blue }", "p { margin: 0 }"] {
+            assert!(a.body.contains(&format!("<style>{css}</style>")), "{}", a.body);
+            assert!(styles.contains(&facile::csp::hash_source(css).as_str()), "{css}: {styles:?}");
+        }
+        assert_eq!(styles.len(), 4, "{styles:?}");
+        assert!(policy(&a).contains("style-src-attr 'unsafe-inline'"));
+    });
+}
+
+#[test]
+fn a_setting_page_does_not_know_is_a_mistake() {
+    let app = |settings: &str| {
+        format!("fn home(req) = page({{title: \"Home\" {settings}}} [h1(\"Home\")])\n\napp(\"Mistakes\") |> on_get(\"/\" home)\n")
+    };
+    for (name, settings, said) in [
+        ("styles", "styles: \"a \\{}\"", "`styles` is not a setting of `page`: did you mean `style`?"),
+        ("twiter", "twiter: \"@shop\"", "`twiter` is not a setting of `page`: did you mean `twitter`?"),
+        ("template", "title_templat: \"%s · Shop\"", "did you mean `title_template`?"),
+        ("unknown", "colour_of_the_sky: \"blue\"", "`colour_of_the_sky` is not a setting of `page`, which takes title, description"),
+        ("no-percent", "title_template: \"Shop\"", "`title_template` is the title of every page, where `%s` is the page's"),
+        ("base", "base_url: \"shop.example\"", "`base_url` is the address of the site"),
+        ("closing", "style: \"</style><script>\"", "without `</style`"),
+    ] {
+        with_app(&format!("mistake-{name}"), &[("app.ry", &app(settings))], move |rt| {
+            let a = get(rt, "/");
+            assert_eq!(a.status, 500, "{settings}");
+            assert!(a.body.contains(said), "{settings}: {}", a.body);
+        });
+    }
+    // In the settings of the application, at once.
+    let said = support::load_error("mistake-settings", &[("app.ry", "app(\"A\") |> settings({title_template: \"no title\"})\n")]);
+    assert!(said.contains("`title_template` is the title of every page"), "{said}");
+}

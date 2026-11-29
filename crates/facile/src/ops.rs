@@ -102,10 +102,7 @@ pub fn prepare(app: &Value) -> Result<Operations, String> {
         }
         served.docs = Some(docs);
     }
-    crate::host::page::set_defaults(crate::host::page::Defaults::new(
-        field(app, "settings").and_then(|s| field(s, "theme")),
-        served.pwa.as_ref().map(|p| p.head.clone()),
-    ));
+    crate::host::page::set_defaults(crate::host::page::Defaults::new(field(app, "settings"), served.pwa.as_ref().map(|p| p.head.clone())));
     SERVED.with(|s| *s.borrow_mut() = Rc::new(served));
     Ok(Operations { routes, metrics })
 }

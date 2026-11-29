@@ -42,6 +42,49 @@ fn home(req) = page({
 
 `page` writes the whole `<head>`: title, description, canonical URL, Open Graph, Twitter card, JSON-LD, `hreflang`, icon, stylesheets. It adds Facile's base stylesheet (`base_css: false` to do without) and the islands' script when the page holds some. Also useful: `icon: "/favicon.svg"` (Facile's without it), `noindex: true` and `nofollow: true` to keep a page out of search engines (or `robots: "..."` written by hand), `theme_color`, `manifest`, `head: [...]`, `body_class`, `status`.
 
+A setting `page` does not know stops the page with the nearest one: `` `twiter` is not a setting of `page`: did you mean `twitter`? `` (a mistake in a handler is said by the response, in development; in a page made when the application loads, by `facile check`).
+
+### Search engines and social networks
+
+```rythme
+fn article(req) = page({
+  title: "Our oak chair"
+  description: "Solid oak, made to last fifty years."
+  url: "/blog/oak-chair"
+  image: "/images/oak-chair.jpg"
+  type: "article"
+  alternates: {en: "/blog/oak-chair" fr: "/fr/blog/chaise-en-chene"}
+} [h1("Our oak chair")])
+
+app("Acme")
+  |> on_get("/blog/oak-chair" article)
+  |> settings({title_template: "%s · Acme" base_url: "https://acme.example" site_name: "Acme" locale: "en_US" twitter: "@acme"})
+```
+
+| Setting | Writes |
+|---|---|
+| `title` | `<title>`, `og:title`, `twitter:title` |
+| `description` | `<meta name="description">`, `og:description`, `twitter:description` |
+| `url` (or `canonical`) | `<link rel="canonical">`, `og:url` |
+| `image` | `og:image`, `twitter:image`, and a large Twitter card |
+| `type` | `og:type` (`"website"` without it; `"article"`, `"product"`...) |
+| `site_name` | `og:site_name` |
+| `locale` | `og:locale` (`"en_US"`, `"fr_FR"`) |
+| `twitter` | `twitter:site`: the account of the site (`"@acme"`; the `@` is added when missing) |
+| `title_template` | the `<title>`, with `%s` replaced by the page's title: `"%s · Acme"` gives `Our oak chair · Acme`; Open Graph and Twitter keep the title alone. `title_template: false` leaves one page without it |
+| `base_url` | the address of the site: the canonical URL, the image and the addresses of `alternates` that are paths become absolute (`https://acme.example/blog/oak-chair`); a whole address stays as it is |
+| `alternates`, `json_ld`, `noindex`, `nofollow`, `robots` | `hreflang`, structured data, `<meta name="robots">` |
+
+`title_template`, `base_url`, `site_name`, `locale` and `twitter` given to `settings(app {...})` are those of every page; a page that gives one says otherwise for itself. A wrong value (a template without `%s`, a `base_url` that is not an `http://` or `https://` address) is said when it is written.
+
+### CSS in the page: `style`
+
+```rythme
+fn home(req) = page({title: "Acme" theme: true style: ":root \{ --accent: #e11d48; --radius: 6px }"} [h1("Acme")])
+```
+
+`style:` (a text, or a list of texts) is written in a `<style>` of the head, after the stylesheets, for a few rules of one page; a site-wide stylesheet is better served as a file (`css: ["/static/site.css"]`), kept by browsers from one page to the next. In a text of Rythme a brace is written `\{`. The CSS cannot hold `</style`.
+
 ## The built-in theme
 
 ```rythme
@@ -166,6 +209,8 @@ With `mw.shield()` or `mw.security_headers()`, every response is sent with a Con
 | your islands' WebAssembly | inline event handlers such as `onclick="..."` |
 
 Even if an attacker managed to slip some HTML into a page, their script would not run. The other responses keep the policy written once for all of them, and a page that writes nothing inline costs nothing more.
+
+**Styles.** The policy of the shield allows inline styles (`style-src 'self' 'unsafe-inline'`): the `style` attributes a view writes (`div({style: {color: "red"}} ...)`), those the islands change, and the `<style>` of templates and of `raw` HTML work as they are. CSS cannot run code; what an attacker could slip in is escaped text. A stricter policy (`mw.shield({csp: "...; style-src 'self'; style-src-attr 'unsafe-inline'; ..."})`, as Paquets writes it) gets, in each page, the hash of every `<style>` `page` writes itself (`style:`, `transitions`, those of `head: [...]`); `<style>` written elsewhere is then blocked.
 
 A script of your own in the head of a page is allowed the same way (only yours: `raw` is never used for what a visitor wrote):
 

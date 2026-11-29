@@ -42,6 +42,49 @@ fn accueil(req) = page({
 
 `page` écrit tout le `<head>` : titre, description, URL canonique, Open Graph, carte Twitter, JSON-LD, `hreflang`, icône, feuilles de style. Elle ajoute la feuille de style de base de Facile (`base_css: false` pour s'en passer) et le script des îlots quand la page en contient. Réglages utiles aussi : `icon: "/favicon.svg"` (celle de Facile sans lui), `noindex: true` et `nofollow: true` pour tenir une page hors des moteurs de recherche (ou `robots: "..."` écrit à la main), `theme_color`, `manifest`, `head: [...]`, `body_class`, `status`.
 
+Un réglage que `page` ne connaît pas arrête la page avec le plus proche : `` `twiter` n'est pas un réglage de `page` : vouliez-vous dire `twitter` ? `` (une erreur dans un handler est dite par la réponse, en développement ; dans une page faite au chargement de l'application, par `facile check`).
+
+### Moteurs de recherche et réseaux sociaux
+
+```rythme
+fn article(req) = page({
+  title: "Notre chaise en chêne"
+  description: "En chêne massif, faite pour durer cinquante ans."
+  url: "/fr/blog/chaise-en-chene"
+  image: "/images/chaise.jpg"
+  type: "article"
+  alternates: {en: "/blog/oak-chair" fr: "/fr/blog/chaise-en-chene"}
+} [h1("Notre chaise en chêne")])
+
+app("Acme")
+  |> on_get("/fr/blog/chaise-en-chene" article)
+  |> settings({title_template: "%s · Acme" base_url: "https://acme.example" site_name: "Acme" locale: "fr_FR" twitter: "@acme"})
+```
+
+| Réglage | Écrit |
+|---|---|
+| `title` | `<title>`, `og:title`, `twitter:title` |
+| `description` | `<meta name="description">`, `og:description`, `twitter:description` |
+| `url` (ou `canonical`) | `<link rel="canonical">`, `og:url` |
+| `image` | `og:image`, `twitter:image`, et une grande carte Twitter |
+| `type` | `og:type` (`"website"` sans lui ; `"article"`, `"product"`...) |
+| `site_name` | `og:site_name` |
+| `locale` | `og:locale` (`"fr_FR"`, `"en_US"`) |
+| `twitter` | `twitter:site` : le compte du site (`"@acme"` ; le `@` est ajouté s'il manque) |
+| `title_template` | le `<title>`, avec `%s` remplacé par le titre de la page : `"%s · Acme"` donne `Notre chaise en chêne · Acme` ; Open Graph et Twitter gardent le titre seul. `title_template: false` laisse une page sans lui |
+| `base_url` | l'adresse du site : l'URL canonique, l'image et les adresses d'`alternates` qui sont des chemins deviennent absolues (`https://acme.example/fr/blog/chaise-en-chene`) ; une adresse entière reste telle quelle |
+| `alternates`, `json_ld`, `noindex`, `nofollow`, `robots` | `hreflang`, données structurées, `<meta name="robots">` |
+
+`title_template`, `base_url`, `site_name`, `locale` et `twitter` donnés à `settings(app {...})` sont ceux de chaque page ; une page qui en donne un dit autre chose pour elle-même. Une valeur fausse (un modèle sans `%s`, un `base_url` qui n'est pas une adresse `http://` ou `https://`) est dite quand elle est écrite.
+
+### Du CSS dans la page : `style`
+
+```rythme
+fn accueil(req) = page({title: "Acme" theme: true style: ":root \{ --accent: #e11d48; --radius: 6px }"} [h1("Acme")])
+```
+
+`style:` (un texte, ou une liste de textes) est écrit dans un `<style>` de l'en-tête, après les feuilles de style, pour quelques règles d'une page ; une feuille de style pour tout le site est mieux servie en fichier (`css: ["/static/site.css"]`), gardée par les navigateurs d'une page à l'autre. Dans un texte de Rythme une accolade s'écrit `\{`. Le CSS ne peut pas contenir `</style`.
+
 ## Le thème intégré
 
 ```rythme
@@ -166,6 +209,8 @@ Avec `mw.shield()` ou `mw.security_headers()`, chaque réponse part avec une Con
 | le WebAssembly de vos îlots | les gestionnaires d'événements en ligne comme `onclick="..."` |
 
 Même si un attaquant parvenait à glisser du HTML dans une page, son script ne s'exécuterait pas. Les autres réponses gardent la politique écrite une fois pour toutes, et une page qui n'écrit rien en ligne ne coûte rien de plus.
+
+**Les styles.** La politique du bouclier permet les styles en ligne (`style-src 'self' 'unsafe-inline'`) : les attributs `style` qu'écrit une vue (`div({style: {color: "red"}} ...)`), ceux que changent les îlots, et les `<style>` des modèles et du HTML `raw` marchent tels quels. Le CSS ne peut pas exécuter de code ; ce qu'un attaquant pourrait glisser est du texte échappé. Une politique plus stricte (`mw.shield({csp: "...; style-src 'self'; style-src-attr 'unsafe-inline'; ..."})`, comme l'écrit Paquets) reçoit, dans chaque page, l'empreinte de chaque `<style>` que `page` écrit elle-même (`style:`, `transitions`, ceux de `head: [...]`) ; un `<style>` écrit ailleurs est alors bloqué.
 
 Un script à vous dans le head d'une page est autorisé de la même façon (seulement le vôtre : `raw` ne sert jamais à ce qu'un visiteur a écrit) :
 

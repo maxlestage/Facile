@@ -146,14 +146,14 @@ app("Shop")
 ```
 
 ```json
-{"error":{"status":404,"message":"not found"}}
+{"error":{"status":404,"message":"not_found"}}
 ```
 
 | It is called for | The message |
 |---|---|
 | a path without a route (`404`), a method the path does not take (`405`) | `not found`, `method not allowed` |
 | a body larger than the limit (`413`, over HTTP/1.1) | `the body of the request is too large` |
-| a handler that returns `None`, `Err(:forbidden)`, `Err("...")`, `Err({status: 409 error: "..."})` | `not found`, `forbidden`, the text, the `error` of the record |
+| a handler that returns `None`, `Err(:not_found)`, `Err("...")`, `Err({status: 409 error: "..."})` | `not found`, the name of the symbol (`not_found`), the text, the `error` of the record |
 | `problem(422 "the title is missing")`, the `400` of `req.json()?` | the text |
 | the errors of `resource` (`404`, `409`, `422`, a body that is not JSON, a wrong `?limit=`) | the `error` it would send |
 | a handler that fails (`500`) | Rythme's whole message: show it in development only |

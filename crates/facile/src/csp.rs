@@ -173,6 +173,25 @@ pub fn inline_scripts(html: &str) -> Vec<&str> {
     out
 }
 
+/// The CSS of each `<style>` written in `html` itself: what a policy that
+/// forbids inline styles must allow.
+pub fn inline_styles(html: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    if !html.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"<style")) {
+        return out;
+    }
+    let lower = html.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("<style") {
+        let open = at + found;
+        let Some(end_of_tag) = lower[open..].find('>').map(|i| open + i) else { break };
+        let Some(close) = lower[end_of_tag..].find("</style").map(|i| end_of_tag + i) else { break };
+        out.push(&html[end_of_tag + 1..close]);
+        at = close + "</style".len();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +256,7 @@ mod tests {
 <script type=\"application/ld+json\">{}</script><script type=\"speculationrules\">{\"prefetch\":[]}</script>";
         assert_eq!(inline_scripts(html), vec!["let a = 1", "import '/b.js'", "{\"prefetch\":[]}"]);
         assert!(inline_scripts("<p>no script</p><script").is_empty());
+        assert_eq!(inline_styles("<style>a{}</style><link rel=\"stylesheet\"><STYLE media=\"print\">b{}</STYLE>"), vec!["a{}", "b{}"]);
+        assert!(inline_styles("<p style=\"color:red\">no block</p>").is_empty());
     }
 }
