@@ -335,7 +335,26 @@ fn not_found(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     hook("not_found", "not_found", a, span)
 }
 
+/// How many arguments a function written in Rythme takes (`None` for the others).
+pub fn arity(f: &Value) -> Option<usize> {
+    match f {
+        Value::Func(c) => Some(c.def.arity),
+        _ => None,
+    }
+}
+
 fn on_error(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let h = func_arg(a, 1, "on_error", span)?;
+    if arity(h).is_some_and(|n| n != 2 && n != 3) {
+        return Err(error(
+            "on_error",
+            tr(
+                "the handler of errors is `fn(req status message)` (every error response: 404, 405, 413, `Err(...)`, `problem(...)`, a handler that fails) or `fn(req message)` (a handler that fails)",
+                "le handler des erreurs est `fn(req status message)` (toutes les réponses d'erreur : 404, 405, 413, `Err(...)`, `problem(...)`, un handler qui échoue) ou `fn(req message)` (un handler qui échoue)",
+            ),
+            span,
+        ));
+    }
     hook("on_error", "on_error", a, span)
 }
 
@@ -555,8 +574,8 @@ pub static APP: &[Builtin] = &[
     host!("not_found", "not_found(app handler)", 2, 2, not_found,
         "The handler for paths without a route (a 404 page).", "Le handler des chemins sans route (une page 404)."),
     host!("on_error", "on_error(app handler)", 2, 2, on_error,
-        "The handler called with the request and the error message when a handler fails.",
-        "Le handler appelé avec la requête et le message d'erreur quand un handler échoue."),
+        "One place for every error response: `on_error(app fn(req status message))` is called for the 404s and 405s of Facile, the 413 of a body too large, `None`, `Err(...)` and `problem(...)` (the 400 of `req.json()?` too), and a handler that fails (500), with the request, the status and the message; what it returns is sent (with that status when it says none), with the headers of the error (`Allow`...). Not for the refusals of `mw` (the shield has `error_format`) nor for the responses built by hand (`json(x 404)`). `fn(req message)` is only called when a handler fails, as before.",
+        "Un seul endroit pour toutes les réponses d'erreur : `on_error(app fn(req status message))` est appelé pour les 404 et 405 de Facile, le 413 d'un corps trop gros, `None`, `Err(...)` et `problem(...)` (le 400 de `req.json()?` aussi), et un handler qui échoue (500), avec la requête, le statut et le message ; ce qu'il renvoie est envoyé (avec ce statut quand il n'en dit pas), avec les en-têtes de l'erreur (`Allow`...). Pas pour les refus de `mw` (le bouclier a `error_format`) ni pour les réponses construites à la main (`json(x 404)`). `fn(req message)` n'est appelé que quand un handler échoue, comme avant."),
     host!("on_start", "on_start(app function)", 2, 2, on_start,
         "A function called once when the server starts (to fill a database, say). When it returns `Err(...)`, or fails, the server does not start, and says why.",
         "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). Quand elle renvoie `Err(...)`, ou échoue, le serveur ne démarre pas, et dit pourquoi."),

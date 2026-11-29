@@ -194,6 +194,15 @@ The database: what the models and the queries of an application can now say.
 What an application says when something goes wrong, what stops it from
 starting, and the files of a new one.
 
+- **`on_error(app fn(req status message))` sees every error response**: the
+  404 and 405 of Facile, the 413 of a body too large, `None`, `Err(...)`,
+  `problem(...)`, the 400 of `req.json()?`, the errors of `resource`, and a
+  handler that fails (500), with the request, the status and the message.
+  What it returns is sent (a `200` takes the status of the error), with the
+  headers of the error (`Allow`...): one place for an application's own error
+  format, or its error pages. `on_error(app fn(req message))` is still called
+  for the failures of handlers only, as before; another number of arguments
+  is refused when the application loads.
 - **Changed: two routes for one method and one path stop the loading.**
   `facile check`, `dev` and `serve` say `two routes answer GET /users/:name:
   one is written at app.ry:6, the other at app.ry:8` (the names of the

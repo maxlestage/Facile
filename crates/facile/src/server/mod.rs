@@ -44,6 +44,13 @@ pub trait Service {
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>);
     /// Called after each turn of the event loop (to write the logs, say).
     fn after_turn(&mut self) {}
+    /// The engine refuses a request by itself (`413`: its body is larger
+    /// than the limit): the service may write the whole answer at the end
+    /// of `out` (true), or leave it to the engine (false, the default).
+    /// `req` has its head, without its body.
+    fn refused(&mut self, _req: &Request, _status: u16, _out: &mut Vec<u8>) -> bool {
+        false
+    }
     /// The rooms of the service's WebSocket routes. A service without
     /// WebSocket has none (the default): the engine then never looks for an
     /// upgrade, and its connections only ever speak HTTP.
@@ -628,6 +635,21 @@ fn engine_response(status: u16, msg: &str, out: &mut Vec<u8>) {
     out.extend_from_slice(r.body.as_slice());
 }
 
+/// `413`: the body of the request is larger than the limit. The service
+/// may answer it (`on_error`); the connection is closed after the answer.
+fn too_large(conn: &mut Conn, req: &mut Request, http10: bool, service: &mut dyn Service) {
+    req.body.clear();
+    req.http10 = http10;
+    req.keep_alive = false;
+    req.secure = conn.tls.is_some();
+    req.peer = Some(conn.peer.ip());
+    if !service.refused(req, 413, &mut conn.wbuf) {
+        engine_response(413, "Content Too Large", &mut conn.wbuf);
+    }
+    conn.close_after_write = true;
+    conn.rlen = 0;
+}
+
 /// Answers what was read on a connection: the requests of HTTP/1.1, or the
 /// frames of HTTP/2 when the client chose it during the TLS handshake.
 #[inline]
@@ -744,9 +766,7 @@ fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dy
                     break;
                 }
                 Chunked::TooLarge => {
-                    engine_response(413, "Content Too Large", &mut conn.wbuf);
-                    conn.close_after_write = true;
-                    conn.rlen = 0;
+                    too_large(conn, req, http10, service);
                     return true;
                 }
                 Chunked::Bad => {
@@ -759,9 +779,7 @@ fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dy
         } else {
             let n = length.unwrap_or(0);
             if n > config.max_body {
-                engine_response(413, "Content Too Large", &mut conn.wbuf);
-                conn.close_after_write = true;
-                conn.rlen = 0;
+                too_large(conn, req, http10, service);
                 return true;
             }
             if buf.len() < head_len + n {

@@ -377,6 +377,9 @@ pub struct Runtime {
     events: Vec<crate::natives::Event>,
     not_found: Option<Value>,
     on_error: Option<Value>,
+    /// `on_error(app fn(req status message))`: it sees every error response,
+    /// marked by [`respond::ERROR_MARK`]. Decided when the application loads.
+    on_error_every: bool,
     cache: rustc_hash::FxHashMap<Box<[u8]>, Cached>,
     cache_enabled: bool,
     log: Vec<u8>,
@@ -426,6 +429,10 @@ struct Counted(Runtime);
 impl Service for Counted {
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
         self.0.handle_counted(req, out)
+    }
+
+    fn refused(&mut self, req: &Request, status: u16, out: &mut Vec<u8>) -> bool {
+        self.0.refused(req, status, out)
     }
 
     fn after_turn(&mut self) {
@@ -634,10 +641,14 @@ impl Runtime {
         }
         let callable = |k: &str| field(value, k).filter(|f| f.is_callable()).cloned();
         let migrations = crate::migrations::read(&migrations).map_err(LoadError)?;
+        let on_error_every = callable("on_error").as_ref().and_then(crate::host::app::arity) == Some(3);
+        // The worker that loads the application answers its requests: its errors are marked, or not.
+        respond::mark_errors(on_error_every);
         Ok(Runtime {
             name: field(value, "name").map(|n| n.display()).unwrap_or_default(),
             not_found: callable("not_found"),
             on_error: callable("on_error"),
+            on_error_every,
             on_start: list("on_start"),
             models: list("models"),
             migrations,
@@ -797,6 +808,8 @@ impl Runtime {
 
     /// Answers one request with an already parsed body (tests and tools).
     pub fn respond(&mut self, req: &Request) -> Vec<u8> {
+        // Several applications may answer on this thread (the tests).
+        respond::mark_errors(self.on_error_every);
         let mut out = Vec::new();
         if self.metrics.is_some() {
             self.handle_counted(req, &mut out);
@@ -1088,7 +1101,7 @@ impl Runtime {
         }
         let wants_html = req.header("accept").is_some_and(|a| a.contains("text/html"));
         let r = if wants_html {
-            Response::html(404, crate::assets::page_404(path))
+            respond::mark(Response::html(404, crate::assets::page_404(path)), &util::tr("not found", "introuvable"))
         } else {
             respond::error_response(404, "not found", "introuvable")
         };
@@ -1127,13 +1140,22 @@ impl Runtime {
         eprintln!("facile: {} {}:\n{message}", req.method(), req.target());
         if let Some(h) = self.on_error.clone() {
             let rv = request::request_value(req, req.path(), util::record(vec![]));
+            let mut args = vec![rv, Value::text(message)];
+            if self.on_error_every {
+                args.insert(1, Value::Int(500));
+            }
             let (it, ip) = (&mut self.driver.interp, self.ip);
-            if let Ok(v) = request::with_request(req, ip, || it.call(h, vec![rv, Value::text(message)], Span::default())) {
-                let mut r = respond::from_value(&v);
-                if r.status == 200 {
-                    r.status = 500;
+            match request::with_request(req, ip, || it.call(h, args, Span::default())) {
+                Ok(v) => {
+                    let mut r = respond::from_value(&v);
+                    // What it returns is the answer: not an error to give it again.
+                    respond::take_mark(&mut r);
+                    if r.status == 200 {
+                        r.status = 500;
+                    }
+                    return r;
                 }
-                return r;
+                Err(d) => eprintln!("facile: on_error:\n{}", d.render(false)),
             }
         }
         let wants_html = req.header("accept").is_some_and(|a| a.contains("text/html"));
@@ -1337,6 +1359,13 @@ impl Runtime {
     /// Writes the response of a handler (or of the application: 404, 405,
     /// an error), after the middlewares that look at responses saw it.
     fn answer(&mut self, req: &Request, resp: &Response, started: Option<Instant>, out: &mut Vec<u8>) {
+        let formatted;
+        let resp = if self.on_error_every && resp.headers.iter().any(|(k, _)| k == respond::ERROR_MARK) {
+            formatted = self.formatted(req, resp);
+            &formatted
+        } else {
+            resp
+        };
         if self.natives.after {
             self.natives.after(req, self.route, resp);
         }
@@ -1344,7 +1373,53 @@ impl Runtime {
     }
 }
 
+impl Runtime {
+    /// An error response as `on_error(app fn(req status message))` writes
+    /// it: what it returns (with the status of the error when it says
+    /// none), with the headers of the error it does not write itself
+    /// (`Allow`, `Retry-After`, those of the middlewares). When it fails,
+    /// the error as Facile writes it.
+    fn formatted(&mut self, req: &Request, resp: &Response) -> Response {
+        let mut original = Response { status: resp.status, headers: resp.headers.clone(), body: resp.body.clone() };
+        let message = respond::take_mark(&mut original).unwrap_or_default();
+        let Some(h) = self.on_error.clone() else { return original };
+        let rv = request::request_value(req, req.path(), util::record(vec![]));
+        let args = vec![rv, Value::Int(i64::from(original.status)), Value::text(&message)];
+        let (it, ip) = (&mut self.driver.interp, self.ip);
+        let mut r = match request::with_request(req, ip, || it.call(h, args, Span::default())) {
+            Ok(v) => respond::from_value(&v),
+            Err(d) => {
+                eprintln!("facile: on_error:\n{}", d.render(false));
+                return original;
+            }
+        };
+        respond::take_mark(&mut r);
+        if r.status == 200 {
+            r.status = original.status;
+        }
+        for (k, v) in original.headers {
+            if !matches!(&*k, "content-type" | "content-disposition" | "content-encoding") && r.header(&k).is_none() {
+                r.headers.push((k, v));
+            }
+        }
+        r
+    }
+}
+
 impl Service for Runtime {
+    fn refused(&mut self, req: &Request, status: u16, out: &mut Vec<u8>) -> bool {
+        if !self.on_error_every {
+            return false;
+        }
+        let r = match status {
+            413 => respond::error_response(413, "the body of the request is too large", "le corps de la requête est trop gros"),
+            _ => return false,
+        };
+        let started = self.clock();
+        self.answer(req, &r, started, out);
+        true
+    }
+
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
         let started = self.clock();
         let method = req.method();

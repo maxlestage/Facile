@@ -58,37 +58,22 @@ fn body_record(it: &mut Interp, req: &Value, span: Span) -> Fallible<Result<Reco
         match variant_name(&r).as_deref() {
             Some("Ok") => util::payload(&r),
             _ => {
-                return Ok(Err(respond::response_value(
+                return Ok(Err(respond::error_value(
                     400,
-                    vec![("content-type".into(), "application/json".into())],
-                    &facile_core::json::to_json_text(&util::record(vec![(
-                        "error",
-                        Value::text(&tr("the body must be a JSON object", "le corps doit être un objet JSON")),
-                    )])),
+                    &Value::text(&tr("the body must be a JSON object", "le corps doit être un objet JSON")),
                 )))
             }
         }
     };
     match parsed {
         Value::Record(r) => Ok(Ok((*r).clone())),
-        _ => Ok(Err(respond::response_value(
-            400,
-            vec![("content-type".into(), "application/json".into())],
-            &facile_core::json::to_json_text(&util::record(vec![(
-                "error",
-                Value::text(&tr("the body must be a JSON object", "le corps doit être un objet JSON")),
-            )])),
-        ))),
+        _ => Ok(Err(respond::error_value(400, &Value::text(&tr("the body must be a JSON object", "le corps doit être un objet JSON"))))),
     }
 }
 
 /// `400`: what the request asked cannot be read.
 fn bad_request(en: &str, fr: &str) -> Value {
-    respond::response_value(
-        400,
-        vec![("content-type".into(), "application/json".into())],
-        &facile_core::json::to_json_text(&util::record(vec![("error", Value::text(&tr(en, fr)))])),
-    )
+    respond::error_value(400, &Value::text(&tr(en, fr)))
 }
 
 /// `?limit=` or `?offset=`: a whole number, zero or more.
@@ -102,7 +87,7 @@ fn count_of(name: &str, text: &str) -> Result<i64, Value> {
 }
 
 fn not_found() -> Value {
-    respond::response_value(404, vec![("content-type".into(), "application/json".into())], "{\"error\":\"not found\"}")
+    respond::error_value(404, &Value::text("not found"))
 }
 
 fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {

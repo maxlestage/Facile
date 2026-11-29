@@ -44,6 +44,68 @@ pub fn cookies_are_strict() -> bool {
     STRICT_COOKIES.with(|c| c.get())
 }
 
+thread_local! {
+    /// Whether the responses made from errors say so (the application has
+    /// an `on_error` that sees every error): set for each request.
+    static MARK_ERRORS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The header in which a response made from an error carries its message,
+/// for `on_error(app fn(req status message))`. The server never sends it.
+pub const ERROR_MARK: &str = "x-facile-error";
+
+/// Says whether the responses made from errors are marked, for the
+/// application whose request is answered on this thread.
+pub fn mark_errors(on: bool) {
+    MARK_ERRORS.with(|m| m.set(on));
+}
+
+fn marking() -> bool {
+    MARK_ERRORS.with(|m| m.get())
+}
+
+/// `r` marked as made from an error with this message (on one line), when
+/// the application asks for it.
+pub fn mark(mut r: Response, message: &str) -> Response {
+    if marking() && r.status >= 400 {
+        let line: String = message.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        r.headers.push((HeaderText::Borrowed(ERROR_MARK), HeaderText::Owned(line)));
+    }
+    r
+}
+
+/// The message of an error value, as `on_error` gets it: a text as it is,
+/// the name of a symbol, the `error` (or `message`) of a record.
+pub fn error_message(e: &Value, status: u16) -> String {
+    match e {
+        Value::Text(t) => t.to_string(),
+        Value::Symbol(s) => s.name().to_string(),
+        Value::Record(r) => match r.get("error").or_else(|| r.get("message")) {
+            Some(m) => m.display(),
+            None => crate::http::reason(status).to_string(),
+        },
+        other => other.display(),
+    }
+}
+
+/// A JSON error response record (`{"error": ...}` or the record given),
+/// marked for `on_error`: what Facile answers by itself (a resource that
+/// does not exist, a body that cannot be read).
+pub fn error_value(status: u16, detail: &Value) -> Value {
+    let body = match detail {
+        Value::Record(_) => detail.clone(),
+        other => util::record(vec![("error", Value::text(&other.display()))]),
+    };
+    let r = mark(Response::new(status, JSON, to_json_text(&body)), &error_message(&body, status));
+    to_value(&r)
+}
+
+/// The error a response carries for `on_error`, taken out of it: its message.
+pub fn take_mark(r: &mut Response) -> Option<String> {
+    let i = r.headers.iter().position(|(k, _)| k == ERROR_MARK)?;
+    Some(r.headers.remove(i).1.to_string())
+}
+
 pub fn is_response(r: &Record) -> bool {
     r.get("status").is_some() && r.get("headers").is_some() && r.get("body").is_some()
 }
@@ -280,7 +342,11 @@ pub fn from_value(v: &Value) -> Response {
                     Value::Symbol(s) => to_json_text(&util::record(vec![("error", Value::text(&s.name()))])),
                     other => to_json_text(&util::record(vec![("error", Value::text(&other.display()))])),
                 };
-                Response::new(status, JSON, body)
+                let r = Response::new(status, JSON, body);
+                if marking() {
+                    return mark(r, &error_message(e, status));
+                }
+                r
             }
             _ => Response::new(200, JSON, to_json_text(v)),
         },
@@ -290,7 +356,8 @@ pub fn from_value(v: &Value) -> Response {
 
 pub fn error_response(status: u16, en: &str, fr: &str) -> Response {
     let msg = tr(en, fr);
-    Response::new(status, JSON, to_json_text(&util::record(vec![("error", Value::text(&msg))])))
+    let r = Response::new(status, JSON, to_json_text(&util::record(vec![("error", Value::text(&msg))])));
+    mark(r, &msg)
 }
 
 fn file_response(status: u16, mut headers: Vec<(HeaderText, HeaderText)>, path: &str) -> Response {
@@ -568,7 +635,11 @@ fn problem(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         Some(v) => util::record(vec![("error", Value::text(&v.display()))]),
         None => util::record(vec![("error", Value::text(crate::http::reason(code as u16)))]),
     };
-    Ok(response_value(code.clamp(100, 599) as u16, vec![("content-type".into(), JSON.into())], &to_json_text(&detail)))
+    let status = code.clamp(100, 599) as u16;
+    if marking() {
+        return Ok(error_value(status, &detail));
+    }
+    Ok(response_value(status, vec![("content-type".into(), JSON.into())], &to_json_text(&detail)))
 }
 
 /// The record of headers of a response, for tests (`res.headers`).

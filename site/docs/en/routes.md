@@ -130,6 +130,39 @@ app("Site")
 
 Without `not_found`, Facile answers a plain 404 page (or JSON when the client does not accept HTML). A method not planned on a known path gives `405` with the `Allow` header (and `OPTIONS` gives `204` with the same header). During development, a runtime error shows Rythme's whole message; in production, a short page.
 
+### One format for every error: `on_error`
+
+Errors are sent as `{"error": "message"}` by default. Given a function of **three** arguments, `on_error` replaces that format for the whole application: it gets the request, the status and the message of every error response, and what it returns is sent.
+
+```rythme
+fn errors(req status message) = match req.header("accept")
+  Some(accept) if accept.contains("text/html") -> page("Error {status}" h1("{status}") p(message) a({href: "/"} "Home"))
+  _ -> json({error: {status: status message: message}})
+end
+
+app("Shop")
+  |> on_get("/products/:id" fn(req) = Err(:not_found))
+  |> on_error(errors)
+```
+
+```json
+{"error":{"status":404,"message":"not found"}}
+```
+
+| It is called for | The message |
+|---|---|
+| a path without a route (`404`), a method the path does not take (`405`) | `not found`, `method not allowed` |
+| a body larger than the limit (`413`, over HTTP/1.1) | `the body of the request is too large` |
+| a handler that returns `None`, `Err(:forbidden)`, `Err("...")`, `Err({status: 409 error: "..."})` | `not found`, `forbidden`, the text, the `error` of the record |
+| `problem(422 "the title is missing")`, the `400` of `req.json()?` | the text |
+| the errors of `resource` (`404`, `409`, `422`, a body that is not JSON, a wrong `?limit=`) | the `error` it would send |
+| a handler that fails (`500`) | Rythme's whole message: show it in development only |
+
+- A response it returns with the status `200` (a page, a record) is sent with the status of the error; another status is kept. The headers of the error it does not write itself stay: `Allow` of a `405`, those the middlewares added.
+- It is not called for the refusals of the middlewares of `mw` (the shield has its own format: `mw.shield({error_format: :problem})`), nor for the responses you build yourself (`json(x 404)`, `"Gone" |> status(410)`), nor for `not_found`'s.
+- The middlewares see the error before it (`next(req)` gives `{status: 404 ...}`); the response of `on_error` is the one sent. If `on_error` itself fails, the error is sent as Facile writes it, and the failure is printed.
+- A function of **two** arguments, `fn(req message)`, is called only when a handler fails, as before: its response is sent with `500` unless it gives another status.
+
 ## At startup
 
 ```rythme

@@ -130,6 +130,39 @@ app("Site")
 
 Sans `not_found`, Facile répond une page 404 sobre (ou du JSON si le client n'accepte pas le HTML). Une méthode non prévue sur un chemin connu donne `405` avec l'en-tête `Allow` (et `OPTIONS` donne `204` avec le même en-tête). En développement, une erreur d'exécution affiche le message complet de Rythme ; en production, une page courte.
 
+### Un format pour toutes les erreurs : `on_error`
+
+Les erreurs sont envoyées en `{"error": "message"}` par défaut. Avec une fonction de **trois** arguments, `on_error` remplace ce format pour toute l'application : elle reçoit la requête, le statut et le message de chaque réponse d'erreur, et ce qu'elle renvoie est envoyé.
+
+```rythme
+fn erreurs(req statut message) = match req.header("accept")
+  Some(accept) if accept.contains("text/html") -> page("Erreur {statut}" h1("{statut}") p(message) a({href: "/"} "Accueil"))
+  _ -> json({error: {status: statut message: message}})
+end
+
+app("Boutique")
+  |> on_get("/produits/:id" fn(req) = Err(:not_found))
+  |> on_error(erreurs)
+```
+
+```json
+{"error":{"status":404,"message":"not found"}}
+```
+
+| Elle est appelée pour | Le message |
+|---|---|
+| un chemin sans route (`404`), une méthode que le chemin ne prend pas (`405`) | `not found`, `method not allowed` (en français avec `lang: "fr"`) |
+| un corps plus gros que la limite (`413`, en HTTP/1.1) | `the body of the request is too large` |
+| un handler qui renvoie `None`, `Err(:forbidden)`, `Err("...")`, `Err({status: 409 error: "..."})` | `not found`, `forbidden`, le texte, l'`error` de l'enregistrement |
+| `problem(422 "le titre manque")`, le `400` de `req.json()?` | le texte |
+| les erreurs de `resource` (`404`, `409`, `422`, un corps qui n'est pas du JSON, un `?limit=` faux) | l'`error` qu'elle enverrait |
+| un handler qui échoue (`500`) | le message complet de Rythme : à montrer en développement seulement |
+
+- Une réponse qu'elle renvoie avec le statut `200` (une page, un enregistrement) est envoyée avec le statut de l'erreur ; un autre statut est gardé. Les en-têtes de l'erreur qu'elle n'écrit pas elle-même restent : `Allow` d'un `405`, ceux qu'ont ajoutés les middlewares.
+- Elle n'est pas appelée pour les refus des middlewares de `mw` (le bouclier a son propre format : `mw.shield({error_format: :problem})`), ni pour les réponses que vous construisez vous-même (`json(x 404)`, `"Parti" |> status(410)`), ni pour celles de `not_found`.
+- Les middlewares voient l'erreur avant elle (`next(req)` donne `{status: 404 ...}`) ; la réponse d'`on_error` est celle qui part. Si `on_error` échoue lui-même, l'erreur est envoyée comme Facile l'écrit, et l'échec est affiché.
+- Une fonction de **deux** arguments, `fn(req message)`, n'est appelée que quand un handler échoue, comme avant : sa réponse part avec `500` sauf si elle donne un autre statut.
+
 ## Au démarrage
 
 ```rythme

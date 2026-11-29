@@ -279,8 +279,8 @@ impl Response {
         for (k, v) in &self.headers {
             // Names and values were checked where they came from the
             // application (`with_header`, response records): no line breaks.
-            // The engine writes these itself.
-            if matches!(&**k, "content-length" | "connection" | "date" | "transfer-encoding") {
+            // The engine writes these itself; the last one is Facile's own (an error for `on_error`).
+            if matches!(&**k, "content-length" | "connection" | "date" | "transfer-encoding" | crate::host::respond::ERROR_MARK) {
                 continue;
             }
             out.extend_from_slice(k.as_bytes());

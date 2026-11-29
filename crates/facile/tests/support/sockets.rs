@@ -31,6 +31,10 @@ impl Service for Watched {
         self.inner.after_turn()
     }
 
+    fn refused(&mut self, req: &Request, status: u16, out: &mut Vec<u8>) -> bool {
+        self.inner.refused(req, status, out)
+    }
+
     fn hub(&self) -> Option<Arc<ws::Hub>> {
         self.inner.hub()
     }
