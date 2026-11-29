@@ -115,6 +115,37 @@ thread_local! {
     static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// When the request being answered must end (`mw.timeout`).
+    static DEADLINE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the request being answered took longer than its time limit
+/// (`mw.timeout`): what it asks of the database, of the key-value store or
+/// of the request is then refused, and its handler stops there.
+pub fn over_time() -> bool {
+    DEADLINE.with(|d| d.get()).is_some_and(|t| Instant::now() > t)
+}
+
+/// What a handler is told past its time limit.
+pub fn over_time_message() -> String {
+    util::tr(
+        "the request took longer than its time limit (`mw.timeout`): it is answered 503",
+        "la requête a pris plus que son temps (`mw.timeout`) : elle reçoit 503",
+    )
+}
+
+/// The calls a handler may make within its time limit: more than the
+/// interpreter can make in that time, so that only a computation that runs
+/// away is stopped, within a few times the limit.
+fn call_budget(limit: std::time::Duration) -> u64 {
+    (limit.as_secs_f64() * CALLS_PER_SECOND).min(u64::MAX as f64 / 2.0) as u64
+}
+
+/// Above the calls per second of the interpreter, on a fast core (built
+/// without optimizations, as the tests are, it is far slower).
+const CALLS_PER_SECOND: f64 = if cfg!(debug_assertions) { 30_000_000.0 } else { 200_000_000.0 };
+
 /// A path written in the application, from the application's folder.
 pub fn resolve(path: &str) -> PathBuf {
     let p = Path::new(path);
@@ -1986,6 +2017,30 @@ impl Service for Runtime {
             let (route, mws) = (route.clone(), entry.middlewares.clone());
             return self.open_events(req, &route, &mws, rv, started, out);
         }
+        // The limits of time and of concurrency of this route, when the application has some.
+        let limits = if self.natives.limits { self.natives.limits(path, self.route) } else { crate::natives::Limits::default() };
+        let mut held: Vec<Arc<std::sync::atomic::AtomicUsize>> = Vec::new();
+        for (limit, open) in &limits.concurrency {
+            if open.fetch_add(1, std::sync::atomic::Ordering::AcqRel) >= *limit {
+                open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                for o in &held {
+                    o.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                }
+                let mut r = respond::error_response(
+                    503,
+                    "too many requests are in progress: try again in a moment",
+                    "trop de requêtes sont en cours : réessayez dans un instant",
+                );
+                r.set_header("retry-after", "1");
+                return self.answer(req, &r, started, out);
+            }
+            held.push(open.clone());
+        }
+        let deadline = limits.timeout.map(|t| Instant::now() + t);
+        if let Some(t) = limits.timeout {
+            DEADLINE.with(|d| d.set(deadline));
+            self.driver.interp.set_step_limit(call_budget(t));
+        }
         util::reset_impure();
         let (it, ip) = (&mut self.driver.interp, self.ip);
         if self.natives.strict_cookies {
@@ -2005,6 +2060,24 @@ impl Service for Runtime {
         };
         if self.natives.strict_cookies {
             respond::strict_cookies(false);
+        }
+        for o in held {
+            o.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        if let Some(at) = deadline {
+            let out_of_calls = self.driver.interp.out_of_steps();
+            DEADLINE.with(|d| d.set(None));
+            self.driver.interp.set_step_limit(u64::MAX);
+            // Late, or stopped on the way: the time limit answers, whatever the handler did.
+            if out_of_calls || Instant::now() > at {
+                let secs = limits.timeout.map_or(0.0, |t| t.as_secs_f64());
+                let r = respond::error_response(
+                    503,
+                    &format!("the request took longer than {secs} s"),
+                    &format!("la requête a pris plus de {secs} s"),
+                );
+                return self.answer(req, &r, started, out);
+            }
         }
         let resp = match result {
             Ok(v) => respond::from_value(&v),

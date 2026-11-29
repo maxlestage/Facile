@@ -58,6 +58,9 @@ pub fn with_request<R>(req: &Request, ip: IpSource, f: impl FnOnce() -> R) -> R 
 /// that depends on more than its path and query.
 pub(crate) fn current<R>(f: &str, span: Span, g: impl FnOnce(&Request) -> R) -> Fallible<R> {
     util::mark_impure();
+    if crate::runtime::over_time() {
+        return Err(error(f, crate::runtime::over_time_message(), span));
+    }
     let p = CURRENT.with(|c| c.get());
     if p.is_null() {
         return Err(error(

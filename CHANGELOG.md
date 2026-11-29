@@ -307,8 +307,20 @@ starting, and the files of a new one.
   it says, `415` for another coding. The `brotli` crate (pure Rust) is a new
   dependency.
 
+- **Time and concurrency limits**: `mw.timeout(seconds)` answers `503` to a
+  request that takes longer: its handler is stopped at its next call to the
+  database, the key-value store or the request, a computation that runs
+  away by a budget of calls, and a late answer is replaced; a function of
+  Rythme that waits (`sleep`, `http_get`) and tasks on other cores are not
+  interrupted. `mw.concurrency(n)`: at most `n` requests in progress at
+  once on every worker, the others get `503` with `Retry-After: 1`. For a
+  route, a group or the whole application.
+
 Changed:
 
+- **Stopping**: after `SIGTERM`, the server waits 10 s at most for what is
+  being answered; a handler still running then no longer holds it (it
+  waited for it without limit).
 - `mw.compress()` (and so `mw.shield()`) and the static files in production
   send Brotli to the browsers that accept it (every current one): they got
   gzip. A client that only names `gzip` still gets gzip.

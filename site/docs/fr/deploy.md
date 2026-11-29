@@ -1,6 +1,6 @@
 # Déployer
 
-`facile serve` est le serveur de production : il lit `PORT`, lance un worker par cœur (`WEB_CONCURRENCY` pour en choisir le nombre), lit `DATABASE_URL` (ou `NUAGE_URL`), parle HTTPS, HTTP/2 et HTTP/3 lui-même quand on lui donne un certificat ([HTTPS sans proxy](#https-sans-proxy)), et s'arrête proprement sur `SIGTERM`. Sa ligne de démarrage se termine par la base sur laquelle il tourne. Le port est `--port`, sinon `PORT`, sinon `settings(app {port: ...})`, sinon 3000.
+`facile serve` est le serveur de production : il lit `PORT`, lance un worker par cœur (`WEB_CONCURRENCY` pour en choisir le nombre), lit `DATABASE_URL` (ou `NUAGE_URL`), parle HTTPS, HTTP/2 et HTTP/3 lui-même quand on lui donne un certificat ([HTTPS sans proxy](#https-sans-proxy)), et s'arrête proprement sur `SIGTERM` : il finit ce qu'il écrit en 10 s au plus, et un handler qui tourne encore alors ne le retient pas. Sa ligne de démarrage se termine par la base sur laquelle il tourne. Le port est `--port`, sinon `PORT`, sinon `settings(app {port: ...})`, sinon 3000.
 
 ```sh
 facile serve mon-app --port 8080 --workers 4

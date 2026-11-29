@@ -122,6 +122,38 @@ fn compress(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
     Ok(native("compress", vec![]))
 }
 
+fn timeout(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    match &a[0] {
+        Value::Int(n) if *n >= 1 => {}
+        Value::Float(x) if x.is_finite() && *x > 0.0 => {}
+        _ => {
+            return Err(error(
+                "mw.timeout",
+                tr(
+                    "the time a request may take is a number of seconds, more than 0: `mw.timeout(10)`, `mw.timeout(0.5)`",
+                    "le temps que peut prendre une requête est un nombre de secondes, plus que 0 : `mw.timeout(10)`, `mw.timeout(0.5)`",
+                ),
+                span,
+            ))
+        }
+    }
+    Ok(native("timeout", vec![("seconds", a[0].clone())]))
+}
+
+fn concurrency(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    match &a[0] {
+        Value::Int(n) if *n >= 1 => Ok(native("concurrency", vec![("limit", a[0].clone())])),
+        _ => Err(error(
+            "mw.concurrency",
+            tr(
+                "the most requests in progress at once is a whole number, 1 or more: `mw.concurrency(4)`",
+                "le plus de requêtes en cours à la fois est un nombre entier, 1 ou plus : `mw.concurrency(4)`",
+            ),
+            span,
+        )),
+    }
+}
+
 fn decompress(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     match a.first() {
         None => {}
@@ -757,6 +789,12 @@ pub static MW: &[Builtin] = &[
     host!("compress", "mw.compress()", 0, 0, compress,
         "Brotli or gzip for texts, JSON, SVG and WebAssembly of 1 kB or more, as the browser prefers them (`Accept-Encoding` and its qualities; Brotli when they are equal); computed once for cached responses. Images, archives and bodies made over time pass as they are.",
         "Brotli ou gzip pour les textes, le JSON, le SVG et le WebAssembly de 1 ko ou plus, comme le navigateur les préfère (`Accept-Encoding` et ses qualités ; Brotli à égalité) ; calculé une fois pour les réponses en cache. Les images, les archives et les corps faits au fil du temps passent tels quels."),
+    host!("timeout", "mw.timeout(seconds)", 1, 1, timeout,
+        "A request that takes longer than this many seconds gets 503: its handler is stopped at its next call to the database, to the key-value store or to the request, and a computation without such calls is stopped by a budget of calls (within a few times the limit); an answer that comes late is replaced by the 503. Not interrupted: a function of Rythme that waits (`sleep`, `http_get`), and tasks on other cores. For one route, a group (`mount`) or the whole application; the shortest applies.",
+        "Une requête qui prend plus que ce nombre de secondes reçoit 503 : son handler est arrêté à son prochain appel à la base, au stockage clé-valeur ou à la requête, et un calcul sans tels appels est arrêté par un budget d'appels (en quelques fois la limite) ; une réponse qui arrive en retard est remplacée par le 503. Pas interrompu : une fonction de Rythme qui attend (`sleep`, `http_get`), et les tâches sur d'autres cœurs. Pour une route, un groupe (`mount`) ou toute l'application ; la plus courte s'applique."),
+    host!("concurrency", "mw.concurrency(limit)", 1, 1, concurrency,
+        "At most this many requests in progress at once, counted by every worker: the others get 503 with `Retry-After: 1` at once. For an expensive route (`on_get(app \"/report\" report [mw.concurrency(2)])`), so that the workers stay free for the others; a group or the whole application too.",
+        "Au plus ce nombre de requêtes en cours à la fois, comptées par tous les workers : les autres reçoivent 503 avec `Retry-After: 1` tout de suite. Pour une route coûteuse (`on_get(app \"/rapport\" rapport [mw.concurrency(2)])`), pour que les workers restent libres pour les autres ; un groupe ou toute l'application aussi."),
     host!("decompress", "mw.decompress(options)", 0, 1, decompress,
         "Reads the bodies sent compressed (`Content-Encoding: gzip`, `deflate` or `br`) decompressed, for every request of the application, before the other middlewares: `req.body()` and `req.json()` see what was sent. Never more than the body limit once decompressed (`{max: 10000000}` for another): past it, 413, without decompressing the rest; 400 when the body is not what its coding says, 415 for another coding.",
         "Lit décompressés les corps envoyés compressés (`Content-Encoding: gzip`, `deflate` ou `br`), pour toutes les requêtes de l'application, avant les autres middlewares : `req.body()` et `req.json()` voient ce qui a été envoyé. Jamais plus que la limite de corps une fois décompressé (`{max: 10000000}` pour une autre) : au-delà, 413, sans décompresser le reste ; 400 quand le corps n'est pas ce que dit son codage, 415 pour un autre codage."),

@@ -4,8 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use facile_core::util::{field, name_of};
@@ -87,6 +87,14 @@ enum Kind {
     /// `mw.decompress`: request bodies sent compressed are read
     /// decompressed, at most this many bytes (the body limit when not given).
     Decompress(Option<usize>),
+    /// `mw.timeout`: the time a request may take.
+    Timeout(Duration),
+    /// `mw.concurrency`: at most this many requests in progress at once,
+    /// counted by every worker of the application.
+    Concurrency {
+        limit: usize,
+        open: Arc<AtomicUsize>,
+    },
     RequestId,
     Timing,
 }
@@ -118,6 +126,8 @@ impl Kind {
             Kind::Logger => "logger",
             Kind::Compress => "compress",
             Kind::Decompress(_) => "decompress",
+            Kind::Timeout(_) => "timeout",
+            Kind::Concurrency { .. } => "concurrency",
             Kind::RequestId => "request_id",
             Kind::Timing => "timing",
         }
@@ -215,6 +225,21 @@ impl Native {
     }
 }
 
+/// The counter of requests in progress of the middleware numbered `id`
+/// (made of the application's seed): the same one on every worker.
+fn shared_counter(id: usize) -> Arc<AtomicUsize> {
+    static ALL: OnceLock<Mutex<HashMap<usize, Arc<AtomicUsize>>>> = OnceLock::new();
+    ALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+}
+
+/// The limits of a request: its time (`mw.timeout`, the shortest that
+/// applies) and the counters of requests in progress it must find room in.
+#[derive(Default)]
+pub struct Limits {
+    pub timeout: Option<Duration>,
+    pub concurrency: Vec<(usize, Arc<AtomicUsize>)>,
+}
+
 /// Whether `path` is `prefix` or below it: `/admin` holds `/admin` and
 /// `/admin/users`, not `/administrators`.
 pub(crate) fn under(path: &str, prefix: &str) -> bool {
@@ -235,6 +260,9 @@ pub struct Natives {
     pub compress: bool,
     /// `mw.decompress`, and the most a body may hold once decompressed (the body limit when not given).
     pub decompress: Option<Option<usize>>,
+    /// Whether `mw.timeout` or `mw.concurrency` was given: the runtime asks
+    /// for the limits of each request (see [`Natives::limits`]).
+    pub limits: bool,
     pub logger: bool,
     pub request_id: bool,
     pub timing: bool,
@@ -543,6 +571,19 @@ impl Natives {
                 "csrf" => push(Kind::Csrf(csrf_rules(Some(&options)))),
                 "logger" => push(Kind::Logger),
                 "compress" => push(Kind::Compress),
+                "timeout" => push(Kind::Timeout(match field(v, "seconds") {
+                    Some(Value::Int(n)) => Duration::from_secs((*n).max(1) as u64),
+                    Some(Value::Float(x)) if x.is_finite() && *x > 0.0 => Duration::from_secs_f64(*x),
+                    _ => Duration::from_secs(30),
+                })),
+                "concurrency" => {
+                    let limit = match field(v, "limit") {
+                        Some(Value::Int(n)) if *n >= 1 => *n as usize,
+                        _ => 1,
+                    };
+                    // Counted by every worker: the same counter for the same middleware of the application.
+                    push(Kind::Concurrency { limit, open: shared_counter(ids.take()) })
+                }
                 "decompress" => push(Kind::Decompress(match opt("max") {
                     Some(Value::Int(n)) if n > 0 => Some(n as usize),
                     _ => None,
@@ -615,6 +656,7 @@ impl Natives {
             match &x.kind {
                 Kind::Compress => n.compress = true,
                 Kind::Decompress(max) => n.decompress = Some(*max),
+                Kind::Timeout(_) | Kind::Concurrency { .. } => n.limits = true,
                 Kind::Logger => n.logger = true,
                 Kind::RequestId => n.request_id = true,
                 Kind::Timing => n.timing = true,
@@ -857,6 +899,19 @@ impl Natives {
 
     /// Looks at the response of a handler (called when `after` is set):
     /// `mw.idempotency` keeps it, the automatic bans count the refusals.
+    /// The limits of time and of concurrency that apply to this request.
+    pub fn limits(&self, path: &str, route: Option<usize>) -> Limits {
+        let mut l = Limits::default();
+        for n in self.list.iter().filter(|n| n.applies(path, route)) {
+            match &n.kind {
+                Kind::Timeout(t) => l.timeout = Some(l.timeout.map_or(*t, |before| before.min(*t))),
+                Kind::Concurrency { limit, open } => l.concurrency.push((*limit, open.clone())),
+                _ => {}
+            }
+        }
+        l
+    }
+
     pub fn after(&self, req: &Request, route: Option<usize>, resp: &Response) {
         if let Some(p) = self.pending.borrow_mut().take() {
             idempotency::settle(p, Some(resp));

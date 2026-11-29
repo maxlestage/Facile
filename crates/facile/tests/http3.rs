@@ -206,6 +206,25 @@ fn compression_over_http_3() {
     });
 }
 
+#[test]
+fn time_limits_over_http_3() {
+    let source = "fn spin(n) = spin(n + 1)\nfn forever(req) = \"{spin(0)}\"\nfn quick(req) = \"quick\"\napp(\"Limits\") |> on_get(\"/forever\" forever [mw.timeout(0.3)]) |> on_get(\"/quick\" quick [mw.concurrency(1)])\n";
+    let (server, cert) = secure::serve_with("h3-limits", source, 1, true, |config| {
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        config.http3 = Some(Http3::new(acceptor, config).expect("HTTP/3 starts"));
+    });
+    let port = server.port;
+    run(async {
+        let (_endpoint, mut send) = connect(port, &cert).await;
+        let a = ask(&mut send, port, "GET", "/forever", &[], b"").await;
+        assert_eq!(a.status, 503, "{}", a.body);
+        // One at a time is room enough for requests that follow each other.
+        for _ in 0..3 {
+            assert_eq!(ask(&mut send, port, "GET", "/quick", &[], b"").await.body, "quick");
+        }
+    });
+}
+
 /// What `facile serve` says once it speaks HTTP/3: responses tell browsers (the first call decides for the program).
 const ADVERTISED: u16 = 4433;
 

@@ -63,7 +63,7 @@ const METHODS: [&str; 8] = ["get", "post", "put", "patch", "delete", "head", "op
 
 /// The middlewares of `mw` that are switches of the whole application:
 /// they cannot be given to one route.
-const WHOLE_APP: [&str; 6] = ["logger", "compress", "request_id", "timing", "shield", "etag"];
+const WHOLE_APP: [&str; 7] = ["logger", "compress", "request_id", "timing", "shield", "etag", "decompress"];
 
 /// The middlewares given to one route (`on_get(app "/admin" page [only_admins])`):
 /// the functions written in Rythme, and those of `mw`.

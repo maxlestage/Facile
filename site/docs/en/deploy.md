@@ -1,6 +1,6 @@
 # Deploying
 
-`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL` (or `NUAGE_URL`), speaks HTTPS, HTTP/2 and HTTP/3 itself when it is given a certificate ([HTTPS without a proxy](#https-without-a-proxy)), and stops cleanly on `SIGTERM`. Its startup line ends with the database it runs on. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
+`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL` (or `NUAGE_URL`), speaks HTTPS, HTTP/2 and HTTP/3 itself when it is given a certificate ([HTTPS without a proxy](#https-without-a-proxy)), and stops cleanly on `SIGTERM`: it finishes what it is writing within 10 s, and a handler still running then does not hold it. Its startup line ends with the database it runs on. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
 
 ```sh
 facile serve my-app --port 8080 --workers 4

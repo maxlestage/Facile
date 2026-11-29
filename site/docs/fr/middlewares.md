@@ -89,6 +89,8 @@ Les middlewares de `mw` sont écrits en Rust et tournent dans le moteur, avant l
 | `mw.idempotency()` | un `POST` ou `PATCH` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois |
 | `mw.etag()` | un `ETag` sur les réponses des handlers, et `304` quand le navigateur a cette version |
 | `mw.compress()` | Brotli ou gzip des textes, JSON, SVG et WebAssembly de 1 ko ou plus, comme le navigateur les préfère (les qualités de `Accept-Encoding` ; Brotli à égalité) ; calculé une fois pour les réponses en cache |
+| `mw.timeout(10)` | une requête qui prend plus de 10 s reçoit 503 (voir [Le temps et la concurrence](#le-temps-et-la-concurrence-mwtimeout-mwconcurrency)) |
+| `mw.concurrency(4)` | au plus 4 requêtes en cours à la fois, sur tous les workers ; les autres reçoivent 503 et `Retry-After` |
 | `mw.decompress()` | les corps de requête envoyés compressés (`Content-Encoding: gzip`, `deflate`, `br`) sont lus décompressés, avant tout le reste ; jamais plus que la limite de corps une fois décompressés (`{max: octets}`) : 413 au-delà, sans décompresser le reste, 400 pour un corps qui n'est pas ce qu'il dit, 415 pour un autre codage |
 | `mw.request_id()` | un `X-Request-Id` sur chaque réponse |
 | `mw.timing()` | un en-tête `Server-Timing` |
@@ -165,6 +167,26 @@ app("Boutique")
 ```
 
 Tant que la variable d'environnement `MAINTENANCE` est définie (à autre chose que `0`, `false`, `off` ou `no`), chaque requête reçoit `503` avec `Retry-After` (300 secondes quand `retry_after` ne dit rien) et `Cache-Control: no-store` : une page pour les navigateurs, `{"error": ...}` pour les programmes, avec votre `message` quand vous en donnez un. Les chemins d'`exempt` (et ce qui est dessous) sont encore servis, et les adresses d'`allow` entrent encore, pour vérifier le site avant de le rouvrir. La variable est lue au démarrage du serveur : `heroku config:set MAINTENANCE=1` le redémarre en maintenance, `heroku config:unset MAINTENANCE` y met fin. `{on: true}` et `{on: false}` décident à sa place. Éteint, le middleware ne coûte rien : il n'est pas là.
+
+## Le temps et la concurrence : `mw.timeout()`, `mw.concurrency()`
+
+```rythme
+app("Rapports")
+  |> on_get("/rapport" rapport [mw.timeout(10) mw.concurrency(2)])
+  |> middleware(mw.timeout(30))
+```
+
+`mw.timeout(secondes)` répond `503` à une requête qui prend plus de temps (`{"error": "the request took longer than 10 s"}`), comme Paquets ; la limite la plus courte qui s'applique l'emporte (celle de la route, de son groupe, de l'application). Un worker fait tourner un handler à la fois et ne peut pas le quitter au milieu : le handler est arrêté là où il peut l'être.
+
+| Arrêté | Pas arrêté |
+|---|---|
+| à son prochain appel à la base (`db.*`), au stockage clé-valeur (`kv.*`) ou à la requête (`req.*`) une fois en retard : refusé, rien de plus n'est écrit | une fonction de Rythme qui attend (`sleep`, `http_get`, `read` d'une adresse) : le handler reprend quand elle rend la main |
+| un calcul qui s'emballe (une boucle sans fin) : par un budget d'appels, en quelques fois la limite | les tâches des `async fn`, sur d'autres cœurs : elles vont à leur fin, leurs résultats sont jetés |
+| une réponse qui arrive en retard : remplacée par le `503` | ce qui a été écrit avant la limite reste écrit |
+
+`mw.concurrency(n)` laisse `n` requêtes en cours à la fois, comptées par tous les workers de l'application ; les autres reçoivent `503` avec `Retry-After: 1` tout de suite. Chaque worker répond à une requête à la fois : une limite sous le nombre de workers garde des workers libres pour les autres routes pendant qu'une route coûteuse travaille.
+
+Quand le serveur s'arrête (`SIGTERM`), il finit ce qu'il écrit, termine les flux d'événements, et attend 10 s au plus : un handler qui tourne encore alors ne le retient pas (le processus se termine, et cette requête avec lui).
 
 ## Les versions que le navigateur a déjà : `mw.etag()`
 

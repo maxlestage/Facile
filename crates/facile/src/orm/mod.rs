@@ -402,6 +402,10 @@ pub(crate) fn with_backend<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, Stri
 }
 
 fn with_db<R>(f: impl FnOnce(&mut dyn Backend) -> Result<R, String>) -> Result<R, String> {
+    // A request past its time limit asks nothing more of the database.
+    if crate::runtime::over_time() {
+        return Err(crate::runtime::over_time_message());
+    }
     DB.with(|d| {
         let mut d = d.borrow_mut();
         if d.is_none() {

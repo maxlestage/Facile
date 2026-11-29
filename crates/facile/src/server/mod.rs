@@ -336,10 +336,31 @@ where
             }
         })?);
     }
-    for t in threads {
-        let _ = t.join();
+    // Every worker ends once its connections are done, 10 s at most after
+    // the server was told to stop; one still inside a handler then (a
+    // handler that never returns) does not hold the server: it is left,
+    // and goes with the process.
+    let mut stopping: Option<Instant> = None;
+    loop {
+        threads.retain(|t| !t.is_finished());
+        if threads.is_empty() {
+            return Ok(());
+        }
+        if STOP.load(Ordering::Relaxed) {
+            let since = *stopping.get_or_insert_with(Instant::now);
+            if since.elapsed() > GRACE + Duration::from_secs(1) {
+                eprintln!(
+                    "facile: {}",
+                    facile_core::util::tr(
+                        &format!("{} worker(s) still answering a request {} s after the order to stop: the server stops without waiting for them", threads.len(), GRACE.as_secs()),
+                        &format!("{} worker(s) encore en train de répondre {} s après l'ordre d'arrêt : le serveur s'arrête sans les attendre", threads.len(), GRACE.as_secs()),
+                    )
+                );
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    Ok(())
 }
 
 /// `Err` when another socket listens on this address already: another
