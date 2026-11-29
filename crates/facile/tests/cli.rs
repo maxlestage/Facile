@@ -268,8 +268,8 @@ fn a_new_application_is_checked_tested_and_formatted() {
     let app = dir.join("my-app");
     for file in [
         "app.ry",
-        "models/tache.ry",
-        "client/compteur.ry",
+        "models/task.ry",
+        "client/counter.ry",
         "tests/app_test.ry",
         "public/style.css",
         ".env.example",
@@ -293,6 +293,22 @@ fn a_new_application_is_checked_tested_and_formatted() {
     let ci = read(&app, ".github/workflows/ci.yml");
     assert!(ci.contains("- run: facile check .") && ci.contains("- run: facile test ."));
     assert!(!read(&app, "README.md").contains("{{"));
+    // English all through: the names of the code as well as its comments and what the page says.
+    for (file, words) in [
+        ("app.ry", &["fn home(req)", "fn first_tasks()", "lang: \"en\"", "island(counter.component {start: 0})", "db.all(task.tasks)"][..]),
+        ("models/task.ry", &["tasks = model(\"tasks\"", "title: field(", "done: field("][..]),
+        ("client/counter.ry", &["fn update(state message)", ":minus ->", "component = {name: \"counter\" init update view}"][..]),
+        ("tests/app_test.ry", &["test \"the home page answers\"", "client.post(\"/api/tasks\""][..]),
+        ("public/style.css", &[".counter {"][..]),
+    ] {
+        let text = read(&app, file);
+        for word in words {
+            assert!(text.contains(word), "{file} has no `{word}`:\n{text}");
+        }
+        for french in ["accueil", "tache", "tâche", "compteur", "remplir", "titre", "etat", "moins", "depart", "reponse", "Une ", "Les "] {
+            assert!(!text.contains(french), "{file} still says `{french}`:\n{text}");
+        }
+    }
     // Not one warning on what `facile new` wrote: its component defines `update`, as every component does.
     facile(&dir, &["check", "my-app"]).ok().says("✓ my-app: no problems found, 8 route(s)").does_not_say("warning");
     facile(&dir, &["test", "my-app"]).ok().says("1 file(s), 4 test(s): 4 passed, 0 failed");
@@ -300,8 +316,8 @@ fn a_new_application_is_checked_tested_and_formatted() {
     assert!(!app.join("data").exists());
     facile(&app, &["routes"])
         .ok()
-        .says("GET     /api/taches      List the taches rows\n")
-        .says("GET     /health          Health check\n")
+        .says("GET     /api/tasks      List the tasks rows\n")
+        .says("GET     /health         Health check\n")
         .says("GET     /\n");
     // Not over an application that exists, nor under a name that is none.
     facile(&dir, &["new", "my-app"]).fails().says("`my-app` already exists and is not empty");
@@ -335,6 +351,64 @@ fn the_checker_does_not_warn_about_what_facile_gives() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn has_git() -> bool {
+    Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+/// `facile new` makes the repository of the application, unless the folder
+/// is in one already; without `git`, the application is made all the same.
+#[test]
+fn a_new_application_gets_its_git_repository() {
+    let dir = folder("new-git");
+    let said = "Git: a new repository, on the branch `main`; nothing is committed yet.";
+    // Without `git` on this machine (nothing in PATH): no repository, no word of it, no failure.
+    let nowhere = dir.join("empty-path");
+    std::fs::create_dir_all(&nowhere).unwrap();
+    facile_with(&dir, &["new", "plain"], &[("PATH", nowhere.to_str().unwrap())])
+        .ok()
+        .says("✓ plain created (13 files).")
+        .does_not_say("Git");
+    assert!(dir.join("plain/app.ry").is_file() && !dir.join("plain/.git").exists());
+    if !has_git() {
+        eprintln!("git is not installed: the repository of a new application is not tested");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    // Where the temporary folder is itself in a repository (a checkout's own), nothing below can be told.
+    let inside =
+        Command::new("git").args(["rev-parse", "--is-inside-work-tree"]).current_dir(&dir).output().is_ok_and(|o| o.status.success());
+    if inside {
+        eprintln!("{} is inside a git repository: the repository of a new application is not tested", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (13 files).").says(said);
+    let app = dir.join("my-app");
+    assert!(app.join(".git").is_dir());
+    assert_eq!(read(&app, ".git/HEAD").trim(), "ref: refs/heads/main");
+    // Nothing is committed, nothing is staged: the files are there to be added.
+    let git = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    assert!(!git(&app, &["rev-parse", "--verify", "--quiet", "HEAD"]).0);
+    let status = git(&app, &["status", "--porcelain"]).1;
+    assert!(status.contains("?? app.ry") && !status.lines().any(|l| !l.starts_with("??")), "{status}");
+    // What must never be committed is ignored from the start.
+    std::fs::write(app.join(".env"), "APP_KEY=secret\n").unwrap();
+    std::fs::create_dir_all(app.join("data")).unwrap();
+    std::fs::write(app.join("data/nuage.db"), "rows").unwrap();
+    let status = git(&app, &["status", "--porcelain", "--untracked-files=all"]).1;
+    assert!(!status.contains(".env\n") && !status.contains("data/"), "{status}");
+    // The application is checked and tested as before, repository or not.
+    facile(&app, &["check"]).ok().does_not_say("warning");
+    facile(&app, &["test"]).ok().says("4 passed, 0 failed");
+    // In a folder of a repository, the application belongs to that repository: no second one inside.
+    facile(&app, &["new", "inner", "--minimal"]).ok().says("✓ inner created (10 files).").does_not_say("Git");
+    assert!(app.join("inner/app.ry").is_file() && !app.join("inner/.git").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_minimal_application_has_nothing_in_the_browser() {
     let dir = folder("minimal");
@@ -343,7 +417,7 @@ fn a_minimal_application_has_nothing_in_the_browser() {
     assert!(!app.join("client").exists() && !app.join("public").exists() && !app.join("models").exists());
     assert!(app.join(".env.example").is_file() && app.join("Dockerfile").is_file() && app.join(".github/workflows/ci.yml").is_file());
     assert_formatted(&app);
-    assert!(!read(&app, "README.md").contains("client/compteur.ry"));
+    assert!(!read(&app, "README.md").contains("client/counter.ry"));
     facile(&app, &["check"]).ok().says("2 route(s)");
     facile(&app, &["test"]).ok().says("2 test(s): 2 passed, 0 failed");
     // The generators work there as in a whole application.
@@ -384,18 +458,18 @@ fn the_generators_write_rythme_and_add_it_to_the_application() {
     assert!(read(&app, "migrations/0002_fill_views.ry").ends_with("migration(2 \"fill_views\" migrate_fill_views)\n"));
     make(&["make:test", "checkout"]).ok().says("✓ tests/checkout_test.ry\n");
     make(&["make:auth"]).ok().says("✓ tests/accounts_test.ry\n").says("|> auth.accounts()").says("APP_KEY");
-    make(&["make:admin", "Tache", "BlogComment", "auth.users"])
+    make(&["make:admin", "Task", "BlogComment", "auth.users"])
         .ok()
-        .says("admin_panel: tache.taches\n    admin_panel: blog_comment.blog_comments\n    admin_panel: auth.users\n");
+        .says("admin_panel: task.tasks\n    admin_panel: blog_comment.blog_comments\n    admin_panel: auth.users\n");
 
     let main = read(&app, "app.ry");
     assert!(
-        main.contains("use client/compteur\nuse models/tache\nuse models/post\nuse models/blog_comment\nuse models/tag\nuse pages/about\nuse pages/pricing_plans\n"),
+        main.contains("use client/counter\nuse models/task\nuse models/post\nuse models/blog_comment\nuse models/tag\nuse pages/about\nuse pages/pricing_plans\n"),
         "{main}"
     );
     assert!(
         main.ends_with(
-            "app(\"blog\")\n  |> nuage(\"data\")\n  |> models([tache.taches post.posts blog_comment.blog_comments tag.tags])\n  |> migrations(\"migrations\")\n  |> resource(\"/api/taches\" tache.taches)\n  |> resource(\"/api/posts\" post.posts)\n  |> auth.accounts()\n  |> admin_panel({models: [post.posts tache.taches blog_comment.blog_comments auth.users]})\n  |> on_get(\"/\" accueil)\n  |> on_get(\"/about\" about.show)\n  |> on_get(\"/pricing-plans\" pricing_plans.show)\n  |> assets(\"/static\" \"public\")\n  |> health()\n  |> middleware(mw.shield())\n  |> on_start(remplir)\n"
+            "app(\"blog\")\n  |> nuage(\"data\")\n  |> models([task.tasks post.posts blog_comment.blog_comments tag.tags])\n  |> migrations(\"migrations\")\n  |> resource(\"/api/tasks\" task.tasks)\n  |> resource(\"/api/posts\" post.posts)\n  |> auth.accounts()\n  |> admin_panel({models: [post.posts task.tasks blog_comment.blog_comments auth.users]})\n  |> on_get(\"/\" home)\n  |> on_get(\"/about\" about.show)\n  |> on_get(\"/pricing-plans\" pricing_plans.show)\n  |> assets(\"/static\" \"public\")\n  |> health()\n  |> middleware(mw.shield())\n  |> on_start(first_tasks)\n"
         ),
         "{main}"
     );
@@ -426,7 +500,7 @@ fn the_generators_write_rythme_and_add_it_to_the_application() {
     let before = read(&app, "app.ry");
     make(&["make:page", "about"]).fails().says("`pages/about.ry` already exists: a generator never overwrites a file");
     make(&["make:model", "Post", "title:string"]).fails().says("`models/post.ry` already exists");
-    make(&["make:api", "Tache"]).fails().says("`models/tache.ry` already exists");
+    make(&["make:api", "Task"]).fails().says("`models/task.ry` already exists");
     make(&["make:migration", "add_slug"]).fails().says("the migration `add_slug` already exists (migrations/0001_add_slug.ry)");
     make(&["make:test", "checkout"]).fails().says("`tests/checkout_test.ry` already exists");
     make(&["make:auth"]).fails().says("the application already has accounts");

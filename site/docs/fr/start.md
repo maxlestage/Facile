@@ -26,14 +26,14 @@ facile dev                # http://localhost:3000, rechargé à chaque modificat
 | Fichier | Rôle |
 |---|---|
 | `app.ry` | l'application : ses routes, ses pages |
-| `models/tache.ry` | un modèle : une table de la base, et son API REST |
-| `client/compteur.ry` | un composant qui vit dans le navigateur (un îlot) |
+| `models/task.ry` | un modèle : une table de la base, et son API REST |
+| `client/counter.ry` | un composant qui vit dans le navigateur (un îlot) |
 | `tests/app_test.ry` | les tests, lancés par `facile test` |
 | `public/` | les fichiers servis tels quels (CSS, images) |
 | `.env.example` | les réglages, à copier dans `.env` |
 | `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/ci.yml` | le déploiement et l'intégration continue |
 
-Ouvrez http://localhost:3000 : la page liste deux tâches, gardées par [Nuage DB](/docs/nuage) dans le dossier `data/` (rien à installer), et montre un compteur qui vit dans le navigateur. Modifiez `app.ry` : le serveur redémarre et la page se recharge seule.
+Ouvrez http://localhost:3000 : la page liste deux tâches, gardées par [Nuage DB](/docs/nuage) dans le dossier `data/` (rien à installer), et montre un compteur qui vit dans le navigateur. Modifiez `app.ry` : le serveur redémarre et la page se recharge seule. Le dossier est déjà un dépôt Git (`git init` est fait quand `git` est installé et que le dossier n'est pas dans un dépôt), sans rien de commité. Le code écrit par `facile new` et par les générateurs est en anglais, noms et commentaires, comme la plupart du code ; renommez ce que vous voulez, c'est le vôtre.
 
 ```sh
 facile test               # les tests de tests/, contre l'application, en mémoire

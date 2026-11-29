@@ -1,40 +1,40 @@
-# {{nom}}: an application written in Rythme with Facile.
+# {{name}}: an application written in Rythme with Facile.
 #   facile dev        http://localhost:3000, reloaded at each change
 #   facile check      checks everything, without running it
 #   facile test       runs the tests of tests/, in memory
 #   facile make:page about      and the other generators: `facile help`
 
-use client/compteur
-use models/tache
+use client/counter
+use models/task
 
-fn accueil(req) = page({
-  title: "{{nom}}"
-  description: "Une application Facile, écrite en Rythme."
-  lang: "fr"
+fn home(req) = page({
+  title: "{{name}}"
+  description: "A Facile application, written in Rythme."
+  lang: "en"
   theme: true
   css: ["/static/style.css"]
 } main([
-  h1("{{nom}}")
-  p("Cette page est rendue par le serveur. Le compteur ci-dessous vit dans le navigateur, en WebAssembly.")
-  island(compteur.component {depart: 0})
-  h2("Les tâches")
-  ul(db.all(tache.taches).map { |t| li(t.titre) })
-  p([a({href: "/api/taches"} "/api/taches") " : une API REST, écrite en une ligne."])
+  h1("{{name}}")
+  p("This page is rendered by the server. The counter below lives in the browser, in WebAssembly.")
+  island(counter.component {start: 0})
+  h2("Tasks")
+  ul(db.all(task.tasks).map { |t| li(t.title) })
+  p([a({href: "/api/tasks"} "/api/tasks") ": a REST API, written in one line."])
 ]))
 
 ## The first rows of a new database.
-fn remplir() = if db.count(tache.taches) > 0
+fn first_tasks() = if db.count(task.tasks) > 0
   then Ok([])
-  else db.insert_all(tache.taches [{titre: "Lire le guide de Facile"} {titre: "Écrire ma première page"}])
+  else db.insert_all(task.tasks [{title: "Read the guide of Facile"} {title: "Write my first page"}])
 
 # The application: each line adds something to it. The generators
 # (`facile make:model`, `make:page`...) add their lines here.
-app("{{nom}}")
+app("{{name}}")
   |> nuage("data")
-  |> models([tache.taches])
-  |> resource("/api/taches" tache.taches)
-  |> on_get("/" accueil)
+  |> models([task.tasks])
+  |> resource("/api/tasks" task.tasks)
+  |> on_get("/" home)
   |> assets("/static" "public")
   |> health()
   |> middleware(mw.shield())
-  |> on_start(remplir)
+  |> on_start(first_tasks)

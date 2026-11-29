@@ -38,8 +38,8 @@ facile new mon-app
 | Fichier | Rôle |
 |---|---|
 | `app.ry` | l'application : une page, les routes, un bilan de santé, le bouclier |
-| `models/tache.ry` | un modèle : une table de la base, et son API REST sur `/api/taches` |
-| `client/compteur.ry` | un composant qui vit dans le navigateur (un îlot) |
+| `models/task.ry` | un modèle : une table de la base, et son API REST sur `/api/tasks` |
+| `client/counter.ry` | un composant qui vit dans le navigateur (un îlot) |
 | `tests/app_test.ry` | les tests, lancés par `facile test` |
 | `public/style.css` | les fichiers servis sous `/static` |
 | `.env.example` | les réglages (`PORT`, `APP_KEY`, la base), à copier dans `.env` |
@@ -51,6 +51,8 @@ facile new mon-app
 L'application garde ses données avec [Nuage DB](/docs/nuage) : `nuage("data")` dans `app.ry` met la base dans le dossier `data/` pendant le développement (rien à installer ; le dossier est dans `.gitignore`), et `NUAGE_URL` avec `NUAGE_TOKEN` la dirigent vers un serveur Nuage DB en production, sans changer le code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) choisit toujours une autre base. Les tests ne touchent jamais à `data/`.
 
 `facile new mon-app --minimal` écrit une page et son test (10 fichiers) : pas de modèle, pas d'îlot, pas de `public/`, et les mêmes fichiers pour déployer. Les générateurs ajoutent le reste quand vous en avez besoin.
+
+`facile new` lance ensuite `git init` dans le dossier (sur la branche `main`, celle que pousse le README), et le dit : rien n'est ajouté ni commité. Il ne le fait pas quand `git` n'est pas installé, ni quand le dossier est déjà dans un dépôt (une application créée dans un dossier d'un projet plus grand appartient au dépôt de ce projet) ; l'application est aussi complète sans. Ce qu'il écrit est en anglais, noms et commentaires, comme ce qu'écrivent les générateurs ; `facile check` n'a rien à en dire.
 
 Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide.
 

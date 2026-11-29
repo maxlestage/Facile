@@ -861,7 +861,7 @@ mod tests {
         assert!(line("title:string:primary").unwrap_err().contains(":unique"));
     }
 
-    const APP: &str = "# An application.\n\nuse client/compteur\n\nfn accueil(req) = \"x\"\n\napp(\"x\")\n  |> nuage(\"data\")\n  |> models([tache.taches])\n  |> resource(\"/api/taches\" tache.taches)\n  |> on_get(\"/\" accueil)\n  |> middleware(mw.shield())\n";
+    const APP: &str = "# An application.\n\nuse client/counter\n\nfn home(req) = \"x\"\n\napp(\"x\")\n  |> nuage(\"data\")\n  |> models([task.tasks])\n  |> resource(\"/api/tasks\" task.tasks)\n  |> on_get(\"/\" home)\n  |> middleware(mw.shield())\n";
 
     #[test]
     fn lines_go_where_their_kind_is() {
@@ -872,8 +872,8 @@ mod tests {
         app.add_step("on_get(\"/about\" about.show)", &["on_get"]);
         app.add_step("auth.accounts()", &["nothing"]);
         let text = app.text();
-        assert!(text.contains("use client/compteur\nuse models/post\n"), "{text}");
-        assert!(text.contains("  |> models([tache.taches post.posts])\n  |> resource(\"/api/taches\" tache.taches)\n  |> resource(\"/api/posts\" post.posts)\n  |> on_get(\"/\" accueil)\n  |> on_get(\"/about\" about.show)\n  |> middleware(mw.shield())\n  |> auth.accounts()\n"), "{text}");
+        assert!(text.contains("use client/counter\nuse models/post\n"), "{text}");
+        assert!(text.contains("  |> models([task.tasks post.posts])\n  |> resource(\"/api/tasks\" task.tasks)\n  |> resource(\"/api/posts\" post.posts)\n  |> on_get(\"/\" home)\n  |> on_get(\"/about\" about.show)\n  |> middleware(mw.shield())\n  |> auth.accounts()\n"), "{text}");
         // Twice is once.
         assert!(app.add_to_list("models", "models([", "post.posts"));
         app.add_use("models", "post").unwrap();

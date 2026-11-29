@@ -1,25 +1,25 @@
-# The tests of {{nom}}: `facile test` runs them against the application, in
+# The tests of {{name}}: `facile test` runs them against the application, in
 # memory. No port is opened, each test starts on an empty database (where
 # `on_start` ran), and the data of data/ is never touched.
 
-test "la page d'accueil répond"
-  reponse = client.get("/")
-  assert_eq(reponse.status 200)
-  assert(reponse.body.contains("<h1>") "la page a un titre")
-  assert(reponse.body.contains("Lire le guide de Facile") "les premières tâches sont listées")
+test "the home page answers"
+  response = client.get("/")
+  assert_eq(response.status 200)
+  assert(response.body.contains("<h1>") "the page has a title")
+  assert(response.body.contains("Read the guide of Facile") "the first tasks are listed")
 end
 
-test "l'API crée une tâche et la liste"
-  creee = client.post("/api/taches" {json: {titre: "Tester"}})
-  assert_eq(creee.status 201)
-  assert_eq(creee.json.titre "Tester")
-  assert_eq(len(client.get("/api/taches").json) 3)
+test "the API creates a task and lists it"
+  created = client.post("/api/tasks" {json: {title: "Test"}})
+  assert_eq(created.status 201)
+  assert_eq(created.json.title "Test")
+  assert_eq(len(client.get("/api/tasks").json) 3)
 end
 
-test "une tâche sans titre est refusée"
-  assert_eq(client.post("/api/taches" {json: {}}).status 422)
+test "a task without a title is refused"
+  assert_eq(client.post("/api/tasks" {json: {}}).status 422)
 end
 
-test "le serveur dit qu'il va bien"
+test "the server says it is well"
   assert_eq(client.get("/health").json.status "ok")
 end

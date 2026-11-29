@@ -26,14 +26,14 @@ facile dev                # http://localhost:3000, reloaded at each change
 | File | Role |
 |---|---|
 | `app.ry` | the application: its routes, its pages |
-| `models/tache.ry` | a model: a table of the database, and its REST API |
-| `client/compteur.ry` | a component that lives in the browser (an island) |
+| `models/task.ry` | a model: a table of the database, and its REST API |
+| `client/counter.ry` | a component that lives in the browser (an island) |
 | `tests/app_test.ry` | the tests, run by `facile test` |
 | `public/` | files served as they are (CSS, images) |
 | `.env.example` | the settings, to copy to `.env` |
 | `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/ci.yml` | deployment and continuous integration |
 
-Open http://localhost:3000: the page lists two tasks, kept by [Nuage DB](/en/docs/nuage) in the folder `data/` (nothing to install), and shows a counter that lives in the browser. Change `app.ry`: the server starts again and the page reloads by itself.
+Open http://localhost:3000: the page lists two tasks, kept by [Nuage DB](/en/docs/nuage) in the folder `data/` (nothing to install), and shows a counter that lives in the browser. Change `app.ry`: the server starts again and the page reloads by itself. The folder is a Git repository already (`git init` is done when `git` is installed and the folder is not inside a repository), with nothing committed yet. What `facile new` and the generators write is in English, names and comments, like most code; rename what you like, it is yours.
 
 ```sh
 facile test               # the tests of tests/, against the application, in memory

@@ -38,8 +38,8 @@ facile new my-app
 | File | Role |
 |---|---|
 | `app.ry` | the application: a page, the routes, a health check, the shield |
-| `models/tache.ry` | a model: a table of the database, and its REST API at `/api/taches` |
-| `client/compteur.ry` | a component that lives in the browser (an island) |
+| `models/task.ry` | a model: a table of the database, and its REST API at `/api/tasks` |
+| `client/counter.ry` | a component that lives in the browser (an island) |
 | `tests/app_test.ry` | the tests, run by `facile test` |
 | `public/style.css` | files served at `/static` |
 | `.env.example` | the settings (`PORT`, `APP_KEY`, the database), to copy to `.env` |
@@ -51,6 +51,8 @@ facile new my-app
 The application keeps its data with [Nuage DB](/en/docs/nuage): `nuage("data")` in `app.ry` puts the database in the folder `data/` while you develop (nothing to install; the folder is in `.gitignore`), and `NUAGE_URL` with `NUAGE_TOKEN` point it to a Nuage DB server in production, without changing the code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) still chooses another database. The tests never touch `data/`.
 
 `facile new my-app --minimal` writes one page and its test (10 files): no model, no island, no `public/`, and the same files to deploy. The generators add the rest when you need it.
+
+`facile new` then runs `git init` in the folder (on the branch `main`, the one the README pushes), and says so: nothing is added nor committed. It does not when `git` is not installed, nor when the folder is already inside a repository (an application made in a folder of a larger project belongs to that project's repository); the application is as complete without it. What it writes is in English, names and comments, like what the generators write; `facile check` has nothing to say about it.
 
 The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty.
 

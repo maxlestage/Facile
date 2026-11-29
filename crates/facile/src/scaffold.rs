@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-/// The files every new application has: (path, content); `{{nom}}` becomes its name.
+/// The files every new application has: (path, content); `{{name}}` becomes its name.
 const COMMON: &[(&str, &str)] = &[
     ("README.md", include_str!("../templates/README.md")),
     (".gitignore", include_str!("../templates/gitignore")),
@@ -17,8 +17,8 @@ const COMMON: &[(&str, &str)] = &[
 /// A page, a model with its REST API, an island in the browser, tests.
 const FULL: &[(&str, &str)] = &[
     ("app.ry", include_str!("../templates/app.ry")),
-    ("models/tache.ry", include_str!("../templates/models/tache.ry")),
-    ("client/compteur.ry", include_str!("../templates/client/compteur.ry")),
+    ("models/task.ry", include_str!("../templates/models/task.ry")),
+    ("client/counter.ry", include_str!("../templates/client/counter.ry")),
     ("public/style.css", include_str!("../templates/public/style.css")),
     ("tests/app_test.ry", include_str!("../templates/tests/app_test.ry")),
 ];
@@ -33,8 +33,8 @@ const MINIMAL: &[(&str, &str)] = &[
 const FULL_FILES: &str = "| File | Role |
 |---|---|
 | `app.ry` | the application: its routes, its pages |
-| `models/tache.ry` | a model: a table of the database, and its REST API |
-| `client/compteur.ry` | a component that lives in the browser |
+| `models/task.ry` | a model: a table of the database, and its REST API |
+| `client/counter.ry` | a component that lives in the browser |
 | `tests/` | the tests, run by `facile test` |
 | `public/` | files served at `/static` |
 | `.env.example` | the settings, to copy to `.env` |
@@ -66,20 +66,52 @@ pub fn create(name: &str, minimal: bool) -> Result<(), String> {
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        let content = content.replace("{{fichiers}}", table).replace("{{nom}}", &shown);
+        let content = content.replace("{{files}}", table).replace("{{name}}", &shown);
         std::fs::write(&file, content).map_err(|e| format!("{}: {e}", file.display()))?;
     }
     let n = files.len() + COMMON.len();
+    let git = if init_git(dir) {
+        tr(
+            &format!("Git: a new repository, on the branch `{BRANCH}`; nothing is committed yet.\n"),
+            &format!("Git : un nouveau dépôt, sur la branche `{BRANCH}` ; rien n'est encore commité.\n"),
+        )
+    } else {
+        String::new()
+    };
     println!(
         "{}",
         tr(
             &format!(
-                "✓ {shown} created ({n} files).\n\n  cd {name}\n  facile dev        http://localhost:3000\n  facile test       its tests, in memory\n\nDatabase: Nuage DB, in data/ while you develop; set NUAGE_URL and NUAGE_TOKEN (or DATABASE_URL) in production.\nNext: `facile make:page about`, `facile make:api Post title:string`; `facile help` lists the commands.\n"
+                "✓ {shown} created ({n} files).\n\n  cd {name}\n  facile dev        http://localhost:3000\n  facile test       its tests, in memory\n\nDatabase: Nuage DB, in data/ while you develop; set NUAGE_URL and NUAGE_TOKEN (or DATABASE_URL) in production.\n{git}Next: `facile make:page about`, `facile make:api Post title:string`; `facile help` lists the commands.\n"
             ),
             &format!(
-                "✓ {shown} est créée ({n} fichiers).\n\n  cd {name}\n  facile dev        http://localhost:3000\n  facile test       ses tests, en mémoire\n\nBase de données : Nuage DB, dans data/ pendant le développement ; donnez NUAGE_URL et NUAGE_TOKEN (ou DATABASE_URL) en production.\nEnsuite : `facile make:page about`, `facile make:api Post title:string` ; `facile help` liste les commandes.\n"
+                "✓ {shown} est créée ({n} fichiers).\n\n  cd {name}\n  facile dev        http://localhost:3000\n  facile test       ses tests, en mémoire\n\nBase de données : Nuage DB, dans data/ pendant le développement ; donnez NUAGE_URL et NUAGE_TOKEN (ou DATABASE_URL) en production.\n{git}Ensuite : `facile make:page about`, `facile make:api Post title:string` ; `facile help` liste les commandes.\n"
             ),
         )
     );
     Ok(())
+}
+
+/// The branch of the repository of a new application: the one its README pushes (`git push heroku main`).
+const BRANCH: &str = "main";
+
+/// `git init` in the folder of a new application, when `git` is there and
+/// the folder is not already inside a repository (an application made in a
+/// folder of a larger project belongs to that project's repository).
+/// Whether a repository was made; never an error: without `git`, or when it
+/// fails, the application is as complete, without a repository.
+fn init_git(dir: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    let git = |args: &[&str]| {
+        Command::new("git").args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
+    };
+    match git(&["rev-parse", "--is-inside-work-tree"]) {
+        // No `git` on this machine.
+        Err(_) => return false,
+        Ok(inside) if inside.success() => return false,
+        Ok(_) => {}
+    }
+    let branch = format!("--initial-branch={BRANCH}");
+    // A git from before 2.28 does not know the option: its own first branch then.
+    git(&["init", "--quiet", &branch]).is_ok_and(|s| s.success()) || git(&["init", "--quiet"]).is_ok_and(|s| s.success())
 }

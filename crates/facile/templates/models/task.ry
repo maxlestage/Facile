@@ -1,0 +1,5 @@
+## The tasks: a table of the database (`tasks`), also sent and received as JSON.
+tasks = model("tasks" {
+  title: field(:text {required: true max: 120})
+  done: field(:bool {default: false})
+})

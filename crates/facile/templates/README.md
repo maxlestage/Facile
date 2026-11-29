@@ -1,4 +1,4 @@
-# {{nom}}
+# {{name}}
 
 An application written in [Rythme](https://github.com/maxlestage/Rythme) with [Facile](https://github.com/maxlestage/Facile).
 
@@ -11,7 +11,7 @@ facile doctor       # checks what the project needs
 facile serve        # for production (PORT, WEB_CONCURRENCY, APP_KEY, NUAGE_URL or DATABASE_URL)
 ```
 
-{{fichiers}}
+{{files}}
 
 ## Generators
 

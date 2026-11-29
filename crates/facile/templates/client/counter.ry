@@ -1,0 +1,16 @@
+# A component: computed on the server, then alive in the browser.
+
+fn init(props) = {n: props.start}
+
+fn update(state message) = match message
+  :plus -> {..state n: state.n + 1}
+  :minus -> {..state n: state.n - 1}
+end
+
+fn view(state) = div({class: "counter"} [
+  button({on_click: :minus "aria-label": "minus"} ["−"])
+  strong([state.n])
+  button({on_click: :plus "aria-label": "plus"} ["+"])
+])
+
+component = {name: "counter" init update view}
