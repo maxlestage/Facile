@@ -306,7 +306,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `client.delete(path options)` | Sends `DELETE path`, like `client.post`. |
 | `client.request(method path options)` | Sends a request of any method: `client.request(:head "/")`, `client.request(:options "/api/tasks")`. |
 | `client.login(user)` | Logs a user in for the next requests of the test, without the login page: `client.login({email: "ada@example.com"})` makes the user when it does not exist (`name`, `password`, and `admin: true` for an administrator), and gives it. Needs `auth.accounts`. With an application first, logs in to that one. |
-| `client.logout()` | Logs out: the next requests of the test come from a visitor. The other cookies are kept. |
+| `client.logout()` | Logs out: the next requests of the test come from a visitor. The other cookies are kept. A login kept on the server (`settings(app {session: {store: :kv}})`) is deleted from the store, as the page of logout does. |
 | `client.forget()` | Forgets every cookie: the next request comes from a new visitor. |
 | `client.cookies()` | The cookies the responses of this test have set, by name: `client.cookies().facile_session`. |
 

@@ -306,7 +306,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `client.delete(path options)` | Envoie `DELETE chemin`, comme `client.post`. |
 | `client.request(method path options)` | Envoie une requête de n'importe quelle méthode : `client.request(:head "/")`, `client.request(:options "/api/taches")`. |
 | `client.login(user)` | Connecte un utilisateur pour les requêtes suivantes du test, sans passer par la page de connexion : `client.login({email: "ada@example.com"})` crée l'utilisateur s'il n'existe pas (`name`, `password`, et `admin: true` pour un administrateur), et le donne. Demande `auth.accounts`. Avec une application en premier, connecte à celle-là. |
-| `client.logout()` | Déconnecte : les requêtes suivantes du test viennent d'un visiteur. Les autres cookies sont gardés. |
+| `client.logout()` | Déconnecte : les requêtes suivantes du test viennent d'un visiteur. Les autres cookies sont gardés. Une connexion gardée sur le serveur (`settings(app {session: {store: :kv}})`) est supprimée du stockage, comme le fait la page de déconnexion. |
 | `client.forget()` | Oublie tous les cookies : la requête suivante vient d'un nouveau visiteur. |
 | `client.cookies()` | Les cookies que les réponses de ce test ont posés, par nom : `client.cookies().facile_session`. |
 
