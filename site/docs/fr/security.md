@@ -158,7 +158,7 @@ app("Site")
 | | Ce qui le protège |
 |---|---|
 | Les mots de passe | hachés avec Argon2id (les paramètres de l'OWASP) ; une adresse sans compte met autant de temps à être refusée qu'un mauvais mot de passe |
-| Les essais | 5 échecs par compte et par adresse (connexions, demandes de réinitialisation, codes à deux facteurs), puis `429` avec `Retry-After` pendant 15 minutes, comptés par tous les workers ensemble |
+| Les essais | 5 échecs par compte et par adresse (connexions, demandes de réinitialisation, codes à deux facteurs), puis `429` avec `Retry-After` pendant 15 minutes, comptés par tous les workers ensemble, et par toutes les instances qui partagent la base (les compteurs sont dans son [stockage clé-valeur](/docs/authentication#comment-cela-vous-protege)) |
 | Les sessions et les connexions | des cookies signés avec HMAC-SHA256 et `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` en production et sur le HTTPS du serveur ; changer de mot de passe met fin à toutes les connexions |
 | Les liens de réinitialisation | signés, une heure, un seul usage ; la page répond de la même façon que l'adresse ait un compte ou non |
 | Les codes à deux facteurs | TOTP (RFC 6238), avec toute application d'authentification ; le secret est chiffré dans la base (XChaCha20-Poly1305), pour la ligne de son utilisateur |

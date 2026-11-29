@@ -207,9 +207,10 @@ pub fn login(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     let address = users::normalize_email(&s.fields.email);
     let key = state.throttle_key("login", &format!("{address}|{}", s.ip));
     let throttle = state.config.throttle;
-    if let Err(wait) = throttle.check(&key) {
-        return done(too_many(&state, wait, |m| pages::login(&state.config, &s.fields, Some(m), None)));
-    }
+    let failures = match throttle.check(&key).map_err(database(f, span))? {
+        Ok(failures) => failures,
+        Err(wait) => return done(too_many(&state, wait, |m| pages::login(&state.config, &s.fields, Some(m), None))),
+    };
     let user = users::find_by_email(&address).map_err(database(f, span))?;
     // An address without an account (or without a password) takes as long as a wrong password.
     let valid = match user.as_ref().filter(|u| !u.password_hash.is_empty()) {
@@ -217,10 +218,10 @@ pub fn login(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
         None => state.hasher.verify_dummy(&s.fields.password),
     };
     let Some(mut user) = user.filter(|_| valid) else {
-        throttle.hit(&key);
+        throttle.hit(&key).map_err(database(f, span))?;
         return done(page(422, pages::login(&state.config, &s.fields, Some(t.bad_credentials), None)));
     };
-    throttle.clear(&key);
+    throttle.succeeded(&key, failures).map_err(database(f, span))?;
     promote(&state, &mut user).map_err(database(f, span))?;
     if state.asks_code(&user) {
         let token = state.pending.sign(&user.claim(), Some(Duration::from_secs(PENDING_SECONDS)));
@@ -308,11 +309,11 @@ pub fn forgot(it: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     let address = users::normalize_email(&s.fields.email);
     let key = state.throttle_key("reset", &format!("{address}|{}", s.ip));
     let throttle = state.config.throttle;
-    if let Err(wait) = throttle.check(&key) {
+    if let Err(wait) = throttle.check(&key).map_err(database(f, span))? {
         return done(too_many(&state, wait, |m| pages::forgot(&state.config, &s.fields, Some(pages::error(m)))));
     }
     // Every request counts, whether the address has an account or not.
-    throttle.hit(&key);
+    throttle.hit(&key).map_err(database(f, span))?;
     if let Some(user) = users::find_by_email(&address).map_err(database(f, span))? {
         let token = state.reset.sign(&user.claim(), Some(Duration::from_secs(RESET_SECONDS)));
         let url = format!("{}{}?token={}", base_url(&state, &s), state.config.path("/reset-password"), encode_component(&token));
@@ -458,7 +459,12 @@ pub fn disable_two_factor(_: &mut Interp, _: &[Value], span: Span) -> Fallible<V
     let t = pages::texts(&state.config.lang);
     // A code has a million values: the tries are counted, as at the login.
     let key = state.throttle_key("two-factor", &user.email);
-    match state.config.throttle.attempt(&key, || state.totp_of(&user).is_some_and(|totp| totp.verify(&s.fields.code))) {
+    match state
+        .config
+        .throttle
+        .attempt(&key, || state.totp_of(&user).is_some_and(|totp| totp.verify(&s.fields.code)))
+        .map_err(database(f, span))?
+    {
         Ok(true) => {
             users::set_two_factor(user.id, None).map_err(database(f, span))?;
             forget_seen();
@@ -505,7 +511,12 @@ pub fn challenge(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     };
     let t = pages::texts(&state.config.lang);
     let key = state.throttle_key("two-factor", &user.email);
-    match state.config.throttle.attempt(&key, || state.totp_of(&user).is_some_and(|totp| totp.verify(&s.fields.code))) {
+    match state
+        .config
+        .throttle
+        .attempt(&key, || state.totp_of(&user).is_some_and(|totp| totp.verify(&s.fields.code)))
+        .map_err(database(f, span))?
+    {
         Ok(true) => done(log_in(&state, &user, &s.fields.next)),
         Ok(false) => done(page(422, pages::challenge(&state.config, &s.fields.next, Some(t.code_wrong)))),
         Err(wait) => done(too_many(&state, wait, |m| pages::challenge(&state.config, &s.fields.next, Some(m)))),

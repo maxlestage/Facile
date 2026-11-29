@@ -1038,6 +1038,153 @@ fn the_workers_count_failures_together() {
     });
 }
 
+/// A server of its own process, stopped when the test ends.
+struct Instance {
+    child: std::process::Child,
+    port: u16,
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Instance {
+    /// `facile serve` on the application of `dir`, with `database`.
+    fn start(dir: &std::path::Path, database: &str) -> Instance {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_facile"))
+            .args(["serve", dir.to_str().unwrap(), "--port", &port.to_string(), "--workers", "1", "--lang", "en"])
+            .env("DATABASE_URL", database)
+            .env_remove("PORT")
+            .env_remove("NUAGE_URL")
+            .env_remove("FACILE_ENV")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("facile serve starts");
+        let instance = Instance { child, port };
+        let start = std::time::Instant::now();
+        while instance.send("GET", "/login", "").is_none() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(30), "the server did not start");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        instance
+    }
+
+    /// The status of a request, a form when it has a body; `None` while nothing answers.
+    fn send(&self, method: &str, path: &str, body: &str) -> Option<u16> {
+        use std::io::{Read, Write};
+        let address = format!("127.0.0.1:{}", self.port).parse().unwrap();
+        let mut stream = std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500)).ok()?;
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).ok()?;
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nhost: localhost\r\naccept: text/html\r\nconnection: close\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).ok()?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).ok()?;
+        answer.split(' ').nth(1)?.parse().ok()
+    }
+
+    fn log_in(&self, email: &str, password: &str) -> Option<u16> {
+        self.send("POST", "/login", &form(&[("email", email), ("password", password)]))
+    }
+}
+
+/// Two servers behind a load balancer are two processes that share their
+/// database and nothing else: the failures one counts refuse the next try
+/// on the other.
+#[test]
+fn the_instances_that_share_a_database_count_failures_together() {
+    let dir = std::env::temp_dir().join(format!("facile-accounts-instances-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // `facile serve` is production: passwords are hashed with Argon2id, as on a real server.
+    let app = format!("fn home(req) = \"Hello\"\n\napp(\"Essai\")\n  |> auth.accounts({{secret: \"{KEY}\"}})\n  |> on_get(\"/\" home)\n");
+    std::fs::write(dir.join("app.ry"), app).unwrap();
+    let database = format!("sqlite://{}", dir.join("shared.db").display());
+    let one = Instance::start(&dir, &database);
+    let two = Instance::start(&dir, &database);
+    let email = address("balanced");
+    let sign_up = form(&[("name", "Balanced"), ("email", &email), ("password", "long enough"), ("password_confirmation", "long enough")]);
+    assert_eq!(one.send("POST", "/register", &sign_up), Some(303));
+    // Five failures, on whichever instance the balancer picked.
+    for instance in [&one, &two, &one, &two, &one] {
+        assert_eq!(instance.log_in(&email, "a guess"), Some(422));
+    }
+    // The sixth try is refused by both, even with the right password.
+    assert_eq!(two.log_in(&email, "long enough"), Some(429));
+    assert_eq!(one.log_in(&email, "long enough"), Some(429));
+    // Another account is not concerned; and a success on one instance
+    // forgets the failures counted by the other.
+    let other = address("careless");
+    let sign_up = form(&[("name", "Careless"), ("email", &other), ("password", "long enough"), ("password_confirmation", "long enough")]);
+    assert_eq!(two.send("POST", "/register", &sign_up), Some(303));
+    for _ in 0..2 {
+        for instance in [&one, &two, &one, &two] {
+            assert_eq!(instance.log_in(&other, "a typo"), Some(422));
+        }
+        assert_eq!(two.log_in(&other, "long enough"), Some(303));
+    }
+    drop((one, two));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where the counts are: in the key-value store of a database that can be
+/// shared, under a digest; in the memory of the server with `memory://`,
+/// where the store of the application keeps nothing of them.
+#[test]
+fn the_failures_are_counted_in_the_store_of_a_shared_database() {
+    let file = std::env::temp_dir().join(format!("facile-accounts-store-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let email = address("counted");
+    let known = email.clone();
+    with_folder("accounts", Some(format!("sqlite://{}", file.display())), move |rt| {
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Counted", &known, "long enough").status, 303);
+        let mut b = Browser::from("203.0.113.40");
+        assert!(facile::kv::keys("").unwrap().is_empty());
+        for n in 1..=5 {
+            assert_eq!(log_in(&mut b, rt, &known, "a guess").status, 422);
+            let keys = facile::kv::keys("facile:throttle:").unwrap();
+            assert_eq!(keys.len(), 1, "{keys:?}");
+            assert!(!keys[0].contains("counted") && !keys[0].contains("203.0.113"), "{keys:?}");
+            assert_eq!(facile::kv::get(&keys[0]), Ok(Some(n.to_string())));
+        }
+        // The counter ends with the 15 minutes its first failure started.
+        let keys = facile::kv::keys("").unwrap();
+        assert!(matches!(facile::kv::ttl(&keys[0]), Ok(Some(ms)) if ms > 890_000 && ms <= 900_000));
+    });
+    // Another server on that database, with nothing of the first one's memory.
+    facile::secure::throttle::forget();
+    with_folder("accounts", Some(format!("sqlite://{}", file.display())), move |rt| {
+        let mut b = Browser::from("203.0.113.40");
+        let a = log_in(&mut b, rt, &email, "long enough");
+        assert_eq!(a.status, 429, "{}", a.body);
+        let wait: u64 = a.header("retry-after").unwrap().parse().unwrap();
+        assert!((1..=900).contains(&wait), "{wait}");
+        // From another address the owner logs in: a login without failures writes nothing in the store.
+        assert_eq!(log_in(&mut Browser::from("203.0.113.41"), rt, &email, "long enough").status, 303);
+        assert_eq!(facile::kv::keys("").unwrap().len(), 1);
+    });
+    let _ = std::fs::remove_file(&file);
+    // In memory: counted as before, and the store of the application is left alone.
+    let email = address("in-memory");
+    with_folder("accounts", None, move |rt| {
+        assert_eq!(sign_up(&mut Browser::default(), rt, "Memory", &email, "long enough").status, 303);
+        let before = facile::kv::keys("").unwrap();
+        let mut b = Browser::from("203.0.113.42");
+        for _ in 0..5 {
+            assert_eq!(log_in(&mut b, rt, &email, "a guess").status, 422);
+        }
+        assert_eq!(log_in(&mut b, rt, &email, "long enough").status, 429);
+        assert_eq!(facile::kv::keys("").unwrap(), before);
+    });
+}
+
 #[test]
 fn a_login_is_read_by_every_worker() {
     let app = app_with("", "");

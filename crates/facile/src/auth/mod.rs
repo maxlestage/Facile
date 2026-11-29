@@ -6,7 +6,10 @@
 //! - passwords are hashed with Argon2id; an address without an account
 //!   takes as long to refuse as one with a wrong password;
 //! - failed logins, requests for a reset link and two-factor codes are
-//!   counted per account and address: 5 failures, then 15 minutes;
+//!   counted per account and address: 5 failures, then 15 minutes. The
+//!   counts are in the key-value store of the database, so that several
+//!   instances count together (in memory with `memory://`, see
+//!   [`crate::secure::throttle`]);
 //! - the login is a signed cookie (`HttpOnly`, `SameSite=Lax`), which a
 //!   change of password ends everywhere;
 //! - the reset link is signed, lasts one hour and works once;
@@ -66,8 +69,6 @@ pub struct Config {
     pub fast_hasher: bool,
     /// The language of the pages.
     pub lang: String,
-    /// What tells this application's counts of failures from another's.
-    pub seed: u64,
 }
 
 impl Default for Config {
@@ -84,7 +85,6 @@ impl Default for Config {
             throttle: Throttle::default(),
             fast_hasher: false,
             lang: "en".into(),
-            seed: 0,
         }
     }
 }
@@ -141,7 +141,8 @@ pub(crate) fn given<'a>(options: &'a Value, key: &str) -> Option<&'a Value> {
 
 /// Reads what the application asked (its field `accounts`) when it is
 /// loaded, on its thread. `seed` is the same on every worker of this
-/// application. An error for what cannot run: the hasher of tests in production.
+/// application, and tells its counts of failures in memory from another
+/// application's. An error for what cannot run: the hasher of tests in production.
 pub fn prepare(app: &Value, seed: u64, production: bool) -> Result<(), String> {
     STATE.with(|s| *s.borrow_mut() = None);
     MAILER.with(|m| *m.borrow_mut() = None);
@@ -185,11 +186,11 @@ pub fn prepare(app: &Value, seed: u64, production: bool) -> Result<(), String> {
             max: number(throttle.and_then(|t| given(t, "attempts"))).map_or(default.throttle.max, |n| n.min(u32::MAX as u64) as u32),
             window: number(throttle.and_then(|t| given(t, "minutes")))
                 .map_or(default.throttle.window, |m| Duration::from_secs(m.saturating_mul(60))),
+            scope: seed,
         },
         // The tests of `facile test` log in often: they never wait for Argon2id.
         fast_hasher: fast_hasher || crate::testing::active(),
         lang: settings.and_then(|s| field(s, "lang")).map(|l| l.display()).unwrap_or_else(crate::runtime::default_lang),
-        seed,
     };
     users::remember();
     MAILER.with(|m| *m.borrow_mut() = given(options, "mailer").filter(|f| f.is_callable()).cloned());
@@ -302,9 +303,9 @@ impl State {
         self.config.two_factor && self.totp_of(user).is_some()
     }
 
-    /// A key of the counts of failures, for this application only.
+    /// A key of the counts of failures: what is tried, and by whom.
     fn throttle_key(&self, what: &str, who: &str) -> String {
-        format!("{:x}|{what}|{who}", self.config.seed)
+        format!("{what}|{who}")
     }
 }
 

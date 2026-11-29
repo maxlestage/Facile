@@ -158,7 +158,7 @@ app("Site")
 | | What protects it |
 |---|---|
 | Passwords | hashed with Argon2id (OWASP's parameters); an address without an account takes as long to refuse as a wrong password |
-| Guessing | 5 failures per account and address (logins, reset requests, two-factor codes), then `429` with `Retry-After` for 15 minutes, counted by all the workers together |
+| Guessing | 5 failures per account and address (logins, reset requests, two-factor codes), then `429` with `Retry-After` for 15 minutes, counted by all the workers together, and by all the instances that share the database (the counters are in its [key-value store](/en/docs/authentication#how-it-protects-you)) |
 | Sessions and logins | cookies signed with HMAC-SHA256 and `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` in production and over the server's own HTTPS; a change of password ends every login |
 | Reset links | signed, one hour, one use; the page answers the same whether the address has an account or not |
 | Two-factor codes | TOTP (RFC 6238), with any authenticator app; the secret is encrypted in the database (XChaCha20-Poly1305), for the row of its user |
