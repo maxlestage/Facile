@@ -14,6 +14,7 @@ pub mod http;
 pub mod idempotency;
 pub mod kv;
 pub mod migrations;
+pub mod multipart;
 pub mod natives;
 pub mod openapi;
 pub mod ops;

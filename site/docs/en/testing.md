@@ -87,7 +87,8 @@ Tests run one after the other, in the order of their file. The application runs 
 |---|---|
 | `json: {title: "Milk"}` | a JSON body, with `content-type: application/json` |
 | `form: {email: "ada@example.com"}` | the body of a form, encoded; a list sends its name several times |
-| `body: "text"` | a raw body |
+| `body: "text"` | a raw body: a text, or bytes (`body: [137 80 78 71]`) sent as they are |
+| `multipart: {title: "Holidays" photo: {filename: "beach.png" content_type: "image/png" body: bytes}}` | a form with files, as a browser sends it: a field whose value is a record with a `filename` is a file (`body` is its content, a text or bytes; `content_type` is guessed from the name when not given); a list sends its name several times |
 | `headers: {accept: "text/html" "x-api-key": "secret"}` | headers; one written here replaces the one `json` or `form` sets |
 | `query: {q: "two words" page: 2}` | the query, encoded, added to the path |
 
@@ -108,6 +109,7 @@ Each function gives the response as a record:
 | `response.status` | the status, a number: `assert_eq(response.status 404)` |
 | `response.headers` | a record, by name in lowercase: `response.headers.location`, `response.headers["content-type"]`; a header sent several times has its values separated by commas |
 | `response.body` | the body, a text |
+| `response.bytes()` | the body as it came, a list of bytes: what is not text (an image, a download) |
 | `response.json` | the body read as JSON when the response is JSON (objects are records: `response.json.title`), `None` otherwise |
 
 Redirections are not followed: a handler that returns `redirect("/")` gives the status `303` and `response.headers.location`.

@@ -87,7 +87,8 @@ Les tests passent l'un après l'autre, dans l'ordre de leur fichier. L'applicati
 |---|---|
 | `json: {titre: "Lait"}` | un corps JSON, avec `content-type: application/json` |
 | `form: {email: "ada@example.com"}` | le corps d'un formulaire, encodé ; une liste envoie son nom plusieurs fois |
-| `body: "texte"` | un corps brut |
+| `body: "texte"` | un corps brut : un texte, ou des octets (`body: [137 80 78 71]`) envoyés tels quels |
+| `multipart: {titre: "Vacances" photo: {filename: "plage.png" content_type: "image/png" body: octets}}` | un formulaire avec des fichiers, comme l'envoie un navigateur : un champ dont la valeur est un enregistrement avec un `filename` est un fichier (`body` est son contenu, un texte ou des octets ; `content_type` est deviné d'après le nom quand il n'est pas donné) ; une liste envoie son nom plusieurs fois |
 | `headers: {accept: "text/html" "x-api-key": "secret"}` | des en-têtes ; un en-tête écrit ici remplace celui que posent `json` ou `form` |
 | `query: {q: "deux mots" page: 2}` | la requête, encodée, ajoutée au chemin |
 
@@ -108,6 +109,7 @@ Chaque fonction donne la réponse dans un enregistrement :
 | `reponse.status` | le statut, un nombre : `assert_eq(reponse.status 404)` |
 | `reponse.headers` | un enregistrement, par nom en minuscules : `reponse.headers.location`, `reponse.headers["content-type"]` ; un en-tête envoyé plusieurs fois a ses valeurs séparées par des virgules |
 | `reponse.body` | le corps, un texte |
+| `reponse.bytes()` | le corps tel qu'il est arrivé, une liste d'octets : ce qui n'est pas du texte (une image, un téléchargement) |
 | `reponse.json` | le corps lu comme du JSON quand la réponse est du JSON (les objets sont des enregistrements : `reponse.json.titre`), `None` sinon |
 
 Les redirections ne sont pas suivies : un handler qui renvoie `redirect("/")` donne le statut `303` et `reponse.headers.location`.

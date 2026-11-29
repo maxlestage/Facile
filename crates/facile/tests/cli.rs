@@ -122,19 +122,19 @@ fn the_tests_written_in_rythme_run_against_the_application_in_memory() {
         .says("  ✓ client.login makes the user and logs it in\n")
         .says("  ✓ on_start runs once per test for each application\n")
         .says("models/note.ry\n  ✓ the application starts with three notes\n")
-        .says("6 file(s), 31 test(s): 31 passed, 0 failed")
+        .says("6 file(s), 32 test(s): 32 passed, 0 failed")
         // The key of the tests is made for them: nothing says one is missing.
         .does_not_say("APP_KEY");
     assert!(!sqlite.exists() && !nuage.exists(), "the tests opened a database of the environment");
     assert!(!app.join("data").exists(), "the tests wrote in the project");
     // In the folder of the application, without naming it; and on SQLite in memory.
-    facile(&app, &["test"]).ok().says("31 passed, 0 failed");
-    facile(&app, &["test", "--sqlite"]).ok().says("31 passed, 0 failed");
+    facile(&app, &["test"]).ok().says("32 passed, 0 failed");
+    facile(&app, &["test", "--sqlite"]).ok().says("32 passed, 0 failed");
     assert!(!app.join(":memory:").exists());
     // Some tests only, by a part of their name, or by their file.
     facile(&app, &["test", "--filter", "LOGIN"])
         .ok()
-        .says("2 test(s): 2 passed, 0 failed, 29 left out by the filter")
+        .says("2 test(s): 2 passed, 0 failed, 30 left out by the filter")
         .does_not_say("a page: its status");
     facile(&app, &["test", "tests/state_test.ry"]).ok().says("1 file(s), 9 test(s): 9 passed, 0 failed");
     facile(&elsewhere, &["test", app.to_str().unwrap(), app.join("tests/accounts_test.ry").to_str().unwrap()])
@@ -198,7 +198,7 @@ fn what_client_refuses_says_what_to_write() {
         .says("✗ tests/too_early_test.ry: the file has errors, so its tests could not run")
         .says("client.get: `jsn` is not one of its options: {json: value}")
         .says("client.get: the path starts with `/` and has no space")
-        .says("client.post: a request has one body: `json`, `form` or `body`, not several")
+        .says("client.post: a request has one body: `json`, `form`, `body` or `multipart`, not several")
         .says("client.get: the header `bad name` cannot be sent")
         .says("client.request: the method comes first")
         .says("client.login: this needs accounts: add them to the application that is served")

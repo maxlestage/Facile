@@ -251,6 +251,25 @@ impl H2 {
 
     /// The whole response on a stream (the frames of other streams are dropped).
     pub fn response(&mut self, stream: u32) -> Answer {
+        self.response_bytes(stream).0
+    }
+
+    /// A request with a body: its headers, then its data in frames of 16 kB.
+    pub fn request_with_body(&mut self, stream: u32, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) {
+        let mut fields = vec![(":method", method), (":scheme", "https"), (":path", path), (":authority", "localhost")];
+        fields.extend_from_slice(headers);
+        self.send(HEADERS, END_HEADERS, stream, &block(&fields));
+        let mut chunks = body.chunks(16384).peekable();
+        if chunks.peek().is_none() {
+            self.send(DATA, END_STREAM, stream, &[]);
+        }
+        while let Some(chunk) = chunks.next() {
+            self.send(DATA, if chunks.peek().is_none() { END_STREAM } else { 0 }, stream, chunk);
+        }
+    }
+
+    /// Like `response`, with the body as it came too.
+    pub fn response_bytes(&mut self, stream: u32) -> (Answer, Vec<u8>) {
         let mut answer = Answer { status: 0, headers: Vec::new(), body: String::new() };
         let mut body = Vec::new();
         loop {
@@ -281,7 +300,7 @@ impl H2 {
             }
             if frame.flags & END_STREAM != 0 && matches!(frame.kind, HEADERS | DATA) {
                 answer.body = String::from_utf8_lossy(&body).into_owned();
-                return answer;
+                return (answer, body);
             }
         }
     }

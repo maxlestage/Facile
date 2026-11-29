@@ -42,6 +42,19 @@ fn socket(event) = match event.type
   _ -> []
 end
 
+## A form with files: what was read of it.
+fn upload(req)
+  form = req.multipart()?
+  file = form.files[0]
+  {fields: form.fields name: file.filename kind: file.content_type size: file.size bytes: file.bytes()}
+end
+
+## Bytes that are not text.
+fn png(req) = binary([137 80 78 71 13 10 26 10 0 255] "image/png")
+
+## How many bytes the body has.
+fn size(req) = {size: len(req.bytes())}
+
 fn first_notes() = db.insert_all(note.notes [{title: "First"} {title: "Second" pinned: true}])
 
 app("Client")
@@ -58,6 +71,9 @@ app("Client")
   |> on_get("/limited" fn(req) = "ok" [mw.rate_limit(2)])
   |> on_get("/counted" counted)
   |> on_get("/broken" broken)
+  |> on_post("/upload" upload)
+  |> on_get("/png" png)
+  |> on_post("/size" size)
   |> on_ws("/socket" socket)
   |> health()
   |> metrics()

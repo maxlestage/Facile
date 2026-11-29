@@ -44,6 +44,25 @@ test "a form, a raw body, headers and a query"
   assert_eq(client.post("/echo" {json: {a: 1} headers: {"Content-Type": "application/vnd.api+json"}}).json.kind "application/vnd.api+json")
 end
 
+test "bytes, and a form with files"
+  photo = {filename: "beach.png" content_type: "image/png" body: [137 80 78 71 0 255]}
+  sent = client.post("/upload" {multipart: {title: "Holidays" photo: photo}}).json
+  assert_eq(sent.fields {title: "Holidays"})
+  assert_eq(sent.name "beach.png")
+  assert_eq(sent.kind "image/png")
+  assert_eq(sent.size 6)
+  assert_eq(sent.bytes [137 80 78 71 0 255])
+  assert_eq(client.post("/upload" {body: "not a form"}).status 415)
+  image = client.get("/png")
+  assert_eq(image.headers["content-type"] "image/png")
+  assert_eq(image.bytes() [137 80 78 71 13 10 26 10 0 255])
+  assert_eq(client.post("/size" {body: [0 255 1]}).json.size 3)
+  assert_eq(client.post("/size" {body: "é"}).json.size 2)
+  # The body of a text, as bytes.
+  assert_eq(client.get("/png").bytes().len 10)
+  assert_eq(client.post("/size" {body: "é"}).bytes() bytes("\{\"size\":2}"))
+end
+
 test "any method"
   assert_eq(client.request(:delete "/echo").json.method "delete")
   options = client.request(:options "/api/notes")

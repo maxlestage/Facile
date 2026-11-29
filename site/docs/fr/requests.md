@@ -39,6 +39,53 @@ end
 
 Comme tout `valeur.nom()` de Rythme, ce sont aussi des fonctions de leur nom : `req.ip()` est `ip(req)`, `req.cookie("theme")` est `cookie(req "theme")`. `facile check` les connaît toutes, dans un texte aussi (`"Bonjour {req.ip()}"`) ; un nom qu'il ne connaît pas après le point est un avertissement (`W005`), avec le nom le plus proche qu'il connaît.
 
+## Octets et fichiers
+
+`req.body()` est le corps lu comme du texte. `req.bytes()` est le corps tel qu'il est arrivé, quoi qu'il contienne (une image, un PDF, un webhook signé) : une liste d'octets, des nombres entiers de 0 à 255, la même valeur que donne `bytes("texte")` de Rythme et que prend `ws.send_binary` des WebSockets. `binary(octets type)` renvoie des octets tels quels :
+
+```rythme
+fn vignette(req) = binary(req.bytes() "image/png")
+```
+
+Un formulaire qui porte des fichiers est envoyé par le navigateur avec `enctype="multipart/form-data"`. `req.multipart()` le lit : `Ok({fields files})`, où `fields` est un enregistrement des champs qui ne sont pas des fichiers (comme les donne `req.form()`) et `files` la liste des fichiers.
+
+| Champ d'un fichier | Valeur |
+|---|---|
+| `file.name` | le nom du champ du formulaire (`<input type="file" name="photo">`) |
+| `file.filename` | le nom donné par le navigateur, sans aucun dossier (`plage.png`) : celui du visiteur, jamais un chemin auquel se fier |
+| `file.content_type` | son type de média, tel que le navigateur l'a dit (`image/png`), ou deviné d'après son nom |
+| `file.size` | sa taille, en octets |
+| `file.save(chemin)` | l'écrit sous un chemin du dossier de l'application (ses dossiers sont créés) : `Ok(chemin)` ou `Err(message)` |
+| `file.bytes()` | ses octets ; `file.body()` son contenu en texte |
+
+```rythme
+fn page_envoi(req) = page({title: "Une photo"} [
+  form({method: "post" action: "/photos" enctype: "multipart/form-data"} [
+    h("input" {type: "text" name: "legende"})
+    h("input" {type: "file" name: "photo" accept: "image/*"})
+    button("Envoyer")
+  ])
+])
+
+fn ajouter_photo(req)
+  formulaire = req.multipart({max_file: 5000000 max_files: 1})?
+  match formulaire.files
+    [photo] -> do
+      # Un nom à nous : celui du navigateur est celui du visiteur.
+      chemin = photo.save("uploads/{uuid()}.png")?
+      send_file(chemin) |> with_header("content-type" photo.content_type)
+    end
+    _ -> problem(422 "choisissez une photo")
+  end
+end
+
+app("Photos")
+  |> on_get("/photos/nouvelle" page_envoi)
+  |> on_post("/photos" ajouter_photo)
+```
+
+Ce qui ne convient pas est refusé avant que le handler n'aille plus loin, avec `?` : `415` quand la requête n'est pas un tel formulaire, `400` quand il est illisible (pas de délimiteur, une partie coupée ou sans nom), `413` au-delà d'une limite. Les limites sont des options, sous la limite de corps de l'application (8 Mio par défaut, `settings(app {body_limit: 20000000})` pour l'élever) : `{max_file: 5000000}` (le plus gros fichier, en octets ; la limite de corps quand elle n'est pas donnée), `{max_files: 20}`, `{max_parts: 100}` et `{max_field: 1048576}` (le plus gros champ qui n'est pas un fichier). Un fichier est lu là où il est dans le corps de sa requête : `save` le copie une fois, et n'est possible que pendant que cette requête est traitée. `file.bytes()` fait une liste de nombres, un par octet : pour un gros fichier, préférez `save`. Pour garder les octets dans la base, un champ de sorte `:binary` les prend, le fichier lui-même aussi : `db.insert(photos {legende: formulaire.fields.legende image: photo})`.
+
 ## Ce que renvoie un handler
 
 | Valeur renvoyée | Réponse |
@@ -73,6 +120,7 @@ redirect("/connexion")                       # 303 See Other (301, 302, 307, 308
 send_file("rapports/mars.pdf")               # un fichier, avec son type
 send_file("fichiers/facture-42.pdf" {download: "facture.pdf"})   # enregistré par le navigateur sous ce nom
 send_file(req.params.chemin {root: "envois"})  # un chemin venu de la requête, gardé dans un dossier (404 sinon)
+binary(req.bytes() "image/png")              # des octets, tels quels
 no_content()                                 # 204
 problem(422 "le titre manque")              # {"error": "le titre manque"} et 422
 
@@ -93,6 +141,7 @@ json(produits)
 | une redirection | `redirect(url)`, `redirect(url 301)` |
 | un fichier | `send_file(chemin)` |
 | un téléchargement | `send_file(chemin {download: "nom.pdf"})` |
+| des octets | `binary(octets "image/png")` |
 | un en-tête, un cookie | `with_header(res nom valeur)`, `with_cookie(res nom valeur options)` |
 | une session | `with_session(res {panier: [1 2]})`, `clear_session(res)` (voir [Authentification](/docs/authentication)) |
 

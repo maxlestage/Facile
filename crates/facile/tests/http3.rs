@@ -18,6 +18,13 @@ fn home(req) = "bonjour"
 fn big(req) = text(repeat("abcdefghij" 30000))
 fn echo(req) = json({body: req.body() method: req.method cookie: req.cookie("b") host: req.header("host") agent: req.header("user-agent")})
 fn login(req) = with_cookie(text("ok") "sid" "1")
+fn bytes_back(req) = binary(req.bytes() "image/png")
+
+fn photo(req)
+  sent = req.multipart()?
+  file = sent.files[0]
+  binary(file.bytes() file.content_type) |> with_header("x-caption" sent.fields.caption)
+end
 
 app("Quic")
   |> middleware(mw.compress())
@@ -25,6 +32,8 @@ app("Quic")
   |> on_get("/big" big)
   |> on_post("/echo" echo)
   |> on_get("/login" login)
+  |> on_post("/bytes" bytes_back)
+  |> on_post("/photo" photo)
   |> metrics("/internal/metrics" {token: "un-jeton-de-plus-de-seize"})
 "#;
 
@@ -61,6 +70,11 @@ async fn connect(port: u16, cert: &Certificate) -> (quinn::Endpoint, Send) {
 
 /// A request and its whole response.
 async fn ask(send: &mut Send, port: u16, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
+    ask_bytes(send, port, method, target, headers, body).await.0
+}
+
+/// Like `ask`, with the body of the response as it came too.
+async fn ask_bytes(send: &mut Send, port: u16, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> (Answer, Vec<u8>) {
     let mut request = http::Request::builder().method(method).uri(format!("https://localhost:{port}{target}"));
     for (k, v) in headers {
         request = request.header(*k, *v);
@@ -75,16 +89,36 @@ async fn ask(send: &mut Send, port: u16, method: &str, target: &str, headers: &[
     while let Some(mut chunk) = stream.recv_data().await.expect("the body of the response") {
         bytes.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
     }
-    Answer {
+    let answer = Answer {
         status: response.status().as_u16(),
         headers: response.headers().iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string())).collect(),
         body: String::from_utf8_lossy(&bytes).into_owned(),
-    }
+    };
+    (answer, bytes)
 }
 
 fn run<T>(f: impl std::future::Future<Output = T>) -> T {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async { tokio::time::timeout(Duration::from_secs(60), f).await.expect("the test ends in time") })
+}
+
+#[test]
+fn bytes_and_forms_with_files_over_http_3() {
+    let (server, cert) = serve("h3-bodies", 1);
+    let port = server.port;
+    run(async {
+        let (_endpoint, mut send) = connect(port, &cert).await;
+        let bytes: Vec<u8> = (0..=255).chain([0xff, 0xfe, 0x00, 0xc3, 0x28]).collect();
+        let (a, body) = ask_bytes(&mut send, port, "POST", "/bytes", &[], &bytes).await;
+        assert_eq!((a.status, a.header("content-type")), (200, Some("image/png")));
+        assert_eq!(body, bytes);
+        let form = facile::multipart::write("xyz", &[("caption", None, b"Brest"), ("photo", Some(("p.png", "image/png")), &bytes)]);
+        let (a, body) = ask_bytes(&mut send, port, "POST", "/photo", &[("content-type", "multipart/form-data; boundary=xyz")], &form).await;
+        assert_eq!((a.status, a.header("x-caption")), (200, Some("Brest")));
+        assert_eq!(body, bytes);
+        let a = ask(&mut send, port, "POST", "/photo", &[("content-type", "multipart/form-data; boundary=xyz")], b"--xyz\r\nbroken").await;
+        assert_eq!(a.status, 400);
+    });
 }
 
 /// What `facile serve` says once it speaks HTTP/3: responses tell browsers (the first call decides for the program).

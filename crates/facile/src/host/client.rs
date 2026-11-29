@@ -22,14 +22,14 @@ use rythme::builtins::Builtin;
 use rythme::diagnostic::Fallible;
 use rythme::interp::Interp;
 use rythme::source::Span;
-use rythme::value::{Record, Value};
+use rythme::value::{Record, Shape, Value};
 
 use crate::auth::{users, PENDING_COOKIE, USER_COOKIE};
 use crate::http::{bad_in_name, breaks_line};
-use crate::testing::{parse_response, request, with_session, Session};
+use crate::testing::{parse_response_bytes, request_bytes, with_session, Session};
 
 /// The options of a request.
-const OPTIONS: [&str; 5] = ["json", "form", "body", "headers", "query"];
+const OPTIONS: [&str; 6] = ["json", "form", "body", "multipart", "headers", "query"];
 
 /// The application a call names first, and where its other arguments start.
 fn app_first(a: &[Value]) -> (Option<&Value>, usize) {
@@ -91,7 +91,7 @@ struct Call {
     method: String,
     target: String,
     headers: Vec<(String, String)>,
-    body: String,
+    body: Vec<u8>,
 }
 
 /// Reads `path` and `options` (`{json form body headers query}`) at `a[i]` and `a[i + 1]`.
@@ -110,14 +110,14 @@ fn call(name: &str, method: &str, a: &[Value], i: usize, span: Span) -> Fallible
     };
     if let Some((k, _)) = options.iter().find(|(k, _)| !OPTIONS.contains(&&***k)) {
         return wrong(
-            format!("`{k}` is not one of its options: {{json: value}}, {{form: {{name: \"Ada\"}}}}, {{body: \"text\"}}, {{headers: {{accept: \"text/html\"}}}}, {{query: {{page: 2}}}}"),
-            format!("`{k}` n'est pas l'une de ses options : {{json: valeur}}, {{form: {{nom: \"Ada\"}}}}, {{body: \"texte\"}}, {{headers: {{accept: \"text/html\"}}}}, {{query: {{page: 2}}}}"),
+            format!("`{k}` is not one of its options: {{json: value}}, {{form: {{name: \"Ada\"}}}}, {{body: \"text\"}}, {{multipart: {{photo: {{filename: \"me.png\" body: bytes}}}}}}, {{headers: {{accept: \"text/html\"}}}}, {{query: {{page: 2}}}}"),
+            format!("`{k}` n'est pas l'une de ses options : {{json: valeur}}, {{form: {{nom: \"Ada\"}}}}, {{body: \"texte\"}}, {{multipart: {{photo: {{filename: \"moi.png\" body: octets}}}}}}, {{headers: {{accept: \"text/html\"}}}}, {{query: {{page: 2}}}}"),
         );
     }
-    if [options.get("json"), options.get("form"), options.get("body")].iter().flatten().count() > 1 {
+    if [options.get("json"), options.get("form"), options.get("body"), options.get("multipart")].iter().flatten().count() > 1 {
         return wrong(
-            "a request has one body: `json`, `form` or `body`, not several".into(),
-            "une requête a un seul corps : `json`, `form` ou `body`, pas plusieurs".into(),
+            "a request has one body: `json`, `form`, `body` or `multipart`, not several".into(),
+            "une requête a un seul corps : `json`, `form`, `body` ou `multipart`, pas plusieurs".into(),
         );
     }
     let mut target = path.to_string();
@@ -137,9 +137,9 @@ fn call(name: &str, method: &str, a: &[Value], i: usize, span: Span) -> Fallible
         }
     }
     let mut headers: Vec<(String, String)> = Vec::new();
-    let mut body = String::new();
+    let mut body = Vec::new();
     if let Some(v) = options.get("json") {
-        body = to_json_text(v);
+        body = to_json_text(v).into_bytes();
         headers.push(("content-type".into(), "application/json".into()));
     } else if let Some(v) = options.get("form") {
         let Value::Record(f) = v else {
@@ -151,10 +151,15 @@ fn call(name: &str, method: &str, a: &[Value], i: usize, span: Span) -> Fallible
                 ),
             );
         };
-        body = pairs(f);
+        body = pairs(f).into_bytes();
         headers.push(("content-type".into(), "application/x-www-form-urlencoded".into()));
+    } else if let Some(v) = options.get("multipart") {
+        let (boundary, form) = multipart_body(name, v, span)?;
+        body = form;
+        headers.push(("content-type".into(), format!("multipart/form-data; boundary={boundary}")));
     } else if let Some(v) = options.get("body") {
-        body = v.display();
+        // Bytes (`[137 80 78 71]`, `file_bytes`) are sent as they are.
+        body = crate::host::request::bytes_of(v).unwrap_or_else(|| v.display().into_bytes());
     }
     match options.get("headers") {
         None => {}
@@ -182,6 +187,58 @@ fn call(name: &str, method: &str, a: &[Value], i: usize, span: Span) -> Fallible
     Ok(Call { method: method.to_string(), target, headers, body })
 }
 
+/// `{multipart: {title: "Hello" photo: {filename: "me.png" content_type: "image/png" body: bytes}}}`:
+/// the body a browser sends for a form with files, and its boundary. A
+/// field whose value is a record with a `filename` is a file; its `body` is
+/// a text or bytes.
+fn multipart_body(name: &str, v: &Value, span: Span) -> Fallible<(String, Vec<u8>)> {
+    let wrong = |en: String, fr: String| Err(error(name, tr(&en, &fr), span));
+    let Value::Record(form) = v else {
+        return wrong(
+            format!("`multipart` is a record of fields, files among them (`{{multipart: {{title: \"Hello\" photo: {{filename: \"me.png\" content_type: \"image/png\" body: bytes}}}}}}`), not {}", short(v)),
+            format!("`multipart` est un enregistrement de champs, dont des fichiers (`{{multipart: {{titre: \"Bonjour\" photo: {{filename: \"moi.png\" content_type: \"image/png\" body: octets}}}}}}`), pas {}", short(v)),
+        );
+    };
+    let content = |v: Option<&Value>| match v {
+        None | Some(Value::Unit) => Vec::new(),
+        Some(v) => crate::host::request::bytes_of(v).unwrap_or_else(|| v.display().into_bytes()),
+    };
+    // Each part: its name, its file name and media type when it is a file, its content.
+    type Part = (String, Option<(String, String)>, Vec<u8>);
+    let mut parts: Vec<Part> = Vec::new();
+    for (k, v) in form.iter() {
+        let one = |v: &Value| match v {
+            Value::Record(file) if file.get("filename").is_some() => {
+                let filename = file.get("filename").map(|f| f.display()).unwrap_or_default();
+                let kind = match file.get("content_type") {
+                    Some(t) => t.display(),
+                    None => crate::http::content_type(&filename).to_string(),
+                };
+                (k.to_string(), Some((filename, kind)), content(file.get("body")))
+            }
+            v => (k.to_string(), None, content(Some(v))),
+        };
+        match v {
+            // A list: the field several times (`<input type="file" multiple>`).
+            Value::List(l) if crate::host::request::bytes_of(v).is_none() => l.iter().for_each(|x| parts.push(one(x))),
+            v => parts.push(one(v)),
+        }
+    }
+    // A boundary that no content holds.
+    let mut n = 0u32;
+    let boundary = loop {
+        let b = format!("facile-test-boundary-{n:08x}");
+        let needle = format!("--{b}");
+        if !parts.iter().any(|(_, _, c)| c.windows(needle.len()).any(|w| w == needle.as_bytes())) {
+            break b;
+        }
+        n += 1;
+    };
+    let borrowed: Vec<crate::multipart::Written<'_>> =
+        parts.iter().map(|(k, f, c)| (k.as_str(), f.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), c.as_slice())).collect();
+    Ok((boundary.clone(), crate::multipart::write(&boundary, &borrowed)))
+}
+
 /// A cookie a response sets: its name, and its value, or `None` when the
 /// response removes it (`Max-Age=0`, or a date of the past).
 fn set_cookie(line: &str) -> Option<(String, Option<String>)> {
@@ -207,10 +264,12 @@ fn send(it: &mut Interp, name: &str, app: Option<&Value>, call: Call, span: Span
         if !cookies.is_empty() && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("cookie")) {
             headers.push(("cookie", &cookies));
         }
-        let mut req = request(&call.method, &call.target, &headers, &call.body);
+        let mut req = request_bytes(&call.method, &call.target, &headers, &call.body);
         // As a browser on the machine of the server.
         req.peer = Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-        let answer = parse_response(&session.send(it, app, &req)?);
+        let out = session.send(it, app, &req)?;
+        let (status, headers, body) = parse_response_bytes(&out);
+        let answer = (status, headers, body.to_vec());
         for (k, v) in &answer.1 {
             if k == "set-cookie" {
                 if let Some((name, value)) = set_cookie(v) {
@@ -224,8 +283,25 @@ fn send(it: &mut Interp, name: &str, app: Option<&Value>, call: Call, span: Span
         Ok(answer)
     })?;
     let json = match headers.iter().find(|(k, _)| k == "content-type") {
-        Some((_, kind)) if kind.contains("json") => parse_json(it, body.as_bytes()).unwrap_or_else(|_| it.none()),
+        Some((_, kind)) if kind.contains("json") => parse_json(it, &body).unwrap_or_else(|_| it.none()),
         _ => it.none(),
+    };
+    // The body as text; bytes that are not UTF-8 are kept for `res.bytes()`.
+    let text = match std::str::from_utf8(&body) {
+        Ok(t) => Value::text(t),
+        Err(_) => {
+            let t = Value::text(&String::from_utf8_lossy(&body));
+            if let Value::Text(shown) = &t {
+                RAW.with(|r| {
+                    let mut r = r.borrow_mut();
+                    if r.len() >= KEPT_ANSWERS {
+                        r.remove(0);
+                    }
+                    r.push((shown.clone(), body));
+                });
+            }
+            t
+        }
     };
     // A header sent several times: its values, separated by commas.
     let mut all = Record::new();
@@ -236,12 +312,30 @@ fn send(it: &mut Interp, name: &str, app: Option<&Value>, call: Call, span: Span
         };
         all.set(Rc::from(k.as_str()), Value::text(&value));
     }
-    Ok(util::record(vec![
-        ("status", Value::Int(i64::from(status))),
-        ("headers", Value::Record(Rc::new(all))),
-        ("body", Value::text(&body)),
-        ("json", json),
-    ]))
+    let vals = [Value::Int(i64::from(status)), Value::Record(Rc::new(all)), text, json];
+    Ok(Value::Record(Rc::new(util::shaped(ANSWER.with(|s| s.clone()), vals))))
+}
+
+thread_local! {
+    /// The shape of the responses `client` gives: `res.bytes()` knows them by it.
+    static ANSWER: Rc<Shape> = Rc::new(Shape::new(["status", "headers", "body", "json"].iter().map(|k| Rc::from(*k)).collect()));
+    /// The bodies that are not text, of the last responses: their text, and their bytes.
+    static RAW: std::cell::RefCell<Vec<(rythme::value::Text, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// How many bodies that are not text are kept for `res.bytes()`.
+const KEPT_ANSWERS: usize = 32;
+
+/// Whether a value is a response that `client` gave.
+pub fn is_answer(v: &Value) -> bool {
+    matches!(v, Value::Record(r) if ANSWER.with(|s| Rc::ptr_eq(s, r.shape())))
+}
+
+/// `res.bytes()`: the body of a response of `client`, as it came.
+pub fn bytes_of_answer(v: &Value, _span: Span) -> Fallible<Value> {
+    let Some(Value::Text(body)) = field(v, "body") else { return Ok(Value::list(Vec::new())) };
+    let raw = RAW.with(|r| r.borrow().iter().find(|(t, _)| t.as_ptr() == body.as_ptr()).map(|(_, b)| crate::host::request::byte_list(b)));
+    Ok(raw.unwrap_or_else(|| crate::host::request::byte_list(body.as_bytes())))
 }
 
 fn with_method(it: &mut Interp, name: &str, method: &str, a: &[Value], span: Span) -> Fallible<Value> {
@@ -376,8 +470,8 @@ pub static CLIENT: &[Builtin] = &[
         "In a test (`facile test`): sends `GET path` to the application of the project, without a port, and gives the response, `{status headers body json}` (`json` is the body read as JSON, or `None`). Options: `{headers: {accept: \"text/html\"} query: {page: 2}}`. `client.get(app path options)` asks an application built in the test. The cookies a response sets are sent back by the next requests of the test; redirections are not followed.",
         "Dans un test (`facile test`) : envoie `GET chemin` à l'application du projet, sans port, et donne la réponse, `{status headers body json}` (`json` est le corps lu comme du JSON, ou `None`). Options : `{headers: {accept: \"text/html\"} query: {page: 2}}`. `client.get(app chemin options)` interroge une application construite dans le test. Les cookies qu'une réponse pose sont renvoyés par les requêtes suivantes du test ; les redirections ne sont pas suivies."),
     host!("post", "client.post(path options)", 1, 3, post,
-        "Sends `POST path`, with one body: `{json: {title: \"Milk\"}}`, `{form: {email: \"ada@example.com\"}}` or `{body: \"text\"}`; also `headers` and `query`. Gives `{status headers body json}`. With an application first, asks that one.",
-        "Envoie `POST chemin`, avec un corps : `{json: {titre: \"Lait\"}}`, `{form: {email: \"ada@example.com\"}}` ou `{body: \"texte\"}` ; aussi `headers` et `query`. Donne `{status headers body json}`. Avec une application en premier, interroge celle-là."),
+        "Sends `POST path`, with one body: `{json: {title: \"Milk\"}}`, `{form: {email: \"ada@example.com\"}}`, `{body: \"text\"}` (or bytes, `{body: [137 80 78 71]}`) or a form with files, `{multipart: {title: \"Hello\" photo: {filename: \"me.png\" content_type: \"image/png\" body: bytes}}}`; also `headers` and `query`. Gives `{status headers body json}`; `res.bytes()` is its body as it came. With an application first, asks that one.",
+        "Envoie `POST chemin`, avec un corps : `{json: {titre: \"Lait\"}}`, `{form: {email: \"ada@example.com\"}}`, `{body: \"texte\"}` (ou des octets, `{body: [137 80 78 71]}`) ou un formulaire avec des fichiers, `{multipart: {titre: \"Bonjour\" photo: {filename: \"moi.png\" content_type: \"image/png\" body: octets}}}` ; aussi `headers` et `query`. Donne `{status headers body json}` ; `res.bytes()` est son corps tel qu'il est arrivé. Avec une application en premier, interroge celle-là."),
     host!("put", "client.put(path options)", 1, 3, put,
         "Sends `PUT path`, like `client.post`.",
         "Envoie `PUT chemin`, comme `client.post`."),

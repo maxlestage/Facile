@@ -29,6 +29,7 @@ pub fn install(it: &mut Interp) {
     facile_core::util::define(it, session::SESSION);
     facile_core::util::define(it, session::BY_NAME);
     facile_core::util::define(it, request::BY_NAME);
+    facile_core::util::define(it, request::BODIES);
     auth::install(it);
     facile_core::util::define(it, page::PAGE);
     facile_core::util::define(it, template::TEMPLATE);

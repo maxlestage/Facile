@@ -205,11 +205,7 @@ pub static GIVE: Builtin = host!("give", "give(req)", 1, 1, give, "", "");
 /// (`send_file`, a static file) keeps its file: its content is sent as it
 /// is, bytes that are not text included.
 pub fn as_seen(v: &Value) -> Value {
-    let seen = to_value(&from_value(v));
-    match (field(v, "file"), &seen) {
-        (Some(f), Value::Record(r)) => util::with_field(r, "file", f.clone()),
-        _ => seen,
-    }
+    keep_file(v, to_value(&from_value(v)))
 }
 
 /// A response as the record middlewares see (`next(req)` returns it).
@@ -322,6 +318,11 @@ pub fn from_value(v: &Value) -> Response {
             }
             let body = match b {
                 Some(Value::Text(s)) => Body::Text(s.clone()),
+                // Bytes (`binary`), sent as they are.
+                Some(Value::List(l)) => match super::request::bytes_of(&Value::List(l.clone())) {
+                    Some(bytes) => Body::Bytes(bytes),
+                    None => Body::Bytes(Value::List(l.clone()).display().into_bytes()),
+                },
                 Some(other) if !matches!(other, Value::Unit) => Body::Bytes(other.display().into_bytes()),
                 _ => Body::Empty,
             };
@@ -403,7 +404,7 @@ fn status(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         return Err(error("status", tr("an HTTP status is between 100 and 599", "un statut HTTP est entre 100 et 599"), span));
     }
     let r = from_value(&a[0]);
-    let mut v = to_value(&r);
+    let mut v = keep_file(&a[0], to_value(&r));
     if let Value::Record(rec) = &v {
         v = util::with_field(rec, "status", Value::Int(code));
     }
@@ -452,11 +453,31 @@ fn with_header(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(keep_file(&a[0], to_value(&r)))
 }
 
-/// A response record made from a file keeps its file.
-fn keep_file(from: &Value, to: Value) -> Value {
-    match (field(from, "file"), &to) {
-        (Some(f), Value::Record(r)) => util::with_field(r, "file", f.clone()),
-        _ => to,
+/// A response record made from a file keeps its file, and one whose body
+/// is bytes (`binary`) keeps them: neither is a text.
+pub(crate) fn keep_file(from: &Value, to: Value) -> Value {
+    let mut to = to;
+    if let Some(inner) = inner_response(from) {
+        for key in ["file", "body"] {
+            let kept = match (key, inner.get(key)) {
+                ("body", Some(b @ Value::List(_))) => Some(b),
+                ("body", _) => None,
+                (_, kept) => kept,
+            };
+            if let (Some(kept), Value::Record(r)) = (kept, &to) {
+                to = util::with_field(r, key, kept.clone());
+            }
+        }
+    }
+    to
+}
+
+/// The response record inside what a handler returned (`Ok(response)`, `Some(response)`).
+fn inner_response(v: &Value) -> Option<&Record> {
+    match v {
+        Value::Record(r) if is_response(r) => Some(r),
+        Value::Variant(var) if matches!(variant_name(v).as_deref(), Some("Ok" | "Some")) => inner_response(var.fields.first()?),
+        _ => None,
     }
 }
 
@@ -623,6 +644,36 @@ fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+/// `binary(bytes "image/png")`: a response whose body is bytes.
+fn binary(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    if super::request::bytes_of(&a[0]).is_none() {
+        return Err(error(
+            "binary",
+            tr(
+                "the body is a list of bytes, whole numbers from 0 to 255: `binary(req.bytes())`, `binary([137 80 78 71] \"image/png\")`",
+                "le corps est une liste d'octets, des nombres entiers de 0 à 255 : `binary(req.bytes())`, `binary([137 80 78 71] \"image/png\")`",
+            ),
+            span,
+        ));
+    }
+    let kind = match a.get(1) {
+        None => "application/octet-stream",
+        Some(Value::Text(t)) if !t.is_empty() && !crate::http::breaks_line(t) => t,
+        Some(_) => {
+            return Err(error(
+                "binary",
+                tr(
+                    "the media type is a text: `binary(bytes \"image/png\")`",
+                    "le type de média est un texte : `binary(octets \"image/png\")`",
+                ),
+                span,
+            ))
+        }
+    };
+    let headers = Value::list(vec![Value::list(vec![Value::text("content-type"), Value::text(kind)])]);
+    Ok(record_of(200, headers, a[0].clone()))
+}
+
 fn no_content(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
     Ok(response_value(204, Vec::new(), ""))
 }
@@ -714,6 +765,15 @@ pub static RESPOND: &[Builtin] =
             send_file,
             "The content of a file, with its media type. `{download: \"invoice.pdf\"}` asks the browser to save it under that name. For a path that comes from the request, name the folder it must stay in: `send_file(req.params.path {root: \"uploads\"})` answers 404 to `..` and to hidden files (`.env`), as `assets` does.",
             "Le contenu d'un fichier, avec son type. `{download: \"facture.pdf\"}` demande au navigateur de l'enregistrer sous ce nom. Pour un chemin qui vient de la requête, nommez le dossier où il doit rester : `send_file(req.params.path {root: \"uploads\"})` répond 404 à `..` et aux fichiers cachés (`.env`), comme `assets`."
+        ),
+        host!(
+            "binary",
+            "binary(bytes content_type)",
+            1,
+            2,
+            binary,
+            "A response whose body is bytes, a list of whole numbers from 0 to 255 (`req.bytes()`, `file.bytes()`), sent as they are: `binary(file.bytes() \"image/png\")`. `application/octet-stream` when the type is not given. For a file on the disk, `send_file` copies nothing.",
+            "Une réponse dont le corps est des octets, une liste de nombres entiers de 0 à 255 (`req.bytes()`, `file.bytes()`), envoyés tels quels : `binary(file.bytes() \"image/png\")`. `application/octet-stream` quand le type n'est pas donné. Pour un fichier du disque, `send_file` ne copie rien."
         ),
         host!("no_content", "no_content()", 0, 0, no_content, "An empty response (204).", "Une réponse vide (204)."),
         host!(

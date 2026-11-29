@@ -39,6 +39,53 @@ end
 
 As any `value.name()` of Rythme, these are also functions of their name: `req.ip()` is `ip(req)`, `req.cookie("theme")` is `cookie(req "theme")`. `facile check` knows them all, inside a text too (`"Hello {req.ip()}"`); a name it does not know after the dot is a warning (`W005`), with the closest name it knows.
 
+## Bytes and files
+
+`req.body()` is the body read as text. `req.bytes()` is the body as it came, whatever it holds (an image, a PDF, a signed webhook): a list of bytes, whole numbers from 0 to 255, the same value Rythme's `bytes("text")` gives and WebSocket's `ws.send_binary` takes. `binary(bytes type)` sends bytes back as they are:
+
+```rythme
+fn thumbnail(req) = binary(req.bytes() "image/png")
+```
+
+A form that carries files is sent by the browser with `enctype="multipart/form-data"`. `req.multipart()` reads it: `Ok({fields files})`, where `fields` is a record of the fields that are not files (as `req.form()` gives them) and `files` the list of the files.
+
+| Field of a file | Value |
+|---|---|
+| `file.name` | the name of the field of the form (`<input type="file" name="photo">`) |
+| `file.filename` | the name the browser gave, without any folder (`plage.png`): the visitor's, never a path to trust |
+| `file.content_type` | its media type, as the browser said it (`image/png`), or guessed from its name |
+| `file.size` | its size, in bytes |
+| `file.save(path)` | writes it under a path of the application's folder (its folders are made): `Ok(path)` or `Err(message)` |
+| `file.bytes()` | its bytes; `file.body()` its content as text |
+
+```rythme
+fn upload_page(req) = page({title: "A photo"} [
+  form({method: "post" action: "/photos" enctype: "multipart/form-data"} [
+    h("input" {type: "text" name: "caption"})
+    h("input" {type: "file" name: "photo" accept: "image/*"})
+    button("Send")
+  ])
+])
+
+fn add_photo(req)
+  sent = req.multipart({max_file: 5000000 max_files: 1})?
+  match sent.files
+    [photo] -> do
+      # A name of ours: the browser's is the visitor's.
+      path = photo.save("uploads/{uuid()}.png")?
+      send_file(path) |> with_header("content-type" photo.content_type)
+    end
+    _ -> problem(422 "choose a photo")
+  end
+end
+
+app("Photos")
+  |> on_get("/photos/new" upload_page)
+  |> on_post("/photos" add_photo)
+```
+
+What does not fit is refused before the handler goes further, with `?`: `415` when the request is not such a form, `400` when it cannot be read (no boundary, a part cut short or without a name), `413` past a limit. The limits are options, under the body limit of the application (8 MiB by default, `settings(app {body_limit: 20000000})` to raise it): `{max_file: 5000000}` (the largest file, in bytes; the body limit when not given), `{max_files: 20}`, `{max_parts: 100}` and `{max_field: 1048576}` (the largest field that is not a file). A file is read where it is in the body of its request: `save` copies it once, and is only possible while that request is answered. `file.bytes()` makes a list of numbers, one per byte: for a large file, prefer `save`. To keep the bytes in the database, a field of kind `:binary` takes them, the file itself too: `db.insert(photos {caption: sent.fields.caption image: photo})`.
+
 ## What a handler returns
 
 | Returned value | Response |
@@ -73,6 +120,7 @@ redirect("/login")                           # 303 See Other (301, 302, 307, 308
 send_file("reports/march.pdf")               # a file, with its media type
 send_file("files/invoice-42.pdf" {download: "invoice.pdf"})   # saved by the browser under that name
 send_file(req.params.path {root: "uploads"})  # a path from the request, kept inside a folder (404 otherwise)
+binary(req.bytes() "image/png")              # bytes, as they are
 no_content()                                 # 204
 problem(422 "the title is missing")         # {"error": "the title is missing"} and 422
 
@@ -93,6 +141,7 @@ json(products)
 | a redirection | `redirect(url)`, `redirect(url 301)` |
 | a file | `send_file(path)` |
 | a download | `send_file(path {download: "name.pdf"})` |
+| bytes | `binary(bytes "image/png")` |
 | a header, a cookie | `with_header(res name value)`, `with_cookie(res name value options)` |
 | a session | `with_session(res {cart: [1 2]})`, `clear_session(res)` (see [Authentication](/en/docs/authentication)) |
 

@@ -5,6 +5,11 @@ use crate::http::Request;
 /// A request as the engine would read it: `request("POST", "/api/taches",
 /// &[("content-type", "application/json")], "{...}")`.
 pub fn request(method: &str, target: &str, headers: &[(&str, &str)], body: &str) -> Request {
+    request_bytes(method, target, headers, body.as_bytes())
+}
+
+/// Like [`request`], with a body of any bytes (a file, an image).
+pub fn request_bytes(method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> Request {
     // `Host: localhost`, unless the headers give another.
     let host = if headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) { "" } else { "host: localhost\r\n" };
     let mut head = format!("{method} {target} HTTP/1.1\r\n{host}content-length: {}\r\n", body.len());
@@ -25,19 +30,29 @@ pub fn request(method: &str, target: &str, headers: &[(&str, &str)], body: &str)
     for h in p.headers.iter() {
         r.headers.push((at(h.name.as_bytes()), at(h.value)));
     }
-    r.body = body.as_bytes().to_vec();
+    r.body = body.to_vec();
     r.keep_alive = true;
     r
 }
 
 /// The status and the body of a response the engine wrote.
 pub fn parse_response(bytes: &[u8]) -> (u16, Vec<(String, String)>, String) {
-    let text = String::from_utf8_lossy(bytes);
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let (status, headers, body) = parse_response_bytes(bytes);
+    (status, headers, String::from_utf8_lossy(body).into_owned())
+}
+
+/// Like [`parse_response`], with the body as it is: bytes that may not be text.
+pub fn parse_response_bytes(bytes: &[u8]) -> (u16, Vec<(String, String)>, &[u8]) {
+    let end = bytes.windows(4).position(|w| w == b"\r\n\r\n");
+    let (head, body) = match end {
+        Some(i) => (&bytes[..i], &bytes[i + 4..]),
+        None => (bytes, &bytes[bytes.len()..]),
+    };
+    let head = String::from_utf8_lossy(head);
     let mut lines = head.lines();
     let status = lines.next().and_then(|l| l.split(' ').nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0);
     let headers = lines.filter_map(|l| l.split_once(": ")).map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
-    (status, headers, body.to_string())
+    (status, headers, body)
 }
 
 // ----- the tests written in Rythme: `facile test` ---------------------------

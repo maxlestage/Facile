@@ -288,7 +288,12 @@ fn reference() -> String {
     let all = |l: &'static [Builtin]| l.iter().collect::<Vec<_>>();
     section(&mut out, "Application", &[all(app::APP), all(admin::ADMIN)].concat(), "");
     section(&mut out, if fr { "Exploitation" } else { "Operations" }, &all(ops::OPS), "");
-    section(&mut out, if fr { "Requête" } else { "Request" }, &request::ACCESSORS.iter().collect::<Vec<_>>(), "");
+    section(
+        &mut out,
+        if fr { "Requête" } else { "Request" },
+        &[request::ACCESSORS.iter().collect::<Vec<_>>(), all(request::BODIES)].concat(),
+        "",
+    );
     section(&mut out, if fr { "Réponses" } else { "Responses" }, &all(respond::RESPOND), "");
     section(&mut out, "Sessions", &all(session::SESSION), "");
     section(

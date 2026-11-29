@@ -1,0 +1,29 @@
+# Bodies in a real browser (tests/browser/bodies.cjs): a form that sends a
+# file, behind the shield, and the file sent back.
+
+fn upload_page(req) = page({title: "A photo"} [
+  form({method: "post" action: "/photos" enctype: "multipart/form-data"} [
+    h("input" {type: "text" name: "caption"})
+    h("input" {type: "file" name: "photo"})
+    button({id: "send"} "Send")
+  ])
+])
+
+fn add_photo(req)
+  sent = req.multipart({max_file: 5000000 max_files: 1})?
+  match sent.files
+    [photo] -> do
+      path = photo.save("uploads/{uuid()}.bin")?
+      send_file(path)
+        |> with_header("content-type" photo.content_type)
+        |> with_header("x-caption" sent.fields.caption)
+        |> with_header("x-filename" photo.filename)
+    end
+    _ -> problem(422 "choose a photo")
+  end
+end
+
+app("Bodies")
+  |> on_get("/photos/new" upload_page)
+  |> on_post("/photos" add_photo)
+  |> middleware(mw.shield({without: [:rate_limit]}))
