@@ -133,8 +133,19 @@ fn route_named(f: &str, a: &[Value], span: Span) -> Fallible<Value> {
         ("handler", handler.clone()),
         ("middlewares", Value::list(functions)),
         ("natives", Value::list(natives)),
+        ("at", place(span)),
     ]);
     Ok(push(app, "routes", r))
+}
+
+/// Where a route was written (`app.ry:12`): said when two routes answer
+/// the same method and path.
+pub(crate) fn place(span: Span) -> Value {
+    // In a chain of `|>`, the span of a call starts with the chain: its end is the call's.
+    let last = Span { start: span.end.saturating_sub(1).max(span.start), ..span };
+    let at = rythme::source::location(last);
+    // The line is enough: the column would be the end of the call.
+    Value::text(at.rsplit_once(':').map_or(at.as_str(), |(file_line, _)| file_line))
 }
 
 /// `on_get(app path handler)` is `route(app :get path handler)`: one function per method.
@@ -301,6 +312,7 @@ fn resource(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             ("handler", handler),
             ("middlewares", Value::list(Vec::new())),
             ("natives", Value::list(Vec::new())),
+            ("at", place(span)),
         ]);
         let Value::Record(cur) = &out else { unreachable!() };
         out = push(cur, "routes", r);
@@ -546,8 +558,8 @@ pub static APP: &[Builtin] = &[
         "The handler called with the request and the error message when a handler fails.",
         "Le handler appelé avec la requête et le message d'erreur quand un handler échoue."),
     host!("on_start", "on_start(app function)", 2, 2, on_start,
-        "A function called once when the server starts (to fill a database, say).",
-        "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple)."),
+        "A function called once when the server starts (to fill a database, say). When it returns `Err(...)`, or fails, the server does not start, and says why.",
+        "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). Quand elle renvoie `Err(...)`, ou échoue, le serveur ne démarre pas, et dit pourquoi."),
     host!("settings", "settings(app settings)", 2, 2, settings,
         "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page), `{secret: \"...\"}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds), `{session: {store: :kv ttl: 86400}}` (sessions, and the logins of `auth.accounts`, kept on the server in the key-value store: the cookie holds only a random id; `:cookie`, the default, keeps them in their signed cookie), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS and HTTP/2 served by the server itself, from two PEM files; `TLS_CERT` and `TLS_KEY` win; optional `http2: false`, `http3: true` (HTTP/3 too, on the UDP port of the same number, with a `facile` built with `--features http3`), `redirect: 80` for a port that sends plain HTTP to HTTPS, `challenges: \"/var/www/acme\"` for the files of a certificate tool).",
         "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: \"...\"}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes), `{session: {store: :kv ttl: 86400}}` (les sessions, et les connexions d'`auth.accounts`, gardées sur le serveur dans le stockage clé-valeur : le cookie ne contient qu'un id tiré au hasard ; `:cookie`, par défaut, les garde dans leur cookie signé), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS et HTTP/2 servis par le serveur lui-même, à partir de deux fichiers PEM ; `TLS_CERT` et `TLS_KEY` l'emportent ; en option `http2: false`, `http3: true` (HTTP/3 aussi, sur le port UDP du même numéro, avec un `facile` compilé avec `--features http3`), `redirect: 80` pour un port qui renvoie le HTTP en clair vers HTTPS, `challenges: \"/var/www/acme\"` pour les fichiers d'un outil de certificats)."),

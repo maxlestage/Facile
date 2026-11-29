@@ -89,33 +89,55 @@ pub fn find(name: &str) -> Option<(&'static str, &'static [u8], &'static str)> {
 }
 
 fn shell(title: &str, body: &str) -> String {
+    // Its texts are in English or in French.
+    let lang = if rythme::lang::code() == "fr" { "fr" } else { "en" };
     format!(
-        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
 <title>{title}</title><link rel=\"stylesheet\" href=\"/_facile/facile.css\"><link rel=\"icon\" href=\"/_facile/icon.svg\"></head>\
 <body><main class=\"facile-error\">{body}</main></body></html>"
     )
 }
 
+/// The page of a path without a route, in the language of the application
+/// (see [`crate::runtime::default_lang`]).
 pub fn page_404(path: &str) -> String {
+    let tr = facile_core::util::tr;
     shell(
-        "404 · Introuvable",
+        &tr("404 · Not found", "404 · Introuvable"),
         &format!(
-            "<p class=\"facile-code\">404</p><h1>Cette page n'existe pas</h1><p><code>{}</code> ne correspond à aucune route.</p><p><a href=\"/\">Retour à l'accueil</a></p>",
-            escaped(path)
+            "<p class=\"facile-code\">404</p><h1>{}</h1><p>{}</p><p><a href=\"/\">{}</a></p>",
+            tr("This page does not exist", "Cette page n'existe pas"),
+            tr(
+                &format!("<code>{}</code> matches no route.", escaped(path)),
+                &format!("<code>{}</code> ne correspond à aucune route.", escaped(path)),
+            ),
+            tr("Back to the home page", "Retour à l'accueil"),
         ),
     )
 }
 
+/// The page of a handler that failed: its message while developing (`Some`), a short page in production.
 pub fn page_500(message: Option<&str>) -> String {
+    let tr = facile_core::util::tr;
+    let title = tr("500 · Error", "500 · Erreur");
     match message {
         Some(m) => shell(
-            "500 · Erreur",
+            &title,
             &format!(
-                "<p class=\"facile-code\">500</p><h1>Le handler s'est arrêté sur une erreur</h1><pre class=\"facile-trace\">{}</pre><p>Cette page détaillée n'apparaît qu'en développement.</p>",
-                escaped(m)
+                "<p class=\"facile-code\">500</p><h1>{}</h1><pre class=\"facile-trace\">{}</pre><p>{}</p>",
+                tr("The handler stopped on an error", "Le handler s'est arrêté sur une erreur"),
+                escaped(m),
+                tr("This detailed page only shows while developing.", "Cette page détaillée n'apparaît qu'en développement."),
             ),
         ),
-        None => shell("500 · Erreur", "<p class=\"facile-code\">500</p><h1>Une erreur est survenue</h1><p>Réessayez dans un instant.</p>"),
+        None => shell(
+            &title,
+            &format!(
+                "<p class=\"facile-code\">500</p><h1>{}</h1><p>{}</p>",
+                tr("Something went wrong", "Une erreur est survenue"),
+                tr("Try again in a moment.", "Réessayez dans un instant."),
+            ),
+        ),
     }
 }
 

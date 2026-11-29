@@ -534,10 +534,16 @@ impl Runtime {
         let mut route_natives: Vec<(usize, Vec<Value>)> = Vec::new();
         let mut head_routes = false;
         let mut hub: Option<Arc<Hub>> = None;
+        // Each method and path once: where each one was written, to tell both places.
+        let mut written: HashMap<(String, String), String> = HashMap::new();
         for r in list("routes") {
             let mut method = field(&r, "method").and_then(name_of).unwrap_or_else(|| "get".into()).to_ascii_uppercase();
             let path = field(&r, "path").map(|p| p.display()).unwrap_or_default();
             let pattern = Pattern::parse(&path).map_err(LoadError)?;
+            let at = field(&r, "at").map(|a| a.display()).unwrap_or_else(|| "?".into());
+            if let Some(first) = written.insert((method.clone(), pattern.shape()), at.clone()) {
+                return Err(LoadError(twice(&method, &path, &first, &at)));
+            }
             let handler = match field(&r, "handler") {
                 Some(Value::Record(h)) if h.get("resource").is_some() => Handler::Resource {
                     model: h.get("resource").cloned().unwrap_or(Value::Unit),
@@ -740,8 +746,19 @@ impl Runtime {
         crate::admin::start(first, self.production);
         if first {
             for f in self.on_start.clone() {
-                if let Err(d) = self.driver.interp.call(f, vec![], Span::default()) {
-                    return Err(d.render(false));
+                let returned = self.driver.interp.call(f, vec![], Span::default()).map_err(|d| d.render(false))?;
+                // `Err(...)` stops the start, as an error does: the server does not serve.
+                if util::variant_name(&returned).as_deref() == Some("Err") {
+                    let why = match util::payload(&returned) {
+                        Value::Text(t) => t.to_string(),
+                        other => other.repr(),
+                    };
+                    return Err(util::tr(
+                        &format!("`on_start` returned `Err`: {why}. The server does not start: fix the cause, or return `Ok(...)`"),
+                        &format!(
+                            "`on_start` a renvoyé `Err` : {why}. Le serveur ne démarre pas : corrigez la cause, ou renvoyez `Ok(...)`"
+                        ),
+                    ));
                 }
             }
         }
@@ -1232,6 +1249,14 @@ fn route_doc(route: &Value) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// What a second route for a method and a path says.
+fn twice(method: &str, path: &str, first: &str, second: &str) -> String {
+    util::tr(
+        &format!("two routes answer {method} {path}: one is written at {first}, the other at {second}. Remove one, or give it another path or another method"),
+        &format!("deux routes répondent à {method} {path} : l'une est écrite en {first}, l'autre en {second}. Retirez-en une, ou donnez-lui un autre chemin ou une autre méthode"),
+    )
 }
 
 fn ends_with_app() -> String {

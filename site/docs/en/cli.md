@@ -94,6 +94,8 @@ The two variables win over `settings(app {tls: {cert key}})`, whose other fields
 | `SIGTERM`, `Ctrl-C` | the server stops taking connections, finishes the responses being written, closes WebSockets (`1001`), tells HTTP/2 and HTTP/3 clients which requests were handled, and stops: within 10 seconds, even when a client does not read |
 | `SIGHUP` | with HTTPS: the certificate and its key are read again from their files (after a renewal), without closing a connection |
 
+**What stops the start.** The server does not listen, and the command ends with a status other than 0, when the application does not load (two routes for one method and one path, a wrong setting...), when the database does not answer, when `on_start` returns `Err(...)` or fails, and when the port is taken by another program or another server: `the port 3000 is already in use`, said before the database is touched. The workers of one server share its port; nothing else may.
+
 ## Routes
 
 ```sh
@@ -205,6 +207,8 @@ Hidden folders, `target/` and `node_modules/` are not watched; what the applicat
 **Open pages reload by themselves.** Under `facile dev` only, each `page` links a small script (`/_facile/live.js`) that asks the server, every second, whether it started again, and reloads the page when it did. The script is a file of the site itself, so the Content-Security-Policy of the shield allows it as it is; its requests are not in the request log. `facile serve` never adds it.
 
 If the application has an error, the message shows in the terminal and `facile dev` waits for the next change; a handler that fails shows Rythme's whole message in the browser.
+
+**Stopping it.** `Ctrl-C`, `kill PID` (`SIGTERM`) and a terminal that closes (`SIGHUP`) stop `facile dev` and the server it started: the server gets `SIGTERM` and stops as `facile serve` does, within 15 seconds at most. Killed without a chance to say it (`kill -9`), `facile dev` leaves a server that sees it is gone and stops by itself, within a second. Nothing is left holding the port, nor the folder of Nuage DB.
 
 ## Before a deployment
 

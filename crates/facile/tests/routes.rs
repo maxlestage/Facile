@@ -635,3 +635,130 @@ fn on_heroku_the_router_gives_the_address() {
     assert_eq!(answer, Some((200, "127.0.0.1".into())));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ----- what stops the start ---------------------------------------------
+
+#[test]
+fn a_wildcard_also_takes_an_empty_rest() {
+    let app = "fn file(req) = \"[{req.params.path}]\"\n\napp(\"Files\") |> on_get(\"/files/*path\" file)\n";
+    with_folder(folder("wildcard", &[("app.ry", app)]), |rt| {
+        for (target, body) in [("/files", "[]"), ("/files/", "[]"), ("/files/a/b.txt", "[a/b.txt]")] {
+            let a = get(rt, target);
+            assert_eq!((a.status, a.body.as_str()), (200, body), "{target}");
+        }
+        assert_eq!(get(rt, "/filesx").status, 404);
+    });
+}
+
+#[test]
+fn two_routes_for_one_method_and_one_path_stop_the_loading() {
+    let lines = |routes: &str| format!("fn ok(req) = \"ok\"\n\nfn other(req) = \"other\"\n\napp(\"Twice\")\n{routes}");
+    // The names of the parameters change nothing: `/users/:id` is `/users/:name`.
+    let said =
+        refused("twice", &lines("  |> on_get(\"/users/:id\" ok)\n  |> on_post(\"/users/:id\" ok)\n  |> on_get(\"/users/:name\" other)\n"));
+    assert!(said.contains("two routes answer GET /users/:name"), "{said}");
+    assert!(said.contains("app.ry:6") && said.contains("app.ry:8"), "both places are told: {said}");
+    // A trailing slash neither; a route of `resource` counts as one written by hand.
+    let said = refused("slash", &lines("  |> on_get(\"/a/\" ok)\n  |> on_get(\"/a\" other)\n"));
+    assert!(said.contains("two routes answer GET /a"), "{said}");
+    let said = refused(
+        "resource",
+        "tasks = model(\"twice_tasks\" {title: :text})\n\nfn mine(req) = []\n\napp(\"Twice\")\n  |> on_get(\"/api/tasks\" mine)\n  |> resource(\"/api/tasks\" tasks)\n",
+    );
+    assert!(said.contains("two routes answer GET /api/tasks") && said.contains("app.ry:6") && said.contains("app.ry:7"), "{said}");
+    // Under a prefix too.
+    let said = refused("mounted", &lines("  |> on_get(\"/admin\" ok)\n  |> mount(\"/admin\" app(\"Inner\") |> on_get(\"/\" other))\n"));
+    assert!(said.contains("two routes answer GET /admin"), "{said}");
+    // Other methods, other paths, `on_any` beside `on_get` and `HEAD` beside `GET` are other routes.
+    let fine = lines("  |> on_get(\"/\" ok)\n  |> on_post(\"/\" ok)\n  |> on_head(\"/\" ok)\n  |> on_any(\"/\" other)\n  |> on_get(\"/users/:id\" ok)\n  |> on_get(\"/users/:id/tasks\" ok)\n  |> on_get(\"/files/*path\" ok)\n");
+    let dir = folder("twice-fine", &[("app.ry", &fine)]);
+    let out = facile(&dir).args(["check", "--lang", "en"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no problems found, 7 route(s)"), "{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_on_start_that_returns_err_stops_the_server() {
+    let port = free_port();
+    let app = format!(
+        "fn fill() = Err(\"the file of the first rows is missing\")\n\napp(\"Start\") |> on_get(\"/\" fn(req) = \"ok\") |> on_start(fill) |> settings({{port: {port}}})\n"
+    );
+    let dir = folder("on-start-err", &[("app.ry", &app)]);
+    // `facile check` does not run it.
+    assert!(facile(&dir).args(["check", "--lang", "en"]).status().unwrap().success());
+    let out = facile(&dir).args(["serve", "--lang", "en"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "it served");
+    assert!(err.contains("`on_start` returned `Err`: the file of the first rows is missing. The server does not start"), "{err}");
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "nothing listens");
+    // An error in it, as before, and `Ok(...)` starts.
+    let app =
+        format!("fn fill() = Ok([])\n\napp(\"Start\") |> on_get(\"/\" fn(req) = \"ok\") |> on_start(fill) |> settings({{port: {port}}})\n");
+    std::fs::write(dir.join("app.ry"), app).unwrap();
+    let (answer, _) = served(&dir, &[], &[], port);
+    assert_eq!(answer, Some((200, "ok".into())));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_port_another_program_holds_is_refused() {
+    // Another program listens on the port.
+    let taken = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let app = format!("fn fill() = Err(\"on_start ran\")\n\napp(\"Taken\") |> on_get(\"/\" fn(req) = \"ok\") |> on_start(fill) |> settings({{port: {port}}})\n");
+    let dir = folder("taken", &[("app.ry", &app)]);
+    let out = facile(&dir).args(["serve", "--lang", "en"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "it served");
+    assert!(err.contains(&format!("the port {port} is already in use")) && err.contains("--port 8080"), "{err}");
+    // Said before anything is started: `on_start` did not run.
+    assert!(!err.contains("on_start ran"), "{err}");
+    drop(taken);
+    // Two servers of Facile on one port: the second is refused, the workers of the first share it.
+    let app = format!("app(\"Twice\") |> on_get(\"/\" fn(req) = \"first\") |> settings({{port: {port}}})\n");
+    std::fs::write(dir.join("app.ry"), app).unwrap();
+    let mut first = facile(&dir).args(["serve", "--workers", "3"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    assert_eq!(fetch(port, "/", ""), Some((200, "first".into())));
+    let out = facile(&dir).args(["serve", "--lang", "en"]).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("is already in use"));
+    for _ in 0..6 {
+        assert_eq!(fetch(port, "/", ""), Some((200, "first".into())));
+    }
+    unsafe { kill(first.id() as i32, 15) };
+    let _ = first.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn without_a_language_every_text_of_facile_is_in_english() {
+    let port = free_port();
+    let app = format!("app(\"Lang\") |> on_get(\"/\" fn(req) = page({{title: \"Home\"}} h1(\"Home\"))) |> auth.accounts() |> settings({{port: {port}}})\n");
+    let dir = folder("lang", &[("app.ry", &app)]);
+    let html = "accept: text/html\r\n";
+    for (locale, lang, missing, login) in [
+        (None, "en", "<title>404 · Not found</title>", "<title>Log in · Lang</title>"),
+        (Some("fr_FR.UTF-8"), "fr", "<title>404 · Introuvable</title>", "<title>Connexion · Lang</title>"),
+    ] {
+        let mut c = facile(&dir);
+        c.arg("serve").env("APP_KEY", "0123456789abcdef0123456789abcdef").stdout(Stdio::null()).stderr(Stdio::null());
+        for var in ["LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE", "RYTHME_LANG"] {
+            c.env_remove(var);
+        }
+        if let Some(l) = locale {
+            c.env("LANG", l);
+        }
+        let mut child = c.spawn().unwrap();
+        let (status, body) = fetch(port, "/nowhere", html).unwrap();
+        assert_eq!(status, 404);
+        assert!(body.contains(&format!("<html lang=\"{lang}\">")) && body.contains(missing), "{locale:?}: {body}");
+        let (_, body) = fetch(port, "/login", html).unwrap();
+        assert!(body.contains(&format!("<html lang=\"{lang}\"")) && body.contains(login), "{locale:?}: {body}");
+        let (_, body) = fetch(port, "/", html).unwrap();
+        assert!(body.contains(&format!("<html lang=\"{lang}\"")), "{locale:?}: {body}");
+        let (_, body) = fetch(port, "/nowhere", "").unwrap();
+        assert_eq!(body, if lang == "en" { "{\"error\":\"not found\"}" } else { "{\"error\":\"introuvable\"}" });
+        unsafe { kill(child.id() as i32, 15) };
+        let _ = child.wait();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -290,6 +290,7 @@ fn on_ws(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         ("handler", util::record(vec![("socket", handler.clone()), ("options", options)])),
         ("middlewares", Value::list(functions)),
         ("natives", Value::list(natives)),
+        ("at", crate::host::app::place(span)),
     ]);
     Ok(push(app, "routes", r))
 }

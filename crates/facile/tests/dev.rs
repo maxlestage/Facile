@@ -179,3 +179,41 @@ fn facile_dev_reloads_the_templates_when_they_change() {
     wait("the server to start again with the new templates", || fetch(port, "/").filter(|b| b.contains("<p>second 1</p>")));
     drop(dev);
 }
+
+/// `facile dev` stopped by a signal (`kill`, the terminal that closes), or
+/// killed: the server it started stops too, and the port is free again.
+#[cfg(unix)]
+#[test]
+fn facile_dev_stopped_stops_its_server() {
+    use std::os::unix::process::CommandExt;
+    for (i, signal) in ["TERM", "HUP", "KILL"].into_iter().enumerate() {
+        let dir = std::env::temp_dir().join(format!("facile-dev-stop-{i}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write(&dir, "app.ry", "app(\"Dev\") |> on_get(\"/\" fn(req) = \"up\")\n");
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let child = Command::new(env!("CARGO_BIN_EXE_facile"))
+            .args(["dev", dir.to_str().unwrap(), "--port", &port.to_string(), "--workers", "1", "--lang", "en"])
+            .env_remove("PORT")
+            .env_remove("DATABASE_URL")
+            .env_remove("NUAGE_URL")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("facile dev starts");
+        let mut dev = Dev { child, dir: dir.clone() };
+        assert_eq!(wait("the server", || fetch(port, "/")), "up");
+        // To `facile dev` alone, not to its group: as `kill PID` and a closed terminal do.
+        assert!(Command::new("kill").args([&format!("-{signal}"), &dev.child.id().to_string()]).status().unwrap().success());
+        let gone = Instant::now();
+        while dev.child.try_wait().unwrap().is_none() {
+            assert!(gone.elapsed() < Duration::from_secs(20), "facile dev is still there after SIG{signal}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(gone.elapsed() < Duration::from_secs(20), "the server still holds the port after SIG{signal}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(dev);
+    }
+}

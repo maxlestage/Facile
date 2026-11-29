@@ -742,6 +742,7 @@ dependencies = [
  "hmac",
  "http",
  "httparse",
+ "libc",
  "memoire-orm",
  "mimalloc",
  "minijinja",

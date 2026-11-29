@@ -104,6 +104,8 @@ json(produits)
 | `redirect(url 301)` | `301 Moved Permanently` | une page déplacée pour de bon |
 | `redirect(url 308)` | `308 Permanent Redirect` | pour de bon, la méthode et le corps sont gardés |
 
+Chaque code a sa forme : le `Redirect::to` de Paquets est `redirect(url 302)`, `Redirect::see_other` est `redirect(url)`, `Redirect::temporary` est `redirect(url 307)` et `Redirect::permanent` est `redirect(url 301)`. Un autre code est une erreur qui dit lesquels existent (`une redirection est 301, 302, 303, 307 ou 308`).
+
 ## Le cache de la pureté
 
 Rythme est **purement fonctionnel** : une fonction donne toujours le même résultat pour les mêmes arguments. Facile s'en sert : quand une réponse à un `GET` n'a lu que son chemin et sa requête — ni en-tête, ni cookie, ni base de données, ni horloge, ni fichier — elle est gardée et redonnée telle quelle aux requêtes suivantes, en quelques dizaines de nanosecondes.

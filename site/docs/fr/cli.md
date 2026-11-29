@@ -94,6 +94,8 @@ Les deux variables l'emportent sur `settings(app {tls: {cert key}})`, dont les a
 | `SIGTERM`, `Ctrl-C` | le serveur ne prend plus de connexions, termine les réponses en cours d'écriture, ferme les WebSockets (`1001`), dit aux clients HTTP/2 et HTTP/3 quelles requêtes ont été traitées, et s'arrête : en 10 secondes au plus, même quand un client ne lit pas |
 | `SIGHUP` | avec HTTPS : le certificat et sa clé sont relus dans leurs fichiers (après un renouvellement), sans fermer de connexion |
 
+**Ce qui empêche le démarrage.** Le serveur n'écoute pas, et la commande se termine sur un statut autre que 0, quand l'application ne se charge pas (deux routes pour une méthode et un chemin, un réglage faux...), quand la base ne répond pas, quand `on_start` renvoie `Err(...)` ou échoue, et quand le port est pris par un autre programme ou un autre serveur : `le port 3000 est déjà pris`, dit avant de toucher à la base. Les workers d'un serveur se partagent son port ; rien d'autre ne le peut.
+
 ## Les routes
 
 ```sh
@@ -205,6 +207,8 @@ Les dossiers cachés, `target/` et `node_modules/` ne sont pas surveillés ; ce 
 **Les pages ouvertes se rechargent seules.** Sous `facile dev` seulement, chaque `page` relie un petit script (`/_facile/live.js`) qui demande au serveur, chaque seconde, s'il a redémarré, et recharge la page quand c'est le cas. Le script est un fichier du site lui-même : la Content-Security-Policy du bouclier le permet telle quelle ; ses requêtes ne sont pas dans le journal des requêtes. `facile serve` ne l'ajoute jamais.
 
 Si l'application a une erreur, le message s'affiche dans le terminal et `facile dev` attend la modification suivante ; un handler qui échoue montre tout le message de Rythme dans le navigateur.
+
+**L'arrêter.** `Ctrl-C`, `kill PID` (`SIGTERM`) et un terminal qui se ferme (`SIGHUP`) arrêtent `facile dev` et le serveur qu'il a lancé : le serveur reçoit `SIGTERM` et s'arrête comme `facile serve`, en 15 secondes au plus. Tué sans pouvoir le dire (`kill -9`), `facile dev` laisse un serveur qui voit qu'il n'est plus là et s'arrête de lui-même, en une seconde. Rien ne garde le port, ni le dossier de Nuage DB.
 
 ## Avant un déploiement
 

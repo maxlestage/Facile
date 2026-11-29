@@ -140,6 +140,10 @@ where
             std::thread::sleep(Duration::from_millis(100));
         });
     }
+    // The workers share the port (`SO_REUSEPORT`), and so could another
+    // program that asks the same: a socket that does not share it is bound
+    // first, and only if nothing listens there yet. A second server is refused.
+    free(config.addr)?;
     // One socket per worker when the system spreads connections between them;
     // otherwise one socket that every worker listens to.
     let shared = match listener(config.addr, true) {
@@ -190,6 +194,16 @@ where
         let _ = t.join();
     }
     Ok(())
+}
+
+/// `Err` when another socket listens on this address already: another
+/// program, or another server of this one. The workers of one server share
+/// the port; a second server cannot, because this socket does not share it.
+pub fn free(addr: SocketAddr) -> io::Result<()> {
+    match listener(addr, false) {
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn listener(addr: SocketAddr, reuse_port: bool) -> io::Result<std::net::TcpListener> {

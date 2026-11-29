@@ -189,6 +189,35 @@ The database: what the models and the queries of an application can now say.
   only when its values were. minijinja is compiled in by default, as the
   feature `templates` (about 1.4 MB of the binary).
 
+### The application: errors, start-up, pages, `facile new`
+
+What an application says when something goes wrong, what stops it from
+starting, and the files of a new one.
+
+- **Changed: two routes for one method and one path stop the loading.**
+  `facile check`, `dev` and `serve` say `two routes answer GET /users/:name:
+  one is written at app.ry:6, the other at app.ry:8` (the names of the
+  parameters and a trailing slash do not count; the routes of `resource`,
+  `mount`, `auth.accounts` and `admin_panel` count). The second route used to
+  be accepted, and never answered: remove it.
+- **Changed: an `on_start` that returns `Err(...)` stops the start**, with
+  what the error holds and a status other than 0, as an error in it did. It
+  used to be ignored.
+- **Changed: a port another program, or another server, listens on is
+  refused**: `the port 3000 is already in use`, before the database is
+  touched. The workers of one server still share the port; a second
+  `facile serve` on it used to start and take half of the requests.
+- **`facile dev` stopped by `SIGTERM`, `SIGHUP` or `Ctrl-C` stops the server
+  it started**, which also stops by itself when `facile dev` is killed: no
+  server is left holding the port.
+- **Changed: one language for Facile's own texts.** Without `lang` and
+  without a locale in the environment, the default 404 and 500 pages are in
+  English, like the pages of the accounts: `settings(app {lang})`, then
+  `--lang`, then `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`, then English.
+  They were in French whatever the language.
+- **`/files` matches `/files/*path`**, with an empty `path`, as `/files/`
+  did.
+
 ## 0.2.0 — 2026-11-29
 
 Facile now does what Paquets, the Rust framework of the same family, does:

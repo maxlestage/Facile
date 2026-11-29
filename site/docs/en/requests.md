@@ -104,6 +104,8 @@ json(products)
 | `redirect(url 301)` | `301 Moved Permanently` | a page that moved for good |
 | `redirect(url 308)` | `308 Permanent Redirect` | for good, the method and the body are kept |
 
+There is one function for every code: Paquets' `Redirect::to` is `redirect(url 302)`, `Redirect::see_other` is `redirect(url)`, `Redirect::temporary` is `redirect(url 307)` and `Redirect::permanent` is `redirect(url 301)`. Another code is an error that says which ones exist (`a redirection is 301, 302, 303, 307 or 308`).
+
 ## The cache of purity
 
 Rythme is **purely functional**: a function always gives the same result for the same arguments. Facile builds on it: when the response to a `GET` read nothing but its path and its query — no header, no cookie, no database, no clock, no file — it is kept and given again as it is to the next requests, in tens of nanoseconds.

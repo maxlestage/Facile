@@ -94,3 +94,7 @@ mysql = { version = "28", default-features = false, features = ["minimal-rust", 
 nuage = { git = "https://github.com/maxlestage/Nuage", rev = "9f8ee07c4c03fd6288c879f0e2df7206274fc53a", default-features = false, optional = true }
 memoire-orm = { git = "https://github.com/maxlestage/Memoire", rev = "d084b91", default-features = false, optional = true }
 mongodb = { version = "3.10", default-features = false, features = ["sync", "compat-3-3-0", "bson-2", "rustls-tls", "dns-resolver"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# `facile dev` passes on to its server the signal that stops it (`kill`).
+libc = "0.2"

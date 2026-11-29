@@ -30,6 +30,8 @@ app("Boutique")
 
 Un chemin peut aussi ouvrir un WebSocket : `on_ws(app "/chat/:nom" chat)`, dont le handler reçoit les événements de chaque socket (voir [WebSocket](/docs/websocket)).
 
+**Une route par méthode et par chemin.** Deux routes pour la même méthode et le même chemin empêchent l'application de se charger, avec les deux endroits : `facile check`, `facile dev` et `facile serve` disent `deux routes répondent à GET /utilisateurs/:nom : l'une est écrite en app.ry:6, l'autre en app.ry:8`. Les noms des paramètres ne comptent pas (`/utilisateurs/:id` est `/utilisateurs/:nom`), ni une barre oblique finale ; les routes de `resource`, de `mount`, d'`auth.accounts` et d'`admin_panel` comptent comme les autres. `on_any` à côté d'`on_get`, et `on_head` à côté d'`on_get`, sont d'autres routes : la route de la méthode demandée répond d'abord.
+
 ## Paramètres de chemin
 
 ```rythme
@@ -43,7 +45,7 @@ app("Exemple")
 ```
 
 - `:nom` capture un segment ; sa valeur est un texte (`parse_int(req.params.id)` pour un nombre) ;
-- `*nom` capture la fin du chemin, barres obliques comprises ;
+- `*nom` capture la fin du chemin, barres obliques comprises, et peut être vide : `/fichiers`, `/fichiers/` et `/fichiers/a/b.txt` répondent tous, avec `""`, `""` et `"a/b.txt"` ;
 - `/a/b/` et `/a/b` sont la même route.
 
 Les chemins sans paramètre sont trouvés dans une table de hachage ; les autres sont comparés segment par segment, dans l'ordre de déclaration.
@@ -136,7 +138,9 @@ fn remplir() = if db.count(taches) > 0 then Ok([]) else db.insert_all(taches [{t
 app("Tâches") |> models([taches]) |> on_start(remplir)
 ```
 
-`on_start` est appelé **une fois**, avant que les workers ne commencent à servir.
+`on_start` est appelé **une fois**, avant que les workers ne commencent à servir. Quand il renvoie `Err(...)`, le serveur ne démarre pas : `facile serve` dit `` `on_start` a renvoyé `Err` : ... `` avec ce que contient l'erreur, et se termine sur un statut autre que 0 (sur Heroku, le dyno s'arrête et le journal dit pourquoi). Une erreur pendant qu'il s'exécute fait de même. `facile check` ne l'exécute pas.
+
+Le serveur ne démarre pas non plus quand son port est pris : `le port 3000 est déjà pris : un autre programme (ou un autre facile) l'écoute`, dit avant de toucher à la base. Les workers d'un serveur se partagent le port ; un second serveur sur le même port, de Facile ou d'un autre programme, est refusé.
 
 ## Réglages
 
@@ -152,7 +156,7 @@ app("Boutique") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloud
 | `client_ip` | où lire l'adresse du client (voir [Sécurité](/docs/security)) | la connexion ; sur Heroku, son routeur |
 | `cache` | `false` : pas de cache des réponses pures | `true` |
 | `body_limit` | le plus gros corps que le serveur lit, en octets | 8 Mio |
-| `lang` | la langue des pages et des messages de Facile | celle du système |
+| `lang` | la langue des pages et des messages de Facile (voir [La langue](#la-langue)) | l'anglais, sauf si l'environnement dit autre chose |
 | `theme` | `true`, `:light` ou `:dark` : le thème intégré sur toutes les pages (voir [Vues](/docs/views#le-theme-integre)) | pas de thème |
 | `secret`, `previous_secret` | la clé qui signe les sessions et les connexions, et celles qu'elle remplace (voir [Authentification](/docs/authentication#la-cle)) | `APP_KEY`, `APP_KEY_PREVIOUS` |
 | `session_ttl` | la durée d'une session, en secondes | 30 jours |
@@ -178,3 +182,14 @@ export API_JETON='0123456789abcdef0123'
 ```
 
 Un `CLE=valeur` par ligne ; `#` commence un commentaire ; `export` est permis ; les valeurs peuvent être entre guillemets. Une variable que l'environnement a déjà **garde sa valeur** : en production ce sont les réglages de l'hébergeur qui comptent, pas le fichier. `facile new` met `.env` dans `.gitignore`, et écrit `.env.example`, la liste des réglages à copier : gardez les secrets hors de Git.
+
+### La langue
+
+Tous les textes que Facile écrit lui-même, ses pages 404 et 500 par défaut, les pages d'`auth.accounts` et du panneau d'administration, ses erreurs JSON (`{"error": "introuvable"}`), ses messages dans le terminal, et le `lang` des pages qui n'en donnent pas, suivent une règle :
+
+1. `settings(app {lang: "fr"})`, quand l'application le dit ;
+2. sinon `--lang fr` sur la ligne de commande ;
+3. sinon la locale de l'environnement : `RYTHME_LANG`, puis `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` (`fr_FR.UTF-8` est le français) ;
+4. sinon **l'anglais**.
+
+Un conteneur (Docker, Heroku) n'a pas de locale : sans `lang`, une application y répond en anglais, quelle que soit la langue de la machine où elle a été écrite. Les textes de Facile sont en anglais et en français ; une autre langue (`es`, `de`...) est écrite dans le `lang` des pages, et les textes de Facile sont alors en anglais.

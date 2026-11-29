@@ -271,6 +271,7 @@ fn accounts(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             ("middlewares", Value::list(Vec::new())),
             ("natives", Value::list(Vec::new())),
             ("doc", doc),
+            ("at", crate::host::app::place(span)),
         ]));
     }
     let mut out = app.clone();

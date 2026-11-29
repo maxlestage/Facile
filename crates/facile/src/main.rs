@@ -235,6 +235,7 @@ fn main() -> ExitCode {
             // Started by `facile dev`: the pages reload when it starts this server again.
             if std::env::var_os("FACILE_LIVE_RELOAD").is_some_and(|v| !v.is_empty()) {
                 runtime::set_live_reload();
+                follow_parent();
             }
             serve(&o, false)
         }
@@ -443,14 +444,19 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
     set_global(&file, production);
     // Loaded once here to show its problems once, and read its settings.
     let f = file.clone();
+    let given_port = o.port;
     let settings = on_big_stack(move || {
         Runtime::load(&f, false).map(|mut r| {
             if let Some(l) = &r.settings.lang {
                 runtime::set_app_lang(l);
             }
+            // A port another program holds stops the start before anything is
+            // written in the database.
+            let port = runtime::choose_port(given_port, std::env::var("PORT").ok().as_deref(), r.settings.port);
+            let taken = server::free(SocketAddr::from(([0, 0, 0, 0], port))).err().map(|e| listen_error(port, &e));
             // The tables are made, and `on_start` runs, once, before the workers start.
             let database = r.database_name();
-            let started = r.start(true).err();
+            let started = taken.or_else(|| r.start(true).err());
             (
                 r.settings.workers,
                 r.settings.body_limit,
@@ -511,7 +517,18 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
         }
         rt.into_service()
     })
-    .map_err(|e| tr(&format!("cannot listen on port {port}: {e}"), &format!("impossible d'écouter sur le port {port} : {e}")))
+    .map_err(|e| listen_error(port, &e))
+}
+
+/// Why the server cannot listen on `port`.
+fn listen_error(port: u16, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::AddrInUse => tr(
+            &format!("the port {port} is already in use: another program (or another `facile`) listens on it. Stop it, or choose another port: `--port 8080`, or `PORT=8080`"),
+            &format!("le port {port} est déjà pris : un autre programme (ou un autre `facile`) l'écoute. Arrêtez-le, ou choisissez un autre port : `--port 8080`, ou `PORT=8080`"),
+        ),
+        _ => tr(&format!("cannot listen on port {port}: {e}"), &format!("impossible d'écouter sur le port {port} : {e}")),
+    }
 }
 
 /// Whether a change of this file starts the server of `facile dev` again:
@@ -554,6 +571,43 @@ fn last_change(root: &Path) -> SystemTime {
     newest
 }
 
+/// Stops the server `facile dev` started as `facile serve` stops: told by
+/// `SIGTERM`, it finishes what it writes; after 15 seconds it is killed.
+fn stop_server(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        if let Ok(pid) = i32::try_from(child.id()) {
+            // SAFETY: `kill` only sends a signal, to the process this one started and has not waited for yet.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(15);
+        while std::time::Instant::now() < until {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// In the server `facile dev` started: when `facile dev` is gone (killed
+/// without a chance to stop it), the server stops by itself.
+fn follow_parent() {
+    #[cfg(unix)]
+    {
+        let parent = std::os::unix::process::parent_id();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(300));
+            if std::os::unix::process::parent_id() != parent {
+                server::stop();
+                return;
+            }
+        });
+    }
+}
+
 /// Serves in a child process, started again when a file of the application changes.
 fn dev(o: &Options) -> Result<(), String> {
     let file = entry(o.target.as_deref())?;
@@ -562,6 +616,13 @@ fn dev(o: &Options) -> Result<(), String> {
     // The key of an application that has none (see `facile::session`): the
     // same for each server started here, so that a reload logs nobody out.
     let key = facile::secure::random_key();
+    // Stopped by a signal (`kill`, Ctrl-C, the terminal that closes), the
+    // server it started stops too: nothing is left holding the port.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
+        let _ = signal_hook::flag::register(sig, stop.clone());
+    }
+    let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
     loop {
         let mut cmd = std::process::Command::new(&exe);
         cmd.arg("run-dev").arg(&file).env("FACILE_ENV", "development").env("FACILE_DEV_KEY", &key).env("FACILE_LIVE_RELOAD", "1");
@@ -575,9 +636,16 @@ fn dev(o: &Options) -> Result<(), String> {
         let stamp = last_change(&root);
         loop {
             std::thread::sleep(Duration::from_millis(300));
+            if stopped() {
+                stop_server(&mut child);
+                return Ok(());
+            }
             if let Ok(Some(_)) = child.try_wait() {
                 // Stopped (an error in the application): wait for a change.
                 while last_change(&root) == stamp {
+                    if stopped() {
+                        return Ok(());
+                    }
                     std::thread::sleep(Duration::from_millis(300));
                 }
                 break;

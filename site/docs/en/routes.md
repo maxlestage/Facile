@@ -30,6 +30,8 @@ app("Shop")
 
 A path can also open a WebSocket: `on_ws(app "/chat/:name" chat)`, whose handler gets the events of each socket (see [WebSocket](/en/docs/websocket)).
 
+**One route per method and path.** Two routes for the same method and the same path stop the application from loading, with both places: `facile check`, `facile dev` and `facile serve` say `two routes answer GET /users/:name: one is written at app.ry:6, the other at app.ry:8`. The names of the parameters do not count (`/users/:id` is `/users/:name`), nor a trailing slash; the routes of `resource`, of `mount`, of `auth.accounts` and of `admin_panel` count like the others. `on_any` beside `on_get`, and `on_head` beside `on_get`, are other routes: the route of the method asked answers first.
+
 ## Path parameters
 
 ```rythme
@@ -43,7 +45,7 @@ app("Example")
 ```
 
 - `:name` captures one segment; its value is a text (`parse_int(req.params.id)` for a number);
-- `*name` captures the rest of the path, slashes included;
+- `*name` captures the rest of the path, slashes included, and may be empty: `/files`, `/files/` and `/files/a/b.txt` all answer, with `""`, `""` and `"a/b.txt"`;
 - `/a/b/` and `/a/b` are the same route.
 
 Paths without parameters are found in a hash table; the others are compared segment by segment, in the order they were declared.
@@ -136,7 +138,9 @@ fn fill() = if db.count(tasks) > 0 then Ok([]) else db.insert_all(tasks [{title:
 app("Tasks") |> models([tasks]) |> on_start(fill)
 ```
 
-`on_start` is called **once**, before the workers start serving.
+`on_start` is called **once**, before the workers start serving. When it returns `Err(...)`, the server does not start: `facile serve` says `` `on_start` returned `Err`: ... `` with what the error holds, and ends with a status other than 0 (on Heroku, the dyno crashes and the log says why). An error while it runs does the same. `facile check` does not run it.
+
+The server does not start either when its port is taken: `the port 3000 is already in use: another program (or another facile) listens on it`, said before the database is touched. The workers of one server share the port; a second server on the same port, of Facile or another program, is refused.
 
 ## Settings
 
@@ -152,7 +156,7 @@ app("Shop") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloudflar
 | `client_ip` | where the client's address is read (see [Security](/en/docs/security)) | the connection; on Heroku, its router |
 | `cache` | `false`: no cache of pure responses | `true` |
 | `body_limit` | the largest body the server reads, in bytes | 8 MiB |
-| `lang` | the language of the pages and of Facile's messages | the system's |
+| `lang` | the language of the pages and of Facile's messages (see [The language](#the-language)) | English, unless the environment says |
 | `theme` | `true`, `:light` or `:dark`: the built-in theme on every page (see [Views](/en/docs/views#the-built-in-theme)) | no theme |
 | `secret`, `previous_secret` | the key that signs sessions and logins, and the keys it replaces (see [Authentication](/en/docs/authentication#the-key)) | `APP_KEY`, `APP_KEY_PREVIOUS` |
 | `session_ttl` | how long a session lasts, in seconds | 30 days |
@@ -178,3 +182,14 @@ export API_TOKEN='0123456789abcdef0123'
 ```
 
 One `KEY=value` per line; `#` starts a comment; `export` is allowed; values may be between quotes. A variable the environment already has **keeps its value**: in production the host's settings count, not the file. `facile new` puts `.env` in `.gitignore`, and writes `.env.example`, the list of the settings to copy: keep secrets out of Git.
+
+### The language
+
+Every text Facile writes by itself, its default 404 and 500 pages, the pages of `auth.accounts` and of the admin panel, its JSON errors (`{"error": "not found"}`), its messages in the terminal, and the `lang` of the pages that do not give one, follow one rule:
+
+1. `settings(app {lang: "fr"})`, when the application says;
+2. otherwise `--lang fr` on the command line;
+3. otherwise the locale of the environment: `RYTHME_LANG`, then `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` (`fr_FR.UTF-8` is French);
+4. otherwise **English**.
+
+A container (Docker, Heroku) has no locale: without `lang`, an application answers in English there, whatever the language of the machine it was written on. Facile's texts are in English and French; another language (`es`, `de`...) is written in the `lang` of the pages, and Facile's own texts are in English.
