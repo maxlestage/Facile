@@ -491,7 +491,10 @@ pub fn document_with_policy(opts: &Value, body: &Value) -> (String, String) {
         scripts.push_str(&p.register_source);
     }
     let islands = body_html.contains("<facile-island");
-    if islands {
+    // Under a service worker the files come from its cache, and a preload made
+    // before it took the page (`clients.claim()`) is one Chromium cannot use
+    // ("cross-world service worker resource mismatch"): no preload then.
+    if islands && pwa.is_none() {
         h.push_str("<link rel=\"modulepreload\" href=\"/_facile/facile.js\">\n");
         // A page with a 3D scene: its module is on its way before the island wakes up.
         if body_html.contains(" data-scene3d=") {

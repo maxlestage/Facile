@@ -39,6 +39,10 @@ fn each_screen_of_an_island_is_a_page_of_the_server() {
         // On the server, the records and the values kept in the browser are not known: the first view is the empty one.
         let notes = get(rt, "/notes");
         assert!(notes.body.contains("<span class=\"pending\">0</span>") && notes.body.contains("<ul></ul>"), "{}", notes.body);
+        // Under the service worker, the runtime of the islands is not preloaded:
+        // Chromium could not use a preload made before the worker took the page.
+        assert!(notes.body.contains("<script type=\"module\" src=\"/_facile/facile.js\"></script>"), "{}", notes.body);
+        assert!(!notes.body.contains("modulepreload"), "{}", notes.body);
         // An application installed for offline use keeps the components.
         let worker = get(rt, "/sw.js").body;
         for file in ["notes", "pending", "screens", "draft"] {

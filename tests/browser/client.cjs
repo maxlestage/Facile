@@ -17,10 +17,10 @@ const check = (what, ok, seen) => {
 };
 const open = async (path) => {
   const page = await context.newPage();
-  // Chromium's own warning about the `modulepreload` of facile.js on a page the
-  // service worker serves is not one of the islands': it is left aside.
+  // Not a warning either: a page under the service worker preloads nothing
+  // Chromium could not use ("cross-world service worker resource mismatch").
   page.on("console", (m) => {
-    if ((m.type() === "error" || m.type() === "warning") && !/cross-world service worker/.test(m.text())) errors.push(`${path}: ${m.type()}: ${m.text()}`);
+    if (m.type() === "error" || m.type() === "warning") errors.push(`${path}: ${m.type()}: ${m.text()}`);
   });
   page.on("pageerror", (e) => errors.push(`${path}: ${e}`));
   await page.goto(base + path);
