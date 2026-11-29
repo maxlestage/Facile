@@ -88,11 +88,11 @@ Un middleware se place à trois endroits :
 
 | Où | S'écrit | Passe pour |
 |---|---|---|
-| Toute l'application | `middleware(app m)` | toutes les routes |
-| Un groupe | `middleware(groupe m)`, puis `mount(app "/prefixe" groupe)` | les routes sous le préfixe |
+| Toute l'application | `middleware(app m)` | toutes les requêtes : les routes, les fichiers statiques, les chemins sans route |
+| Un groupe | `middleware(groupe m)`, puis `mount(app "/prefixe" groupe)` | ce qui est sous le préfixe |
 | Une route | `on_get(app chemin handler [m])` | cette route |
 
-`mw.logger()`, `mw.compress()`, `mw.request_id()`, `mw.timing()` et `mw.shield()` sont des interrupteurs de toute l'application : Facile les refuse sur une seule route et dit où les mettre.
+`mw.logger()`, `mw.compress()`, `mw.request_id()`, `mw.timing()`, `mw.etag()` et `mw.shield()` sont des interrupteurs de toute l'application : Facile les refuse sur une seule route et dit où les mettre.
 
 ## Fichiers statiques
 
@@ -101,6 +101,18 @@ app("Site") |> assets("/static" "public")
 ```
 
 `public/css/site.css` est servi à `/static/css/site.css`. En production, chaque fichier est lu une fois, compressé en gzip, avec un `ETag` (réponse `304` quand le navigateur l'a déjà) et `Cache-Control` ; un nom qui contient une empreinte (`app.4f3a9c1e.js`) est gardé un an. En développement, les fichiers sont relus à chaque requête.
+
+- **Les fichiers cachés ne sont jamais servis.** Un fichier ou un dossier dont le nom commence par un point (`public/.env`, `public/.git/config`, `public/docs/.htpasswd`) répond `404`, quels que soient les middlewares. La seule exception est `.well-known/`, directement dans le dossier servi : là où les outils de certificats, `security.txt` et les liens d'applications sont cherchés.
+- **Un fichier HTML peut exécuter ses propres scripts.** Derrière le bouclier (ou `mw.security_headers`), la politique interdit les scripts en ligne ; un fichier `.html` d'un dossier servi reçoit la même politique avec l'empreinte de chaque `<script>` qu'il écrit lui-même : il marche tel qu'il est écrit, et rien d'autre en ligne ne peut s'exécuter (voir [Sécurité](/docs/security#la-content-security-policy)).
+- **Les middlewares de l'application voient les fichiers** : une barrière écrite en Rythme les garde aussi (voir [Middlewares](/docs/middlewares#fichiers-statiques-404-et-405)).
+
+Pour un fichier dont le chemin vient de la requête, `send_file` prend le dossier où il doit rester, et le traite de la même façon (`..` et les fichiers cachés répondent `404`) :
+
+```rythme
+fn piece_jointe(req) = send_file(req.params.chemin {root: "envois"})
+
+app("Site") |> on_get("/pieces/*chemin" piece_jointe [auth.login_required])
+```
 
 ## Pages introuvables et erreurs
 

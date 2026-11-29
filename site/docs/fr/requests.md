@@ -72,6 +72,7 @@ json({ok: true} 201)                        # du JSON, avec un statut
 redirect("/connexion")                       # 303 See Other (301, 302, 307, 308 possibles)
 send_file("rapports/mars.pdf")               # un fichier, avec son type
 send_file("fichiers/facture-42.pdf" {download: "facture.pdf"})   # enregistré par le navigateur sous ce nom
+send_file(req.params.chemin {root: "envois"})  # un chemin venu de la requête, gardé dans un dossier (404 sinon)
 no_content()                                 # 204
 problem(422 "le titre manque")              # {"error": "le titre manque"} et 422
 

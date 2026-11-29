@@ -157,11 +157,11 @@ app("API")
 ```
 
 Un middleware est une fonction `fn(req next)` écrite en Rythme, ou l'un de ceux de `mw`, écrits
-en Rust et exécutés dans le moteur avant le cache. Les deux entourent toute l'application, un
-groupe (`mount`) ou une seule route.
+en Rust et exécutés dans le moteur avant le cache. Les deux entourent toute l'application (ses
+routes, ses fichiers statiques, ses `404`), un groupe (`mount`) ou une seule route.
 
-- **`mw.shield()`** réunit toutes les protections : un pare-feu applicatif (`mw.waf`), les robots d'attaque refusés (`mw.block_bots`), les en-têtes de sécurité et une Content-Security-Policy (`mw.security_headers`), la protection CSRF (`mw.csrf`), 300 requêtes par minute et par adresse (`mw.rate_limit`), gzip (`mw.compress`) et les identifiants de requête (`mw.request_id`). `{preset: :strict}` ajoute HTTPS, des bannissements automatiques et des limites plus serrées, `{preset: :api}` est fait pour les API JSON ; `without`, `rate_limit`, `body_limit`, `csp` et `log` le règlent.
-- **Les autres** : `mw.cors`, `mw.basic_auth` et `mw.bearer` (comparés en temps constant), `mw.body_limit`, `mw.idempotency` (un `POST` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois), `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
+- **`mw.shield()`** réunit toutes les protections : un pare-feu applicatif (`mw.waf`), les robots d'attaque refusés (`mw.block_bots`), les en-têtes de sécurité et une Content-Security-Policy (`mw.security_headers`), la protection CSRF (`mw.csrf`), 300 requêtes par minute et par adresse (`mw.rate_limit`), gzip (`mw.compress`) et les identifiants de requête (`mw.request_id`). `{preset: :strict}` ajoute HTTPS, des bannissements automatiques et des limites plus serrées, `{preset: :api}` est fait pour les API JSON ; `without`, `rate_limit`, `body_limit`, `csp`, `csrf` (origines fiables, chemins exemptés), `error_format` (problem+json), `log`, `on_event` et `monitor` (observer sans refuser) le règlent.
+- **Les autres** : `mw.cors`, `mw.basic_auth`, `mw.bearer` et `mw.api_key` (comparés en temps constant), `mw.ip_filter` et `mw.host_filter` (qui entre), `mw.signature` (webhooks signés), `mw.maintenance`, `mw.body_limit`, `mw.idempotency` (un `POST` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois), `mw.etag`, `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
 - **Sûr par défaut**, avec ou sans le bouclier : requêtes SQL paramétrées, textes échappés, en-têtes vérifiés, contrebande de requêtes refusée, limites de taille et de temps, cookies `HttpOnly`/`SameSite`, une adresse du client prise sur la connexion tant que vous ne nommez pas votre proxy. Les limites de débit sont comptées par tous les workers ensemble.
 
 ### Modèles, requêtes et bases de données
@@ -484,6 +484,8 @@ node tests/browser/chat.cjs http://localhost:3302            # deux pages qui di
 node tests/browser/shared.cjs http://localhost:3303          # des îlots qui partagent leurs données (crates/facile/tests/apps/islands, tout juste lancée)
 node tests/browser/scene.cjs http://localhost:3303           # des scènes 3D : les pixels du canvas, un corps qui tombe (la même application)
 node tests/browser/https.cjs https://localhost:3443          # HTTP/2 et wss:// sur le HTTPS du serveur (crates/facile/tests/apps/https)
+node tests/browser/cors.cjs http://localhost:3304 http://127.0.0.1:3305   # une API appelée depuis une autre origine : requêtes préalables, origines fiables (crates/facile/tests/apps/cors, deux fois)
+node tests/browser/statics.cjs http://localhost:3316         # un fichier HTML statique derrière le bouclier, les fichiers cachés (crates/facile/tests/apps/statics)
 ```
 
 ## Licence

@@ -154,11 +154,11 @@ app("API")
 ```
 
 A middleware is a function `fn(req next)` written in Rythme, or one of `mw`, written in Rust and
-run in the engine before the cache. Both go around the whole application, a group (`mount`) or one
-route.
+run in the engine before the cache. Both go around the whole application (its routes, its static
+files, its `404`), a group (`mount`) or one route.
 
-- **`mw.shield()`** is all the protections at once: a web application firewall (`mw.waf`), attack robots refused (`mw.block_bots`), security headers and a Content-Security-Policy (`mw.security_headers`), CSRF checks (`mw.csrf`), 300 requests a minute per address (`mw.rate_limit`), gzip (`mw.compress`) and request ids (`mw.request_id`). `{preset: :strict}` adds HTTPS, automatic bans and tighter limits, `{preset: :api}` is for JSON APIs; `without`, `rate_limit`, `body_limit`, `csp` and `log` change it.
-- **The others**: `mw.cors`, `mw.basic_auth` and `mw.bearer` (compared in constant time), `mw.body_limit`, `mw.idempotency` (a `POST` sent twice with the same `Idempotency-Key` runs once), `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
+- **`mw.shield()`** is all the protections at once: a web application firewall (`mw.waf`), attack robots refused (`mw.block_bots`), security headers and a Content-Security-Policy (`mw.security_headers`), CSRF checks (`mw.csrf`), 300 requests a minute per address (`mw.rate_limit`), gzip (`mw.compress`) and request ids (`mw.request_id`). `{preset: :strict}` adds HTTPS, automatic bans and tighter limits, `{preset: :api}` is for JSON APIs; `without`, `rate_limit`, `body_limit`, `csp`, `csrf` (trusted origins, exempt paths), `error_format` (problem+json), `log`, `on_event` and `monitor` (watch without refusing) change it.
+- **The others**: `mw.cors`, `mw.basic_auth`, `mw.bearer` and `mw.api_key` (compared in constant time), `mw.ip_filter` and `mw.host_filter` (who gets in), `mw.signature` (signed webhooks), `mw.maintenance`, `mw.body_limit`, `mw.idempotency` (a `POST` sent twice with the same `Idempotency-Key` runs once), `mw.etag`, `mw.timing`, `mw.logger`, `mw.https`, `mw.headers`, `mw.cache_control`.
 - **Safe by default**, with or without the shield: parameterized SQL, escaped texts, checked headers, request smuggling refused, size and time limits, `HttpOnly`/`SameSite` cookies, a client address taken from the connection unless you name your proxy. Rate limits are counted by all the workers together.
 
 ### Models, queries and databases
@@ -479,6 +479,8 @@ node tests/browser/chat.cjs http://localhost:3302            # two pages chattin
 node tests/browser/shared.cjs http://localhost:3303          # islands sharing their data (crates/facile/tests/apps/islands, just started)
 node tests/browser/scene.cjs http://localhost:3303           # 3D scenes: the pixels of the canvas, a body that falls (same application)
 node tests/browser/https.cjs https://localhost:3443          # HTTP/2 and wss:// over the server's own HTTPS (crates/facile/tests/apps/https)
+node tests/browser/cors.cjs http://localhost:3304 http://127.0.0.1:3305   # an API called from another origin: preflights, trusted origins (crates/facile/tests/apps/cors, twice)
+node tests/browser/statics.cjs http://localhost:3316         # a static HTML file behind the shield, hidden files (crates/facile/tests/apps/statics)
 ```
 
 ## License

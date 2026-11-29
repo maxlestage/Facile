@@ -72,6 +72,7 @@ json({ok: true} 201)                        # JSON, with a status
 redirect("/login")                           # 303 See Other (301, 302, 307, 308 too)
 send_file("reports/march.pdf")               # a file, with its media type
 send_file("files/invoice-42.pdf" {download: "invoice.pdf"})   # saved by the browser under that name
+send_file(req.params.path {root: "uploads"})  # a path from the request, kept inside a folder (404 otherwise)
 no_content()                                 # 204
 problem(422 "the title is missing")         # {"error": "the title is missing"} and 422
 

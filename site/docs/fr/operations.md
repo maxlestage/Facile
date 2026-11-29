@@ -44,6 +44,7 @@ Chaque requête est comptée, par classe de statut, avec un histogramme des dur�
 | `facile_request_duration_seconds` | histogramme | le temps pour y répondre : des tranches de 5 ms, 25 ms, 100 ms, 500 ms et 2,5 s, leur somme et leur nombre |
 | `facile_requests_in_flight` | jauge | les requêtes en cours |
 | `facile_uptime_seconds` | jauge | le temps depuis le démarrage du serveur |
+| `facile_refusals_total{guard="waf",mode="refused"}` | compteur | les requêtes qu'un middleware de `mw` a refusées, par middleware ; `mode="monitored"` pour ce qu'un bouclier a seulement observé (voir [Sécurité](/docs/security#essayer-une-protection-sans-refuser)). Affiché dès qu'il y en a une |
 
 Toutes les réponses comptent : les pages, les fichiers statiques, les réponses données depuis le cache, les requêtes refusées par un middleware. Lire les métriques n'est pas compté.
 

@@ -44,6 +44,7 @@ Every request is counted, by status class, with a duration histogram, and `GET /
 | `facile_request_duration_seconds` | histogram | the time to answer them: buckets of 5 ms, 25 ms, 100 ms, 500 ms and 2.5 s, their sum and their count |
 | `facile_requests_in_flight` | gauge | the requests being answered |
 | `facile_uptime_seconds` | gauge | the time since the server started |
+| `facile_refusals_total{guard="waf",mode="refused"}` | counter | the requests a middleware of `mw` refused, by middleware; `mode="monitored"` for what a shield only watched (see [Security](/en/docs/security#trying-a-protection-without-refusing)). Shown once there is one |
 
 Every response counts: pages, static files, responses given from the cache, requests refused by a middleware. Reading the metrics is not counted.
 

@@ -88,11 +88,11 @@ There are three places for a middleware:
 
 | Where | Written | Runs for |
 |---|---|---|
-| The whole application | `middleware(app m)` | every route |
-| A group | `middleware(group m)`, then `mount(app "/prefix" group)` | the routes under the prefix |
+| The whole application | `middleware(app m)` | every request: the routes, the static files, the paths without a route |
+| A group | `middleware(group m)`, then `mount(app "/prefix" group)` | what is under the prefix |
 | One route | `on_get(app path handler [m])` | that route |
 
-`mw.logger()`, `mw.compress()`, `mw.request_id()`, `mw.timing()` and `mw.shield()` are switches of the whole application: Facile refuses them on one route and says where to put them.
+`mw.logger()`, `mw.compress()`, `mw.request_id()`, `mw.timing()`, `mw.etag()` and `mw.shield()` are switches of the whole application: Facile refuses them on one route and says where to put them.
 
 ## Static files
 
@@ -101,6 +101,18 @@ app("Site") |> assets("/static" "public")
 ```
 
 `public/css/site.css` is served at `/static/css/site.css`. In production each file is read once, compressed with gzip, with an `ETag` (a `304` when the browser already has it) and `Cache-Control`; a name holding a fingerprint (`app.4f3a9c1e.js`) is kept for a year. During development, files are read again at each request.
+
+- **Hidden files are never served.** A file or a folder whose name starts with a dot (`public/.env`, `public/.git/config`, `public/docs/.htpasswd`) answers `404`, whatever the middlewares. The one exception is `.well-known/`, right in the served folder: what certificate tools, `security.txt` and application links are looked for in.
+- **An HTML file may run its own scripts.** Behind the shield (or `mw.security_headers`), the policy forbids inline scripts; a `.html` file of a served folder gets the same policy with the hash of each `<script>` it writes itself, so it works as written and nothing else inline can run (see [Security](/en/docs/security#the-content-security-policy)).
+- **The middlewares of the application see the files**: a gate written in Rythme guards them too (see [Middlewares](/en/docs/middlewares#static-files-404-and-405)).
+
+For a file whose path comes from the request, `send_file` takes the folder it must stay in, and treats it the same way (`..` and hidden files answer `404`):
+
+```rythme
+fn attachment(req) = send_file(req.params.path {root: "uploads"})
+
+app("Site") |> on_get("/attachments/*path" attachment [auth.login_required])
+```
 
 ## Missing pages and errors
 
