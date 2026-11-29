@@ -2,351 +2,26 @@
 
 ## Unreleased
 
-### Security and middlewares
-
-The shield and the middlewares now do what Paquets' shield does.
-
-- **The middlewares of the application see every request.** A middleware
-  written in Rythme and added with `middleware(app m)` now also runs for the
-  static files of `assets` and for the paths without a route (`404`, `405`):
-  a gate of your own guards the files too. For a file, `next(req)` gives its
-  status and headers; returned as it is, the file is sent. The middlewares of
-  a group (`mount`) see what is below its prefix. An application without such
-  a middleware serves its files exactly as before.
-- **`mw.shield` options**: `{csrf: {trusted_origins: ["https://app.example.com"]
-  exempt: ["/auth/callback"]}}` (a front end on another origin allowed to
-  write, paths that are not checked; `mw.csrf` takes the same record),
-  `{error_format: :problem}` (refusals as `application/problem+json` with a
-  `code` and the `request_id`; also `:text` and `:empty`; `{"error": ...}`
-  stays the default), `{on_event: fn(event)}` (called with each refusal:
-  `{guard code status enforced ip method path request_id}`), `{monitor: true}`
-  or `{monitor: [:waf]}` (count and report, refuse nothing), and
-  `{rate_limit: {per_second: 20 burst: 100}}` beside the number per minute
-  (`mw.rate_limit` takes the same record).
-- **New middlewares**: `mw.ip_filter({allow: [...] deny: [...]})` (addresses
-  and CIDR networks, `:private`), `mw.host_filter(["example.com"
-  "*.example.com"])`, `mw.api_key(keys {header query})` (constant time),
-  `mw.maintenance()` (`503` with `Retry-After` while `MAINTENANCE` is set,
-  but for the addresses and paths you name), `mw.etag()` (`ETag` and `304`
-  for the responses of the handlers), `mw.signature(secret {provider:
-  :github})` (HMAC-SHA256 of the body of a webhook, in constant time, with a
-  timestamp tolerance; `:stripe`, `:slack`, `:shopify`, or your own header),
-  and `hmac_sha256(secret text)` to sign what you send.
-- **`mw.idempotency({store: :kv})`** keeps the answers in the key-value
-  store of the application: the servers that share its database share them.
-- **`send_file(req.params.path {root: "uploads"})`** keeps a path that comes
-  from the request inside a folder (`404` for `..` and hidden files).
-- **Static HTML files** of a served folder get a Content-Security-Policy
-  that allows the scripts they write themselves, by hash.
-- `metrics(app)` counts what the middlewares refuse:
-  `facile_refusals_total{guard="waf",mode="refused"}`.
-
-### Changed
-
-- **Hidden files of a served folder are no longer served**: a file or a
-  folder whose name starts with a dot (`/static/.env`, `/static/.git/config`)
-  answers `404`. `.well-known/`, right in the folder, is still served.
-- **A middleware written in Rythme and added to the whole application (or to
-  a group) now runs for static files, `404` and `405`** too. One that refuses
-  visitors (`middleware(app auth.login_required)`) now refuses them the files
-  of `assets` as well; Facile's own files (`/_facile/...`) stay open. Give
-  the middleware to the routes it is for, or let the files through by their
-  path, if they must stay public.
-- **The firewall reads the headers in every preset** (and in `mw.waf()`): an
-  attack in a `User-Agent` or a `Referer` (`${jndi:...}`) is refused with
-  `403` by the default shield and by `{preset: :api}`, as the strict one
-  already did. `Authorization`, `Cookie` and `X-Api-Key` are not read.
-  `mw.waf({headers: false})` reads the path and the query only.
-- **`Permissions-Policy` no longer names `interest-cohort`**, which Chrome
-  no longer knows and reported on every page:
-  `camera=(), microphone=(), geolocation=()`.
-- **A file sent through a middleware written in Rythme keeps its bytes**:
-  `send_file` of an image behind `fn(req next)` used to arrive changed
-  (its content was read as text).
-- The message of an unknown option of `mw.shield`, and of a wrong argument of
-  `mw.rate_limit`, name the new options.
-- **A folder `templates/` next to `app.ry` is read when the application
-  loads**: its text files are compiled as templates, and one that is not
-  valid in Jinja's language stops the loading with its file and its line.
-  An application that keeps other files there moves them, or makes them
-  valid templates.
-- **The account page of `auth.accounts` has a second button**, **Log out of
-  every device**, below **Log out**.
-
-### The database
-
-The database: what the models and the queries of an application can now say.
-
-- **Changed: a `belongs_to` is a foreign key that is kept true**, the same
-  way on every database. A row written with a reference to a row that does
-  not exist gets `Err({status: 409 ...})` (with the field in `fields`), and
-  `belongs_to("projects" {on_delete: :cascade})` chooses what deleting the
-  row referred to does: `:restrict` (the default: `db.delete` and
-  `db.delete_where` give `Err({status: 409 ...})` and delete nothing while
-  rows belong to it), `:cascade`, `:set_null`, or `:ignore` (nothing is
-  checked, as before). The check and the write run in one transaction.
-  Existing applications keep loading; one that relied on unchecked
-  references gives them `{on_delete: :ignore}`.
-- **Added: fields unique, or indexed, together**: `model("memberships"
-  {...} {unique: [[:user :team]] index: [[:team :role]]})`. A second row
-  with the same pair gets a `409`; each field alone may repeat.
-- **Added: `db.upsert(model record {on: :slug})`** inserts the record, or
-  changes the row that is already there: the one with its `id`, with its
-  value of a unique field, or of fields unique together (`{on: [:user
-  :team]}`).
-- **Added: `db.increment(n)` and `db.decrement(n)`** in the changes of
-  `db.update` and `db.update_where`: the database adds to what the field
-  holds, in one step (`db.update_where(q {views: db.increment()})`); two
-  requests that count at once both count, on every database.
-- **Changed: `db.sql` gives the number of rows a statement that writes
-  changed** (`Ok(3)` for an `UPDATE`, where it gave `Ok([])`); a statement
-  that reads, or has `RETURNING`, still gives its rows.
-- **Added: the kinds `:uuid`, `:binary` and `:time`.** A `:uuid` field is
-  made for a new row that gives none; `:binary` holds bytes, written in
-  Base64 in records and in JSON; `:time` is a time of the day
-  (`08:30:00`). They are checked like the other kinds, have their fields
-  in the admin panel and their types in `facile make:model` (`token:uuid`,
-  `photo:binary?`, `opens:time`).
-- **Added: ids that are not numbers.** `model("countries" {...} {id:
-  :text})` has ids its rows give (`"fr"`), `{id: :uuid}` ids Facile makes.
-  `db.find`, `db.update`, `db.delete`, `db.upsert`, `include`, `resource`
-  (`GET /api/countries/fr`) and the admin panel take them, and a
-  `belongs_to` to such a model keeps ids of its kind. Integer ids are as
-  fast as they were.
-- **Added: many to many.** `tags: has_many("tags" {through:
-  "post_tags"})` reads the tags of a post across the model that links
-  them; `include(posts :tags)` makes two more queries, however many posts.
-- **Added: `:matches`, a search by words.** `where(q :title :matches
-  "rust orm")` keeps the rows whose text holds every word, as whole words,
-  whatever the case ("An ORM for Rust!", not "Rusty nails"): the same rule
-  on every database. `field(:text {fulltext: true})` gives the field an
-  index for it on PostgreSQL. `search` and `:contains` are unchanged.
-- **Changed: a new field the rows cannot fill stops the start.** A field
-  that is `required` and has no `default`, added to a model whose table
-  has rows, used to be added empty; the application now refuses to start,
-  before anything changes, and says what to write: a `default`, an
-  optional field, or a migration that has the model as a step and fills
-  the field.
-- **Added: `db.to_sql(query)`** shows the SQL of a query and its
-  parameters, for the database in use or the one named
-  (`db.to_sql(q :postgres)`).
-- **Added: `MEMORY_ENCRYPTION_KEY` encrypts the file of `memory://file`**
-  (AES-256-GCM, keys derived with HKDF-SHA256, Argon2id for a passphrase):
-  it does not open without its key.
-- **Changed: `resource`.** `PUT` gives a field the body leaves out its
-  `default` (it was emptied); `?limit=` and `?offset=` that are not whole
-  numbers, zero or more, answer `400` instead of being guessed.
-- **Added: another database next to the application's.** `old =
-  db.open("sqlite://old.db")` opens it and `db.on(old fn() =
-  db.all(tasks))` runs a function there: to read an old database or copy
-  rows from one to the other.
-- **Added: the branches of a Nuage DB server, from code and in tests.**
-  `db.reset_branch(name)` and `db.delete_branch(name)`; `facile test
-  --nuage` runs each test on a branch of its own of the server of
-  `NUAGE_URL`, a copy of its data deleted when the test ends.
-- **Added: a field kept under another column name**: `field(:text
-  {column: "e_mail"})`, for a table that exists already or a field renamed
-  without moving its data.
-
-### The browser side, sessions and templates
-
-- **Records kept in the browser.** `browser.save("notes" note Saved)`,
-  `browser.find("notes" id Found)`, `browser.all("notes" Listed {where:
-  {done: false} order_by: [:id :desc] limit: 20 offset: 0})`,
-  `browser.watch(...)` (the same, again at each change, in this page and in
-  the other tabs), `browser.delete` and `browser.clear`: effects of an
-  island, on collections of records with ids kept in the browser's
-  IndexedDB, and still there offline with `pwa`.
-- **`{storage: :session}`** as the last argument of `save`, `load` and
-  `watch` keeps the value in the tab's `sessionStorage` instead of the
-  site's `localStorage`.
-- **Navigation without loading a page.** `location(Moved)` gives the
-  island the address (`{path query hash url}`) now and at each change:
-  `navigate(url {reload: false})` (`{replace: true}` too), the back and
-  forward buttons, and the links of the island, which then change the
-  address without loading a page. `navigate(url)` alone still loads it.
-- **Sessions kept on the server.** `settings(app {session: {store: :kv ttl:
-  86400}})` keeps the record of `with_session` in the key-value store of
-  the application (memory, Redis, a Nuage DB server or the table
-  `facile_kv`): the cookie holds only a random id, signed, the visitor
-  cannot read the record, it may hold up to 1 MB, `clear_session` deletes
-  it, and the servers that share the database share the sessions.
-  `with_session(res record {renew: true})` gives the session a new id (at a
-  login). The signed cookie stays the default.
-- **Logins kept on the server, and logged out everywhere.** With `{session:
-  {store: :kv}}` the logins of `auth.accounts` are kept in the store too:
-  logging out deletes the login. `auth.logout_everywhere(user)` ends every
-  login of a user on every device, and the account page has a button that
-  does it, **Log out of every device**.
-- **Templates in files.** `template("tasks.html" {title: "Tasks" tasks:
-  db.all(tasks)})` renders a file of the folder `templates/` with
-  minijinja, the language of Jinja: `{% extends %}` and `{% block %}`,
-  `{% include %}`, macros, loops, filters, values escaped in `.html` files.
-  The result is a view, returned by a handler or held by a page. The files
-  are compiled when the application loads (a mistake stops `facile check`
-  with the file and the line), `facile dev` starts again when one changes,
-  and a page made from a template is kept by the cache of pure responses
-  only when its values were. minijinja is compiled in by default, as the
-  feature `templates` (about 1.4 MB of the binary).
-
-### The application: errors, start-up, pages, `facile new`
-
-What an application says when something goes wrong, what stops it from
-starting, and the files of a new one.
-
-- **`on_error(app fn(req status message))` sees every error response**: the
-  404 and 405 of Facile, the 413 of a body too large, `None`, `Err(...)`,
-  `problem(...)`, the 400 of `req.json()?`, the errors of `resource`, and a
-  handler that fails (500), with the request, the status and the message.
-  What it returns is sent (a `200` takes the status of the error), with the
-  headers of the error (`Allow`...): one place for an application's own error
-  format, or its error pages. `on_error(app fn(req message))` is still called
-  for the failures of handlers only, as before; another number of arguments
-  is refused when the application loads.
-- **Changed: two routes for one method and one path stop the loading.**
-  `facile check`, `dev` and `serve` say `two routes answer GET /users/:name:
-  one is written at app.ry:6, the other at app.ry:8` (the names of the
-  parameters and a trailing slash do not count; the routes of `resource`,
-  `mount`, `auth.accounts` and `admin_panel` count). The second route used to
-  be accepted, and never answered: remove it.
-- **Changed: an `on_start` that returns `Err(...)` stops the start**, with
-  what the error holds and a status other than 0, as an error in it did. It
-  used to be ignored.
-- **Changed: a port another program, or another server, listens on is
-  refused**: `the port 3000 is already in use`, before the database is
-  touched. The workers of one server still share the port; a second
-  `facile serve` on it used to start and take half of the requests.
-- **`facile dev` stopped by `SIGTERM`, `SIGHUP` or `Ctrl-C` stops the server
-  it started**, which also stops by itself when `facile dev` is killed: no
-  server is left holding the port.
-- **Changed: one language for Facile's own texts.** Without `lang` and
-  without a locale in the environment, the default 404 and 500 pages are in
-  English, like the pages of the accounts: `settings(app {lang})`, then
-  `--lang`, then `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`, then English.
-  They were in French whatever the language.
-- **Pages: the rest of the SEO.** `page({... title_template: "%s · Shop"
-  base_url: "https://shop.example" locale: "en_US" twitter: "@shop"})`: the
-  `<title>` made from a template, the canonical URL, the image and the
-  addresses of `alternates` made absolute, `og:locale`, `twitter:site`.
-  Given to `settings(app {...})` with `site_name`, they are those of every
-  page. `type` and `site_name` are in the reference.
-- **`page({style: ":root \{ --accent: #e11d48 }"})`**: CSS written in the
-  page, allowed by its hash where the policy forbids inline styles (the
-  `<style>` of `head: [...]` too). The shield keeps `'unsafe-inline'` for
-  styles: the `style` attributes of views and islands need it.
-- **Changed: a setting `page` does not know is a mistake**, said with the
-  nearest one (`` `twiter` is not a setting of `page`: did you mean
-  `twitter`? ``). It used to be ignored without a word.
-- **`/files` matches `/files/*path`**, with an empty `path`, as `/files/`
-  did.
-- **`facile new` deploys from GitHub, even from a phone.** Its
-  `.github/workflows/ci.yml` merges every branch whose checks and tests pass
-  into the default branch (a fast-forward when it can; never a branch named
-  `wip/...`), then starts the new `.github/workflows/heroku.yml`, which
-  deploys through Heroku's API with the secret `HEROKU_API_KEY` and the
-  variables `HEROKU_APP_NAME` and `HEROKU_REGION` (the app is made when it
-  does not exist), and can be run again by hand. `deploy.md` tells every step
-  from a phone. The `Dockerfile` runs the application as a user that is not
-  root, who owns `/app/data`.
-- **Changed: the name given to `facile new` is checked**: ASCII letters,
-  digits, `-` and `_`, starting with a letter (`My App` and `2fast` are
-  refused, before anything is written).
-- `facile help` lists `facile reference`.
-- **A page for people who come from Paquets** (`/en/docs/paquets`): the
-  names of Paquets in Facile, then the differences that remain, one line
-  each.
-
-### Bodies
-
-- **`req.bytes()`**: the body as it came, whatever it holds, as a list of
-  bytes (whole numbers from 0 to 255, what `bytes("text")` gives and
-  `ws.send_binary` takes); `req.body()` stays the text. **`binary(bytes
-  type)`** sends bytes back as they are: a list, a file of a form, or the
-  Base64 text a `:binary` field holds. They pass through the middlewares
-  unchanged.
-- **File uploads**: `req.multipart(options)` reads a form sent with
-  `enctype="multipart/form-data"`: `Ok({fields files})`, each file
-  `{name filename content_type size}` with `file.save("uploads/x.png")`,
-  `file.bytes()` and `file.body()`. `415` when the request is not such a
-  form, `400` when it cannot be read, `413` past a limit: `{max_file
-  max_files max_parts max_field}`, under the body limit. A `:binary` field
-  takes the file itself: `db.insert(photos {image: file})`.
-- **In tests**, `client.post(path {body: [137 80 78 71]})` sends bytes,
-  `{multipart: {title: "Hi" photo: {filename: "me.png" content_type:
-  "image/png" body: bytes}}}` a form with files, and `res.bytes()` is the
-  body of a response as it came.
-- **Large files and ranges**: a file of `assets` or of `send_file` over 1
-  MiB (8 MiB for a text, kept compressed) is no longer held in memory: the
-  engine reads it from the disk in pieces of 256 kB as the client takes them
-  (the socket, the windows of HTTP/2 and HTTP/3), on every protocol. Files
-  answer `Range` (`206`, `416`, `Accept-Ranges: bytes`, `If-Range`) and carry
-  their `Last-Modified`; `If-Modified-Since` gets `304`.
-- **Streaming responses and Server-Sent Events**: `on_sse(app path handler
-  {keep_alive retry max_connections middlewares})` keeps a connection open;
-  its handler returns `[sse.join(room) sse.send(event)]`, and
-  `sse.publish(room event)`, from any handler of any worker, reaches every
-  client of the room (`sse.count(room)`). Events are texts or `{event data id
-  retry comment}`. `sse.stream(state step {every})` and `stream(state step
-  {every content_type})` make a body step by step with a function of the
-  application, called when the client has taken what came before. A client
-  that leaves frees its place; one that does not read is given up past 4
-  MiB; keep-alive comments every 15 s. Chunked over HTTP/1.1, frames over
-  HTTP/2 and HTTP/3. Islands listen with `sse_open(url to_message {events})`
-  and `sse_close()`. A new page of the documentation: Streams and
-  Server-Sent Events.
-- **Brotli**: `mw.compress()` sends Brotli or gzip, as the browser prefers
-  them (the qualities of `Accept-Encoding`, Brotli when they are equal); the
-  static files of `assets` too, Brotli made once in production; a file
-  compressed beforehand beside it (`app.js.br`, `app.js.gz`) is sent in its
-  place, large files included. `mw.decompress({max})` reads request bodies
-  sent with `Content-Encoding: gzip`, `deflate` or `br`, never more than the
-  body limit once decompressed (`413`), `400` for a body that is not what
-  it says, `415` for another coding. The `brotli` crate (pure Rust) is a new
-  dependency.
-- **Time and concurrency limits**: `mw.timeout(seconds)` answers `503` to a
-  request that takes longer: its handler is stopped at its next call to the
-  database, the key-value store or the request, a computation that runs
-  away by a budget of calls, and a late answer is replaced; a function of
-  Rythme that waits (`sleep`, `http_get`) and tasks on other cores are not
-  interrupted. `mw.concurrency(n)`: at most `n` requests in progress at
-  once on every worker, the others get `503` with `Retry-After: 1`. For a
-  route, a group or the whole application.
-
-Changed:
-
-- **Stopping**: after `SIGTERM`, the server waits 10 s at most for what is
-  being answered; a handler still running then no longer holds it (it
-  waited for it without limit).
-- `mw.compress()` (and so `mw.shield()`) and the static files in production
-  send Brotli to the browsers that accept it (every current one): they got
-  gzip. A client that only names `gzip` still gets gzip.
-- Static files and `send_file` responses carry `Accept-Ranges: bytes` and
-  `Last-Modified`; `send_file` carries an `ETag` (its size and its date). A
-  request with `Range` gets `206` and a part (it got the whole file, `200`).
-- In production, a file of `assets` over 1 MiB (over 8 MiB for a text) is no
-  longer read at startup, nor compressed: it is read from the disk at each
-  request.
-- `req.form()` reads the fields of a `multipart/form-data` form too (it gave
-  a record made of the raw body).
-- A response record written by hand whose `body` is a list of whole numbers
-  from 0 to 255 sends those bytes (it sent the list as text).
-- In tests, `{body: [1 2 3]}` sends three bytes (it sent the text `[1, 2, 3]`).
-- `facile routes` lists a route of `on_sse` as `SSE`.
-
 ## 0.2.0 — 2026-11-29
 
 Facile now does what Paquets, the Rust framework of the same family, does:
-HTTPS, HTTP/2 and HTTP/3 in the server, WebSockets, seven databases with
-versioned migrations and a key-value store, sessions, accounts and an admin
-panel, health checks, metrics and API documentation, installable
-applications, islands that share their data and draw in 3D, and a command
-line with generators, tests written in Rythme and a doctor. Applications
-are still written in Rythme from end to end, and a server that uses none of
-it answers its requests exactly as before.
+HTTPS, HTTP/2 and HTTP/3 in the server, WebSockets, Server-Sent Events and
+bodies made over time, file uploads and large files sent from the disk,
+seven databases with foreign keys, versioned migrations and a key-value
+store, sessions kept in a cookie or on the server, accounts and an admin
+panel, the whole security shield of Paquets, health checks, metrics and
+API documentation, installable applications, islands that share their
+data, keep records in the browser, change screens without loading a page
+and draw in 3D, templates in files, and a command line with generators,
+tests written in Rythme and a doctor. Applications are still written in
+Rythme from end to end, and a server that uses none of it answers its
+requests exactly as before.
 
 ### Changed
 
 What an application written for 0.1 must know.
+
+**Requests, responses and the server**
 
 - **The client's address is the connection's.** `req.ip()` and the rate
   limits used to read the first address of `X-Forwarded-For`, which any
@@ -357,11 +32,123 @@ What an application written for 0.1 must know.
   Heroku (`DYNO` is set) the router's address is read without any setting.
   **Behind another proxy, set `client_ip`**, or every visitor has the
   proxy's address.
-- **A `unique` value already taken is a `409`** (it was `422`): `resource`
-  answers it, and `db.insert` and `db.update` give `Err({status: 409 ...})`.
+- **The server stops within 10 seconds of `SIGTERM`**: the responses being
+  written are finished and the streams of events ended; a client that does
+  not read, or a handler still running then, no longer keeps the server
+  from stopping (it waited for a handler without limit).
+- **What stops the loading or the start.** Two routes for one method and
+  one path stop the loading: `facile check`, `dev` and `serve` say `two
+  routes answer GET /users/:name: one is written at app.ry:6, the other at
+  app.ry:8` (the names of the parameters and a trailing slash do not count;
+  the routes of `resource`, `mount`, `auth.accounts` and `admin_panel`
+  count); the second route used to be accepted, and never answered. An
+  `on_start` that returns `Err(...)` stops the start, with what the error
+  holds and a status other than 0, as an error in it did (it was ignored).
+  A port another program, or another server, listens on is refused (`the
+  port 3000 is already in use`, before the database is touched); the
+  workers of one server still share the port, and a second `facile serve`
+  on it used to start and take half of the requests.
+- **One language for Facile's own texts.** Without `lang` and without a
+  locale in the environment, the default 404 and 500 pages are in English,
+  like the pages of the accounts: `settings(app {lang})`, then `--lang`,
+  then `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`, then English. They were
+  in French whatever the language.
+- **`OPTIONS` and `HEAD`**: an `OPTIONS` request on a known path without a
+  route of its own is answered `204` with `Allow`; a route that answers
+  `HEAD` itself no longer takes, nor leaves, the kept response of the `GET`
+  route.
+- **`/files` matches `/files/*path`**, with an empty `path`, as `/files/`
+  did.
+- **Bodies**: `req.form()` reads the fields of a `multipart/form-data` form
+  too (it gave a record made of the raw body). A response record written by
+  hand whose `body` is a list of whole numbers from 0 to 255 sends those
+  bytes (it sent the list as text); in tests, `{body: [1 2 3]}` sends three
+  bytes (it sent the text `[1, 2, 3]`). A file sent through a middleware
+  written in Rythme keeps its bytes (`send_file` of an image behind
+  `fn(req next)` used to arrive changed).
+- **Static files and `send_file`**: they carry `Accept-Ranges: bytes` and
+  `Last-Modified`, and `send_file` an `ETag` (its size and its date); a
+  request with `Range` gets `206` and a part (it got the whole file, `200`),
+  and `If-Modified-Since` gets `304`. In production, a file of `assets` over
+  1 MiB (over 8 MiB for a text) is no longer read at startup, nor
+  compressed: it is read from the disk at each request.
+- **Hidden files of a served folder are no longer served**: a file or a
+  folder whose name starts with a dot (`/static/.env`, `/static/.git/config`)
+  answers `404`. `.well-known/`, right in the folder, is still served.
+- **Brotli**: `mw.compress()` (and so `mw.shield()`) and the static files in
+  production send Brotli to the browsers that accept it (every current
+  one): they got gzip. A client that only names `gzip` still gets gzip.
+- **Cookies are `Secure` whenever the server speaks HTTPS itself**, in
+  development too, and `mw.https()` never redirects a request that came
+  over the server's own HTTPS, whatever its headers say.
+- **One Content-Security-Policy per response**: a response that carries
+  its own keeps it in place of the middlewares' (both were sent before).
+- **Pages: a setting `page` does not know is a mistake**, said with the
+  nearest one (`` `twiter` is not a setting of `page`: did you mean
+  `twitter`? ``): written in the call (`page({twiter: ...} ...)`), it stops
+  the loading, so `facile check` says it with its place; made by the code,
+  the page answers `500` with that message. It used to be ignored without a
+  word.
+- **A page under the service worker of `pwa` no longer preloads the
+  runtime of the islands** (`<link rel="modulepreload">`, the 3D module
+  too): the worker gives it from its cache, and Chromium warned that it
+  could not use a preload made before the worker took the page.
+- **A folder `templates/` next to `app.ry` is read when the application
+  loads**: its text files are compiled as templates, and one that is not
+  valid in Jinja's language stops the loading with its file and its line.
+  An application that keeps other files there moves them, or makes them
+  valid templates.
+- `facile routes` lists a route of `on_sse` as `SSE`.
+
+**Middlewares and security**
+
+- **A middleware written in Rythme and added to the whole application (or
+  to a group) now runs for static files, `404` and `405`** too. One that
+  refuses visitors (`middleware(app auth.login_required)`) now refuses them
+  the files of `assets` as well; Facile's own files (`/_facile/...`) stay
+  open. Give the middleware to the routes it is for, or let the files
+  through by their path, if they must stay public.
+- **The middlewares of `mount` guard the prefix and what is below it**
+  (`/admin`, `/admin/...`), no longer every path that starts with the same
+  letters (`/administrators`). Mounted security headers
+  (`mw.security_headers` in a group or on a route) are now the whole set,
+  like those of the application.
+- **The firewall reads the headers in every preset** (and in `mw.waf()`):
+  an attack in a `User-Agent` or a `Referer` (`${jndi:...}`) is refused
+  with `403` by the default shield and by `{preset: :api}`, as the strict
+  one already did. `Authorization`, `Cookie` and `X-Api-Key` are not read.
+  `mw.waf({headers: false})` reads the path and the query only.
 - **Rate limits are counted by all the workers together**: each worker
   used to count its own window, so the real limit was the one written times
   the number of workers.
+- **`Permissions-Policy` no longer names `interest-cohort`**, which Chrome
+  no longer knows and reported on every page:
+  `camera=(), microphone=(), geolocation=()`.
+- The message of an unknown option of `mw.shield`, and of a wrong argument
+  of `mw.rate_limit`, name the new options.
+
+**Databases**
+
+- **A `belongs_to` is a foreign key that is kept true**, the same way on
+  every database. A row written with a reference to a row that does not
+  exist gets `Err({status: 409 ...})` (with the field in `fields`), and
+  deleting a row that others refer to gives `Err({status: 409 ...})` and
+  deletes nothing (`:restrict`, the default of `on_delete`: `db.delete`
+  gave `true`). Existing applications keep loading; one that relied on
+  unchecked references gives them `{on_delete: :ignore}`.
+- **A `unique` value already taken is a `409`** (it was `422`): `resource`
+  answers it, and `db.insert` and `db.update` give `Err({status: 409 ...})`.
+- **A new field the rows cannot fill stops the start.** A field that is
+  `required` and has no `default`, added to a model whose table has rows,
+  used to be added empty; the application now refuses to start, before
+  anything changes, and says what to write: a `default`, an optional
+  field, or a migration that has the model as a step and fills the field.
+- **`db.sql` gives the number of rows a statement that writes changed**
+  (`Ok(3)` for an `UPDATE`, where it gave `Ok([])`); a statement that
+  reads, or has `RETURNING`, still gives its rows.
+- **`resource`**: `PUT` gives a field the body leaves out its `default` (it
+  was emptied); `?limit=` and `?offset=` that are not whole numbers, zero or
+  more, answer `400` instead of being guessed.
 - **`:like` takes a pattern** (`:like "%milk%"`): it used to be another
   name of `:contains`.
 - **`order_by` gives the same list on every database.** On PostgreSQL and
@@ -373,23 +160,9 @@ What an application written for 0.1 must know.
   `é`), as the other databases do.
 - **`db.transaction` runs again on conflicts**, so its function may run
   more than once (see Databases).
-- **The middlewares of `mount` guard the prefix and what is below it**
-  (`/admin`, `/admin/...`), no longer every path that starts with the same
-  letters (`/administrators`). Mounted security headers
-  (`mw.security_headers` in a group or on a route) are now the whole set,
-  like those of the application.
-- **One Content-Security-Policy per response**: a response that carries
-  its own keeps it in place of the middlewares' (both were sent before).
-- **`OPTIONS` and `HEAD`**: an `OPTIONS` request on a known path without a
-  route of its own is answered `204` with `Allow`; a route that answers
-  `HEAD` itself no longer takes, nor leaves, the kept response of the `GET`
-  route.
-- **The server stops within 10 seconds** of `SIGTERM`: the responses being
-  written are finished, and a client that does not read no longer keeps
-  the server from stopping.
-- **Cookies are `Secure` whenever the server speaks HTTPS itself**, in
-  development too, and `mw.https()` never redirects a request that came
-  over the server's own HTTPS, whatever its headers say.
+
+**Accounts, names and the command line**
+
 - **The instances of an application count failed logins together.** The
   counters of `auth.accounts` (logins, reset links, two-factor codes) live
   in the key-value store of the database (a Nuage DB server's, Redis, or
@@ -398,12 +171,28 @@ What an application written for 0.1 must know.
   try together. With `memory://` they stay in the memory of the server,
   shared by its workers. A login without a failure before it costs one read
   of the store.
-- **`auth` is a name of Facile**, like `mw` and `db`: an application that
-  defined its own `auth` at the top of a file must rename it.
+- **The account page of `auth.accounts` has a second button**, **Log out of
+  every device**, below **Log out**.
+- **New names of Facile.** `auth` is a name of Facile, like `mw` and `db`:
+  an application that defined its own `auth` at the top of a file must
+  rename it. `ip(req)`, `body(req)`, `cookie(req name)`, `location`,
+  `browser`, `template`, `binary`, `stream`, `sse`, `on_sse` and
+  `hmac_sha256` are new functions and names: a function of the application
+  with one of these names hides Facile's (`facile check` says so, `W003`).
 - **`facile new` writes another application**: its data is kept with Nuage
   DB in the folder `data/`, it has a model in `models/`, a health check,
-  the built-in theme, tests, and it is written in English all through
-  (see The command line).
+  the built-in theme, tests, workflows that merge and deploy, a
+  `Dockerfile` that does not run as root, and it is written in English all
+  through (see The command line). **The name given to it is checked**:
+  ASCII letters, digits, `-` and `_`, starting with a letter (`My App` and
+  `2fast` are refused, before anything is written).
+- **`facile check` warns about a list read as an index**: inside brackets,
+  a list of one element right after a value (`page({title: "Home"}
+  [h1("Hello")])`) is an index of that value, and the page would fail when
+  asked for; the warning says where, and what to write (a comma, or the
+  element without its list).
+- **`client.logout()`**, in tests, deletes a login kept on the server
+  (`{session: {store: :kv}}`) from the store, as the page of logout does.
 
 ### Fixed
 
@@ -415,13 +204,18 @@ What an application written for 0.1 must know.
 - **`facile check` says nothing about a new application.** The `fn
   update` of a component no longer gets `W003` (`update` hides the built-in
   function), and `req.ip()`, `req.body()` and `req.cookie(name)` no longer
-  get `W005`, in a text either (`"Hello {req.ip()}"`); they are also
-  `ip(req)`, `body(req)` and `cookie(req name)`. A name that is really
+  get `W005`, in a text either (`"Hello {req.ip()}"`). A name that is really
   unknown after a dot is still told. The browser, which runs the same
   checker on each component, no longer writes that `W003` in its console
   for every island.
-- **The documentation gives the measured size of the WebAssembly module**:
-  about 1.8 MB compressed (5.3 MB before), not 1 MB.
+- **`facile dev` stopped by `SIGTERM`, `SIGHUP` or `Ctrl-C` stops the server
+  it started**, which also stops by itself when `facile dev` is killed: no
+  server is left holding the port.
+- **The documentation gives the measured sizes of the WebAssembly
+  modules**: about 1.5 MB for the islands' with Brotli, which browsers get
+  (1.8 MB with gzip, 5.3 MB before compression), not 1 MB; about 0.6 MB for
+  the 3D (0.7 MB with gzip). The rule of the comma in a list of one element
+  is said as Rythme reads it (see In step with Rythme).
 - Errors of PostgreSQL now carry what the server said (`db error: ERROR:
   deadlock detected`), and `db.find` in memory no longer reads every row.
 
@@ -542,15 +336,63 @@ What an application written for 0.1 must know.
   **`.env` file** next to `app.ry` is read by the commands that load the
   application (`KEY=value`, comments, `export`, quotes); the environment
   wins over it, and `facile dev` reloads when it changes.
-- **Responses**: `send_file(path {download: "invoice.pdf"})` asks the
-  browser to save the file under a name; the documentation lists every
-  kind of response, the five redirections, and how a cookie is deleted.
+- **Responses**: the documentation lists every kind of response, the five
+  redirections, and how a cookie is deleted.
 - **`resource`** sends the number of rows in `X-Total-Count` on its lists.
+- **`on_error(app fn(req status message))` sees every error response**:
+  the 404 and 405 of Facile, the 413 of a body too large (over HTTP/1.1,
+  HTTP/2 and HTTP/3), `None`, `Err(...)`, `problem(...)`, the 400 of
+  `req.json()?`, the errors of `resource`, and a handler that fails (500),
+  with the request, the status and the message. What it returns is sent (a
+  `200` takes the status of the error), with the headers of the error
+  (`Allow`...): one place for an application's own error format, or its
+  error pages. `on_error(app fn(req message))` is still called for the
+  failures of handlers only, as before; another number of arguments is
+  refused when the application loads.
 - **The cache of pure responses** never keeps what reads or writes the
   session, reads the user or the key-value store, publishes to a room of
-  sockets or counts it (`ws.publish`, `ws.count`), or reads a file or a web
-  address with `read`; the health check and the pages of the admin panel
-  are never kept either.
+  sockets or of events or counts it (`ws.publish`, `ws.count`,
+  `sse.publish`, `sse.count`), or reads a file or a web address with
+  `read`; the health check and the pages of the admin panel are never kept
+  either; a page made from a template is kept only when its values were.
+
+### Bodies, files and streams
+
+- **`req.bytes()`**: the body as it came, whatever it holds, as a list of
+  bytes (whole numbers from 0 to 255, what `bytes("text")` gives and
+  `ws.send_binary` takes); `req.body()` stays the text. **`binary(bytes
+  type)`** sends bytes back as they are: a list, a file of a form, or the
+  Base64 text a `:binary` field holds. They pass through the middlewares
+  unchanged.
+- **File uploads**: `req.multipart(options)` reads a form sent with
+  `enctype="multipart/form-data"`: `Ok({fields files})`, each file
+  `{name filename content_type size}` with `file.save("uploads/x.png")`,
+  `file.bytes()` and `file.body()`. `415` when the request is not such a
+  form, `400` when it cannot be read, `413` past a limit: `{max_file
+  max_files max_parts max_field}`, under the body limit. A `:binary` field
+  takes the file itself: `db.insert(photos {image: file})`.
+- **Large files and ranges**: a file of `assets` or of `send_file` over 1
+  MiB (8 MiB for a text, kept compressed) is no longer held in memory: the
+  engine reads it from the disk in pieces of 256 kB as the client takes them
+  (the socket, the windows of HTTP/2 and HTTP/3), on every protocol. Files
+  answer `Range` (one range: `206`, `416`, `Accept-Ranges: bytes`,
+  `If-Range`) and carry their `Last-Modified`; `If-Modified-Since` gets
+  `304`. A file compressed beforehand beside it (`app.js.br`, `app.js.gz`)
+  is sent in its place, large files included.
+- **`send_file(req.params.path {root: "uploads"})`** keeps a path that comes
+  from the request inside a folder (`404` for `..` and hidden files);
+  `send_file(path {download: "invoice.pdf"})` asks the browser to save it.
+- **Streaming responses and Server-Sent Events**: `on_sse(app path handler
+  {keep_alive retry max_connections middlewares})` keeps a connection open;
+  its handler returns `[sse.join(room) sse.send(event)]`, and
+  `sse.publish(room event)`, from any handler of any worker, reaches every
+  client of the room (`sse.count(room)`). Events are texts or `{event data id
+  retry comment}`. `sse.stream(state step {every})` and `stream(state step
+  {every content_type})` make a body step by step with a function of the
+  application, called when the client has taken what came before. A client
+  that leaves frees its place; one that does not read is given up past 4
+  MiB; keep-alive comments every 15 s. Chunked over HTTP/1.1, frames over
+  HTTP/2 and HTTP/3. Islands listen with `sse_open` (see Islands).
 
 ### Middlewares and security
 
@@ -558,22 +400,66 @@ What an application written for 0.1 must know.
   150 requests a minute, bodies of 1 MiB that are JSON or forms, the
   firewall on the headers too, stricter headers, `SameSite=Strict` cookies)
   and `{preset: :api}` (no CSRF, JSON only, a policy that allows nothing,
-  `no-store`); `{without: [:block_bots]}`, `{rate_limit: 600}`,
-  `{body_limit: 1000000}`, `{csp: "..."}`, and `{log: true}` for a line per
-  refused request (protection, request, status, client address).
+  `no-store`); `{without: [:block_bots]}`, `{rate_limit: 600}` (or
+  `{rate_limit: {per_second: 20 burst: 100}}`, as Paquets counts; also for
+  `mw.rate_limit`), `{body_limit: 1000000}`, `{csp: "..."}`, `{log: true}`
+  for a line per refused request (protection, request, status, client
+  address), `{csrf: {trusted_origins: ["https://app.example.com"] exempt:
+  ["/auth/callback"]}}` (a front end on another origin allowed to write,
+  paths that are not checked; `mw.csrf` takes the same record),
+  `{error_format: :problem}` (refusals as `application/problem+json` with a
+  `code` and the `request_id`; also `:text` and `:empty`; `{"error": ...}`
+  stays the default), `{on_event: fn(event)}` (called with each refusal:
+  `{guard code status enforced ip method path request_id}`), and `{monitor:
+  true}` or `{monitor: [:waf]}` (count and report, refuse nothing).
   `mw.shield()` without options is unchanged.
+- **New middlewares**: `mw.ip_filter({allow: [...] deny: [...]})` (addresses
+  and CIDR networks, `:private`), `mw.host_filter(["example.com"
+  "*.example.com"])`, `mw.api_key(keys {header query})` (constant time),
+  `mw.maintenance()` (`503` with `Retry-After` while `MAINTENANCE` is set,
+  but for the addresses and paths you name), `mw.etag()` (`ETag` and `304`
+  for the responses of the handlers), `mw.signature(secret {provider:
+  :github})` (HMAC-SHA256 of the body of a webhook, in constant time, with a
+  timestamp tolerance; `:stripe`, `:slack`, `:shopify`, or your own header),
+  and `hmac_sha256(secret text)` to sign what you send.
+- **The middlewares of the application see every request**: one written in
+  Rythme and added with `middleware(app m)` also runs for the static files
+  of `assets` and for the paths without a route (`404`, `405`): a gate of
+  your own guards the files too. For a file, `next(req)` gives its status
+  and headers; returned as it is, the file is sent. The middlewares of a
+  group (`mount`) see what is below its prefix. An application without
+  such a middleware serves its files exactly as before.
+- **Compression**: `mw.compress()` sends Brotli or gzip, as the browser
+  prefers them (the qualities of `Accept-Encoding`, Brotli when they are
+  equal); the static files of `assets` too, Brotli made once in
+  production. `mw.decompress({max})` reads request bodies sent with
+  `Content-Encoding: gzip`, `deflate` or `br`, never more than the body
+  limit once decompressed (`413`), `400` for a body that is not what it
+  says, `415` for another coding. The `brotli` crate (pure Rust) is a new
+  dependency.
+- **Time and concurrency limits**: `mw.timeout(seconds)` answers `503` to a
+  request that takes longer: its handler is stopped at its next call to the
+  database, the key-value store or the request, a computation that runs
+  away by a budget of calls, and a late answer is replaced; a function of
+  Rythme that waits (`sleep`, `http_get`) and tasks on other cores are not
+  interrupted. `mw.concurrency(n)`: at most `n` requests in progress at
+  once on every worker, the others get `503` with `Retry-After: 1`. For a
+  route, a group or the whole application.
 - **`mw.idempotency(options)`**: a `POST` or `PATCH` carrying an
   `Idempotency-Key` header runs once; sent again it gets the first answer,
   marked `Idempotent-Replayed: true`, for 24 hours (`{ttl: seconds}`). The
   same key with another request: `422`; while the first one runs: `409`.
-  Kept in memory within bounds, shared by the workers.
+  Kept in memory within bounds, shared by the workers; `{store: :kv}` keeps
+  the answers in the key-value store of the application, so that the
+  servers that share its database share them.
 - **The Content-Security-Policy of a page**: a page that writes code itself
   (the speculation rules, the registration of the service worker, a
   `<script>` in `head: [...]`) is sent with a policy that allows exactly
   that code, by its SHA-256 hash, for that response only; the other
   responses keep the policy written once.
   `with_csp(res "font-src https://fonts.example.com")` adds sources for one
-  response.
+  response. **Static HTML files** of a served folder get a policy that
+  allows the scripts they write themselves, by hash.
 
 ### Databases
 
@@ -597,7 +483,9 @@ What an application written for 0.1 must know.
   keeps the tables in memory, shared by the workers, and writes each
   change to the file, read back at startup. A line cut short by a crash is
   dropped; the file is written whole again by a rename, never half.
-  `memory://` alone is as before.
+  `memory://` alone is as before. `MEMORY_ENCRYPTION_KEY` encrypts the file (AES-256-GCM, keys
+  derived with HKDF-SHA256, Argon2id for a passphrase): it does not open
+  without its key.
 - **Nuage DB**: `app("Blog") |> nuage("data")` keeps the database in the
   folder `data/` of the project while you develop (Nuage DB's engine, inside
   `facile`: nothing to install), and on a Nuage DB server in production when
@@ -618,6 +506,55 @@ What an application written for 0.1 must know.
   Nuage DB server (`NUAGE_URL`, and `NUAGE_ADMIN_TOKEN` from your terminal)
   and writes `NUAGE_URL` and `NUAGE_TOKEN` in `.env` (`--print` shows them);
   `facile nuage list` lists the applications of the server.
+- **Foreign keys**: a `belongs_to` is checked on every database (a row that
+  refers to a row that does not exist gets `Err({status: 409 ...})` with the
+  field in `fields`), and `belongs_to("projects" {on_delete: :cascade})`
+  chooses what deleting the row referred to does: `:restrict` (the
+  default: `db.delete` and `db.delete_where` give `Err({status: 409 ...})`
+  and delete nothing while rows belong to it), `:cascade`, `:set_null`, or
+  `:ignore` (nothing is checked). The check and the write run in one
+  transaction.
+- **Fields unique, or indexed, together**: `model("memberships" {...}
+  {unique: [[:user :team]] index: [[:team :role]]})`. A second row with the
+  same pair gets a `409`; each field alone may repeat. **A field kept under
+  another column name**: `field(:text {column: "e_mail"})`, for a table that
+  exists already or a field renamed without moving its data.
+- **The kinds `:uuid`, `:binary` and `:time`.** A `:uuid` field is made for
+  a new row that gives none; `:binary` holds bytes, written in Base64 in
+  records and in JSON; `:time` is a time of the day (`08:30:00`). They are
+  checked like the other kinds, have their fields in the admin panel and
+  their types in `facile make:model` (`token:uuid`, `photo:binary?`,
+  `opens:time`).
+- **Ids that are not numbers.** `model("countries" {...} {id: :text})` has
+  ids its rows give (`"fr"`), `{id: :uuid}` ids Facile makes. `db.find`,
+  `db.update`, `db.delete`, `db.upsert`, `include`, `resource` (`GET
+  /api/countries/fr`) and the admin panel take them, and a `belongs_to` to
+  such a model keeps ids of its kind. Integer ids are as fast as they were.
+- **Many to many.** `tags: has_many("tags" {through: "post_tags"})` reads
+  the tags of a post across the model that links them; `include(posts
+  :tags)` makes two more queries, however many posts.
+- **`db.upsert(model record {on: :slug})`** inserts the record, or changes
+  the row that is already there: the one with its `id`, with its value of a
+  unique field, or of fields unique together (`{on: [:user :team]}`).
+  **`db.increment(n)` and `db.decrement(n)`** in the changes of `db.update`
+  and `db.update_where`: the database adds to what the field holds, in one
+  step (`db.update_where(q {views: db.increment()})`); two requests that
+  count at once both count, on every database.
+- **`:matches`, a search by words.** `where(q :title :matches "rust orm")`
+  keeps the rows whose text holds every word, as whole words, whatever the
+  case ("An ORM for Rust!", not "Rusty nails"): the same rule on every
+  database. `field(:text {fulltext: true})` gives the field an index for it
+  on PostgreSQL. `search` and `:contains` are unchanged.
+- **`db.to_sql(query)`** shows the SQL of a query and its parameters, for
+  the database in use or the one named (`db.to_sql(q :postgres)`).
+- **Another database next to the application's.** `old =
+  db.open("sqlite://old.db")` opens it and `db.on(old fn() =
+  db.all(tasks))` runs a function there: to read an old database or copy
+  rows from one to the other.
+- **The branches of a Nuage DB server, from code and in tests.**
+  `db.reset_branch(name)` and `db.delete_branch(name)`; `facile test
+  --nuage` runs each test on a branch of its own of the server of
+  `NUAGE_URL`, a copy of its data deleted when the test ends.
 - **Conditions**: `where(q :price :between [10 20])`, real patterns with
   `:like` and `:ilike` (`%`, `_`, `\%` for the character), `:is_null` and
   `:not_null`, `where_not(q field operator value)` for the opposite of a
@@ -668,6 +605,14 @@ What an application written for 0.1 must know.
   holds the record as JSON, signed with HMAC-SHA256: `HttpOnly`,
   `SameSite=Lax`, `Secure` in production, 30 days
   (`settings(app {session_ttl: seconds})`), 3,800 bytes at most.
+  **Sessions kept on the server**: `settings(app {session: {store: :kv ttl:
+  86400}})` keeps the record in the key-value store of the application
+  (memory, Redis, a Nuage DB server or the table `facile_kv`): the cookie
+  holds only a random id, signed, the visitor cannot read the record, it
+  may hold up to 1 MB, `clear_session` deletes it, and the servers that
+  share the database share the sessions. `with_session(res record {renew:
+  true})` gives the session a new id (at a login). The signed cookie stays
+  the default.
 - **The key** is `APP_KEY`, 32 bytes or more (or `settings(app {secret})`).
   Without one a random key is drawn at startup, and a warning says so in
   every mode; `facile dev` keeps it from one reload to the next. After a
@@ -684,6 +629,11 @@ What an application written for 0.1 must know.
   registration two_factor admins session_ttl throttle mailer hasher}`;
   `mailer` is a function that receives `{url user}` (without one the link
   is printed in the terminal outside production).
+- **Logins kept on the server, and logged out everywhere.** With `{session:
+  {store: :kv}}` the logins of `auth.accounts` are kept in the store too:
+  logging out deletes the login. `auth.logout_everywhere(user)` ends every
+  login of a user on every device, and the account page has a button that
+  does it, **Log out of every device**.
 - **In handlers**: `req.user()` is `Some({id email name admin two_factor
   created_at updated_at})` or `None`. `auth.login_required` sends visitors
   to the login page and brings them back (`401` for the clients that do not
@@ -754,6 +704,25 @@ What an application written for 0.1 must know.
   the variables `--accent --bg --fg --muted --line --card --radius --font`,
   served as a stylesheet whose name changes with its content. Off by
   default: existing pages do not change.
+- **The rest of the SEO.** `page({... title_template: "%s · Shop"
+  base_url: "https://shop.example" locale: "en_US" twitter: "@shop"})`: the
+  `<title>` made from a template, the canonical URL, the image and the
+  addresses of `alternates` made absolute, `og:locale`, `twitter:site`.
+  Given to `settings(app {...})` with `site_name`, they are those of every
+  page. `type` and `site_name` are in the reference.
+- **`page({style: ":root \{ --accent: #e11d48 }"})`**: CSS written in the
+  page, allowed by its hash where the policy forbids inline styles (the
+  `<style>` of `head: [...]` too). The shield keeps `'unsafe-inline'` for
+  styles: the `style` attributes of views and islands need it.
+- **Templates in files.** `template("tasks.html" {title: "Tasks" tasks:
+  db.all(tasks)})` renders a file of the folder `templates/` with
+  minijinja, the language of Jinja: `{% extends %}` and `{% block %}`,
+  `{% include %}`, macros, loops, filters, values escaped in `.html` files.
+  The result is a view, returned by a handler or held by a page. The files
+  are compiled when the application loads (a mistake stops `facile check`
+  with the file and the line), and `facile dev` starts again when one
+  changes. minijinja is compiled in by default, as the feature `templates`
+  (about 1.4 MB of the binary).
 - **Faster page changes**: `page({transitions: true prefetch: :hover})`
   animates the changes of page (View Transitions) and loads the next pages
   before the click (`prefetch` and `prerender`: `:hover`, `:press`,
@@ -789,7 +758,25 @@ What an application written for 0.1 must know.
 - **A state kept in the browser, followed**: `watch(key to_message)` gives
   `Some(value)` or `None` now, then again each time an island of the page,
   or another tab, calls `save(key value)`: a cart and its badge, in two
-  islands.
+  islands. `{storage: :session}` as the last argument of `save`, `load` and
+  `watch` keeps the value in the tab's `sessionStorage` instead of the
+  site's `localStorage`.
+- **Records kept in the browser.** `browser.save("notes" note Saved)`,
+  `browser.find("notes" id Found)`, `browser.all("notes" Listed {where:
+  {done: false} order_by: [:id :desc] limit: 20 offset: 0})`,
+  `browser.watch(...)` (the same, again at each change, in this page and in
+  the other tabs), `browser.delete` and `browser.clear`: effects of an
+  island, on collections of records with ids kept in the browser's
+  IndexedDB, and still there offline with `pwa`.
+- **Navigation without loading a page.** `location(Moved)` gives the
+  island the address (`{path query hash url}`) now and at each change:
+  `navigate(url {reload: false})` (`{replace: true}` too), the back and
+  forward buttons, and the links of the island, which then change the
+  address without loading a page. `navigate(url)` alone still loads it.
+- **Server-Sent Events in an island**: `sse_open(url to_message {events})`
+  listens to a route of `on_sse` (or `sse.stream`), each event a message of
+  `update`, and `sse_close()` stops; a connection that drops is opened
+  again by the browser.
 - **3D in an island**: `scene3d({camera lights meshes ...})` in a view is a
   scene described as plain data: a camera (`position`, `look_at`, `fov`,
   `:orthographic`), lights (`:ambient`, `:hemisphere`, `:directional`,
@@ -809,7 +796,8 @@ What an application written for 0.1 must know.
   The scene, the renderer and the physics are those of
   [Active](https://github.com/maxlestage/Active), in a WebAssembly module of
   its own (`crates/facile-scene`, a workspace apart: building or installing
-  `facile` needs neither it nor its dependencies; about 0.7 MB compressed)
+  `facile` needs neither it nor its dependencies; about 0.6 MB compressed
+  with Brotli)
   that only the pages with a scene load, under the Content-Security-Policy
   of `mw.shield()` as it is. The home page of the site has one.
 
@@ -827,7 +815,9 @@ What an application written for 0.1 must know.
   `facile_request_duration_seconds`, `facile_requests_in_flight`,
   `facile_uptime_seconds`), to this machine only, or to
   `Authorization: Bearer $METRICS_TOKEN` when the variable is set. Each
-  worker counts in its own counters; nothing is counted without `metrics`.
+  worker counts in its own counters; nothing is counted without `metrics`. The
+  refusals of the middlewares are counted too:
+  `facile_refusals_total{guard="waf",mode="refused"}`.
 - **API documentation**: `api_docs(app "Tasks API")` serves an OpenAPI 3.1
   document at `/openapi.json`, built from the routes when the application
   starts (the routes of each `resource` with a JSON Schema of its model,
@@ -843,7 +833,15 @@ What an application written for 0.1 must know.
   the folder `data/` (`nuage("data")`; `NUAGE_URL` and `NUAGE_TOKEN`, or
   `DATABASE_URL`, in production), has a model in `models/`, a health check,
   the built-in theme, a test file, `.env.example`, `.dockerignore`, `/data`
-  in `.gitignore`, and a CI that runs `facile check` and `facile test`. It
+  in `.gitignore`, and GitHub workflows: `.github/workflows/ci.yml` runs
+  `facile check` and `facile test`, then merges every branch whose checks
+  and tests pass into the default branch (a fast-forward when it can; never
+  a branch named `wip/...`) and starts `.github/workflows/heroku.yml`,
+  which deploys through Heroku's API with the secret `HEROKU_API_KEY` and
+  the variables `HEROKU_APP_NAME` and `HEROKU_REGION` (the app is made when
+  it does not exist), and can be run again by hand; `deploy.md` tells every
+  step from a phone. The `Dockerfile` runs the application as a user that
+  is not root, who owns `/app/data`. It
   is written in English all through (`models/task.ry`,
   `client/counter.ry`, `fn home`, tests named in English), and `facile
   check` has nothing to say about it. `facile new` makes its Git
@@ -864,12 +862,17 @@ What an application written for 0.1 must know.
   `client.put`, `client.patch`, `client.delete` and
   `client.request(method path options)` send a request to the application
   of the project and give `{status headers body json}`; options are
-  `{json form body headers query}`. With an application first
+  `{json form body headers query multipart}` (`{body: [137 80 78 71]}`
+  sends bytes, `{multipart: {title: "Hi" photo: {filename: "me.png"
+  content_type: "image/png" body: bytes}}}` a form with files), and
+  `res.bytes()` is the body of a response as it came. With an application first
   (`client.get(small "/ping")`), they ask an application built in the test.
   The cookies a response sets are sent back by the next requests of the
   test; `client.login({email: "ada@example.com" admin: true})` logs a user
   in without the login page (and makes it when it does not exist),
-  `client.logout()`, `client.forget()`, `client.cookies()`. Passwords are
+  `client.logout()`, `client.forget()`, `client.cookies()`; with
+  `{session: {store: :kv}}` the login is kept in the store of the test, as
+  the login page keeps it, and `client.logout()` deletes it. Passwords are
   hashed with almost no work under `facile test`, and a key signs its
   sessions: no option, no `APP_KEY`. Nothing is left from one test to the
   next: rows, keys of the key-value store, requests counted by a rate
@@ -898,6 +901,12 @@ What an application written for 0.1 must know.
   or a Markdown file changes, and **the pages opened in a browser reload by
   themselves** (a small script of the site itself, linked under `facile
   dev` only, allowed by the shield's policy as it is).
+- **`facile check`** also reads what Rythme alone cannot know of Facile's
+  functions: a setting `page` does not know, written in the call, is an
+  error with its place; a list of one element read as an index
+  (`page({title: "Home"} [h1("Hello")])`) is a warning that says what to
+  write.
+- `facile help` lists `facile reference`.
 - **`facile db:migrate`, `db:status`, `db:seed`** and **`facile nuage
   create`, `nuage list`**: see Databases.
 - There is no `facile build`: an application is not compiled, `facile
@@ -931,6 +940,14 @@ Rythme takes the simplicity of REBOL (`read` for a file or a web address,
   `button({on_click: :plus} "+")`, `a({href: "/"} "Home")` (Facile already
   accepted it). The site, the example, the template of `facile new` and the
   documentation are written this way; the pages are the same.
+- **The comma in a list of one element**, as Rythme reads it: inside
+  brackets, a list of one element right after a value is an index of that
+  value (`state [x]` is `state[x]`), unless something else in the same
+  brackets is written without commas, which makes Rythme read them all
+  without commas. `with_effects(state, [navigate("/done")])` needs its
+  comma, `with_effects(state [after(500 Tick)])` does not, and `rythme fmt`
+  keeps the comma exactly where it is needed; Islands, Views, Testing and
+  ORM say it so, and `facile check` warns about the others.
 - Facile depends on the Rythme of `master` that brings them.
 
 ### Documentation and the site
@@ -945,6 +962,15 @@ Rythme takes the simplicity of REBOL (`read` for a file or a web address,
   `facile check` accepts; the home page of the site presents the same
   capabilities. The site reads its pages with `read`, and the documentation
   (CLI, requests, views) shows it.
+- New pages: **Streams and Server-Sent Events**, and **Coming from
+  Paquets** (`/en/docs/paquets`): the names of Paquets in Facile, then the
+  differences that remain, one line each.
+- The READMEs, the home page of the site and Getting started present the
+  bodies, the streams, the database, the browser side, the sessions on the
+  server and the deployment from GitHub as they present the rest, with
+  samples that `facile check` accepts; the sizes they give were measured
+  again (`facile` about 32 MB, the WebAssembly of the islands about 1.5 MB
+  with Brotli, the 3D about 0.6 MB).
 - The reference in English gives its examples in English.
 - The continuous integration also runs the ORM, the store, the accounts
   and the admin panel on MongoDB and on a Nuage DB server, HTTP/3, the 3D
