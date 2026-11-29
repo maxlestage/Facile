@@ -215,6 +215,7 @@ On their account page, a user adds the key shown to an authenticator app (Google
 - **Reset links** are signed, last one hour, and work once: choosing the new password ends the link with the sessions.
 - **Two-factor secrets** are encrypted in the database with XChaCha20-Poly1305, with a key derived from `APP_KEY` (not the one that signs) and bound to the user's row: copied to another row, a secret does not open.
 - **Forms** sent by another site are refused (`403`), the way [`mw.csrf`](/en/docs/security) refuses them, with or without the shield. `?next=` only takes a path of the site.
+- **Installed applications**: with [`pwa`](/en/docs/views), the service worker keeps no copy of the pages of the accounts (every route `auth.accounts` adds, by its exact path): they always come from the network, so the account page of one user is never shown from a cache to the next. Your own pages that show the user are kept like any page, for when the network is down: list them in `pwa(app {network_only: [...]})` to keep them out.
 - **Logs**: nothing prints a password, a hash or a secret; in Rust, `Debug` of a user shows `<redacted>` in their place.
 
 Hashing a password is slow on purpose: tens of milliseconds, during which the worker that answers does nothing else. The counts above bound what one address can ask for; put `mw.shield()` (or `mw.rate_limit`) in front of the application too.

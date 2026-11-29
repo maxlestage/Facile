@@ -1038,6 +1038,68 @@ fn the_workers_count_failures_together() {
     });
 }
 
+/// The service worker of `pwa` saves the pages it sees, for when the
+/// network is down: never the pages of the accounts, which show who is
+/// logged in or work once.
+#[test]
+fn an_installed_application_keeps_no_copy_of_the_pages_of_the_accounts() {
+    let pages = |body: &str| -> Vec<String> {
+        between(body, "const ACCOUNT_PAGES = [", "];").split(',').map(|p| p.trim_matches('"').to_string()).collect()
+    };
+    let app = app_with("", "  |> on_get(\"/accounting\" inside)\n  |> pwa({name: \"Essai\"})\n");
+    with_app("accounts-pwa", &[("app.ry", &app)], move |rt| {
+        let mut b = Browser::default();
+        let worker = b.get(rt, "/sw.js");
+        assert_eq!(worker.status, 200);
+        let never = pages(&worker.body);
+        assert_eq!(
+            never,
+            [
+                "/register",
+                "/login",
+                "/logout",
+                "/forgot-password",
+                "/reset-password",
+                "/account",
+                "/two-factor",
+                "/two-factor/enable",
+                "/two-factor/disable"
+            ]
+        );
+        // Each is a route `auth.accounts` mounted, and every route it mounted is there.
+        for path in &never {
+            let statuses = [b.get(rt, path).status, b.post(rt, path, "").status];
+            assert!(statuses.iter().any(|s| *s != 404 && *s != 405), "{path}: {statuses:?}");
+        }
+        // They leave the worker before it answers anything from its cache or
+        // keeps a copy: by their own paths, so `/accounting` stays a page that is saved.
+        let w = &worker.body;
+        let skip = "if (ACCOUNT_PAGES.some((page) => url.pathname === page || url.pathname.startsWith(page + \"/\"))) return;";
+        let (leaves, answers) = (w.find(skip).expect("the pages leave the worker"), w.find("event.respondWith").unwrap());
+        assert!(leaves < answers, "{w}");
+        assert!(!between(w, "const NETWORK_ONLY = ", ";").contains("account"), "{w}");
+        assert!(!w.contains("__"), "every placeholder is replaced");
+        // The pages themselves do not register the worker: they have no script at all.
+        let a = b.get(rt, "/login");
+        assert!(a.status == 200 && !a.body.contains("<script") && !a.body.contains("manifest"), "{}", a.body);
+        assert_eq!(a.header("cache-control"), Some("no-store"));
+    });
+    // The pages follow the options: their prefix, and those that are turned off.
+    let app = app_with("prefix: \"/auth/\" registration: false two_factor: false", "  |> pwa()\n");
+    with_app("accounts-pwa-options", &[("app.ry", &app)], move |rt| {
+        let worker = Browser::default().get(rt, "/sw.js");
+        assert_eq!(pages(&worker.body), ["/auth/login", "/auth/logout", "/auth/forgot-password", "/auth/reset-password", "/auth/account"]);
+    });
+    // Whichever of `pwa` and `auth.accounts` is written first.
+    let app = format!(
+        "fn home(req) = \"Hello\"\n\napp(\"Essai\")\n  |> pwa()\n  |> on_get(\"/\" home)\n  |> auth.accounts({{secret: \"{KEY}\" hasher: :fast_for_tests}})\n"
+    );
+    with_app("accounts-pwa-order", &[("app.ry", &app)], move |rt| {
+        let worker = Browser::default().get(rt, "/sw.js");
+        assert!(pages(&worker.body).contains(&"/account".to_string()), "{}", worker.body);
+    });
+}
+
 /// A server of its own process, stopped when the test ends.
 struct Instance {
     child: std::process::Child,

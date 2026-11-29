@@ -5,9 +5,10 @@
 //! get the latest version, and from the cache when the network is down
 //! (the start page when the page was never visited); the other files of
 //! the site (styles, scripts, WebAssembly, images) come from the cache at
-//! once and are refreshed behind; the REST APIs and the operations'
-//! routes always go to the network. A new version of the application
-//! replaces the old caches.
+//! once and are refreshed behind; the REST APIs, the operations' routes,
+//! the admin panel and the pages of the accounts always go to the network
+//! (no copy of them is kept). A new version of the application replaces
+//! the old caches.
 
 use std::sync::Arc;
 
@@ -294,10 +295,20 @@ impl Pwa {
                 network_only.push(prefix);
             }
         }
-        // The version: new when Facile, the manifest, what is saved or a
-        // stylesheet or script of the served folders changes.
-        let mut parts: Vec<Vec<u8>> =
-            vec![env!("CARGO_PKG_VERSION").into(), manifest.clone().into_bytes(), js_list(&precache).into_bytes()];
+        // The pages of the accounts (login, account, reset link...) show who is
+        // logged in, or work once: no copy of them either. By their exact
+        // paths: `/account` is not `/accounting`, a page of the application.
+        let account_pages = crate::host::auth::paths(app);
+        // The version: new when Facile, the manifest, what is saved, what is
+        // never saved (the copies kept before are dropped with the old
+        // cache) or a stylesheet or script of the served folders changes.
+        let mut parts: Vec<Vec<u8>> = vec![
+            env!("CARGO_PKG_VERSION").into(),
+            manifest.clone().into_bytes(),
+            js_list(&precache).into_bytes(),
+            js_list(&network_only).into_bytes(),
+            js_list(&account_pages).into_bytes(),
+        ];
         if let Some(Value::List(folders)) = field(app, "assets") {
             for a in folders.iter() {
                 let folder = field(a, "folder").map(|f| f.display()).unwrap_or_default();
@@ -310,6 +321,7 @@ impl Pwa {
             .replace("__PREFIX__", &js_text(&format!("{cache}-")))
             .replace("__PRECACHE__", &js_list(&precache))
             .replace("__NETWORK_ONLY__", &js_list(&network_only))
+            .replace("__ACCOUNT_PAGES__", &js_list(&account_pages))
             .replace("__OFFLINE__", &offline.as_deref().map(js_text).unwrap_or_else(|| "null".into()));
 
         let mut tags = String::from(
@@ -351,6 +363,7 @@ const CACHE = __CACHE__;
 const PREFIX = __PREFIX__;
 const PRECACHE = __PRECACHE__;
 const NETWORK_ONLY = __NETWORK_ONLY__;
+const ACCOUNT_PAGES = __ACCOUNT_PAGES__;
 const OFFLINE = __OFFLINE__;
 
 self.addEventListener("install", (event) => {
@@ -385,6 +398,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (NETWORK_ONLY.some((prefix) => url.pathname.startsWith(prefix))) return;
+  // The pages of the accounts: the page itself and what is under it, not a page whose name starts alike.
+  if (ACCOUNT_PAGES.some((page) => url.pathname === page || url.pathname.startsWith(page + "/"))) return;
 
   // Pages: the network first, the saved copy when it is down.
   if (request.mode === "navigate") {

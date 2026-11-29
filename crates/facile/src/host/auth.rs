@@ -172,6 +172,57 @@ fn check(options: &Record, span: Span) -> Fallible<()> {
     Ok(())
 }
 
+/// Where the options put the pages: `""` for `/login`, `"/auth"` for `/auth/login`.
+fn prefix_of(options: &Value) -> String {
+    given(options, "prefix").map(|p| p.display().trim_end_matches('/').to_string()).unwrap_or_default()
+}
+
+/// The routes `auth.accounts` mounts for these options: the method, the
+/// path under the prefix, the handler, and what it is.
+fn pages_of(options: &Value) -> Vec<(&'static str, &'static str, &'static Builtin, &'static str)> {
+    let flag = |k: &str| !matches!(given(options, k), Some(Value::Bool(false)));
+    let mut pages: Vec<(&str, &str, &'static Builtin, &str)> = Vec::new();
+    if flag("registration") {
+        pages.push(("get", "/register", &REGISTER_PAGE, "Sign-up page"));
+        pages.push(("post", "/register", &REGISTER, "Sign up"));
+    }
+    pages.extend([
+        ("get", "/login", &LOGIN_PAGE, "Login page"),
+        ("post", "/login", &LOGIN, "Log in"),
+        ("post", "/logout", &LOGOUT, "Log out"),
+        ("get", "/forgot-password", &FORGOT_PAGE, "Forgotten password page"),
+        ("post", "/forgot-password", &FORGOT, "Send a password-reset link"),
+        ("get", "/reset-password", &RESET_PAGE, "Password-reset page"),
+        ("post", "/reset-password", &RESET, "Choose a new password"),
+        ("get", "/account", &ACCOUNT, "Account page"),
+    ]);
+    if flag("two_factor") {
+        pages.extend([
+            ("get", "/two-factor", &CHALLENGE_PAGE, "Two-factor code page"),
+            ("post", "/two-factor", &CHALLENGE, "Check a two-factor code"),
+            ("post", "/two-factor/enable", &ENABLE_TWO_FACTOR, "Turn two-factor codes on"),
+            ("post", "/two-factor/disable", &DISABLE_TWO_FACTOR, "Turn two-factor codes off"),
+        ]);
+    }
+    pages
+}
+
+/// The paths of the routes `auth.accounts` mounted on an application, each
+/// once, in the order of the routes; none without accounts. What the
+/// service worker of `pwa` never keeps a copy of.
+pub fn paths(app: &Value) -> Vec<String> {
+    let Some(options) = util::field(app, "accounts") else { return Vec::new() };
+    let prefix = prefix_of(options);
+    let mut paths: Vec<String> = Vec::new();
+    for (_, path, _, _) in pages_of(options) {
+        let path = format!("{prefix}{path}");
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
 /// `auth.accounts(app)`, `auth.accounts(app {name: "Shop" admins: ["me@example.com"]})`.
 fn accounts(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let app = app_arg(a, "auth.accounts", span)?;
@@ -201,36 +252,12 @@ fn accounts(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     }
     check(&options, span)?;
     let whole = Value::Record(Rc::new(options.clone()));
-    let flag = |k: &str| !matches!(given(&whole, k), Some(Value::Bool(false)));
-    let prefix = given(&whole, "prefix").map(|p| p.display().trim_end_matches('/').to_string()).unwrap_or_default();
-    let mut pages: Vec<(&str, &str, &'static Builtin, &str)> = Vec::new();
-    if flag("registration") {
-        pages.push(("get", "/register", &REGISTER_PAGE, "Sign-up page"));
-        pages.push(("post", "/register", &REGISTER, "Sign up"));
-    }
-    pages.extend([
-        ("get", "/login", &LOGIN_PAGE, "Login page"),
-        ("post", "/login", &LOGIN, "Log in"),
-        ("post", "/logout", &LOGOUT, "Log out"),
-        ("get", "/forgot-password", &FORGOT_PAGE, "Forgotten password page"),
-        ("post", "/forgot-password", &FORGOT, "Send a password-reset link"),
-        ("get", "/reset-password", &RESET_PAGE, "Password-reset page"),
-        ("post", "/reset-password", &RESET, "Choose a new password"),
-        ("get", "/account", &ACCOUNT, "Account page"),
-    ]);
-    if flag("two_factor") {
-        pages.extend([
-            ("get", "/two-factor", &CHALLENGE_PAGE, "Two-factor code page"),
-            ("post", "/two-factor", &CHALLENGE, "Check a two-factor code"),
-            ("post", "/two-factor/enable", &ENABLE_TWO_FACTOR, "Turn two-factor codes on"),
-            ("post", "/two-factor/disable", &DISABLE_TWO_FACTOR, "Turn two-factor codes off"),
-        ]);
-    }
+    let prefix = prefix_of(&whole);
     let mut routes = match app.get("routes") {
         Some(Value::List(l)) => l.clone(),
         _ => List::new(Vec::new()),
     };
-    for (method, path, handler, summary) in pages {
+    for (method, path, handler, summary) in pages_of(&whole) {
         // Pages for people: left out of the API documentation.
         let doc = util::record(vec![
             ("summary", Value::text(summary)),

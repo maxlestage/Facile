@@ -402,6 +402,8 @@ fn an_application_is_installable_and_works_offline() {
         }
         // The REST API, the health check and the metrics always come from the network.
         assert_eq!(line("const NETWORK_ONLY"), "const NETWORK_ONLY = [\"/api/tasks\",\"/health\",\"/metrics\",\"/stats\"];");
+        // Without accounts, no page of theirs to keep out of the cache.
+        assert_eq!(line("const ACCOUNT_PAGES"), "const ACCOUNT_PAGES = [];");
         assert!(w.contains("request.mode === \"navigate\"") && w.contains("caches.match(OFFLINE)"));
         assert!(!w.contains("__"), "every placeholder is replaced");
 

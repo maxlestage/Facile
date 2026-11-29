@@ -215,6 +215,7 @@ Sur sa page de compte, un utilisateur ajoute la clé affichée à une applicatio
 - **Les liens de réinitialisation** sont signés, durent une heure, et ne servent qu'une fois : choisir le nouveau mot de passe met fin au lien avec les sessions.
 - **Les secrets à deux facteurs** sont chiffrés dans la base avec XChaCha20-Poly1305, avec une clé dérivée d'`APP_KEY` (pas celle qui signe) et liée à la ligne de l'utilisateur : copié dans une autre ligne, un secret ne s'ouvre pas.
 - **Les formulaires** envoyés par un autre site sont refusés (`403`), comme [`mw.csrf`](/docs/security) les refuse, avec ou sans le bouclier. `?next=` ne prend qu'un chemin du site.
+- **Les applications installées** : avec [`pwa`](/docs/views), le service worker ne garde aucune copie des pages des comptes (chaque route qu'ajoute `auth.accounts`, par son chemin exact) : elles viennent toujours du réseau, et la page de compte d'un utilisateur n'est donc jamais montrée depuis un cache au suivant. Vos propres pages qui montrent l'utilisateur sont gardées comme toute page, pour quand le réseau manque : listez-les dans `pwa(app {network_only: [...]})` pour les en sortir.
 - **Les journaux** : rien n'affiche un mot de passe, une empreinte ou un secret ; en Rust, le `Debug` d'un utilisateur montre `<redacted>` à leur place.
 
 Hacher un mot de passe est lent exprès : des dizaines de millisecondes, pendant lesquelles le worker qui répond ne fait rien d'autre. Les comptes ci-dessus bornent ce qu'une adresse peut demander ; mettez aussi `mw.shield()` (ou `mw.rate_limit`) devant l'application.
