@@ -539,6 +539,37 @@ fn a_new_required_field_on_a_table_that_has_rows() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What the functions added to `db` read or write is never kept as the
+/// answer of a path: asked again, the handler runs again.
+#[test]
+fn what_the_new_functions_do_is_not_kept() {
+    let other = std::env::temp_dir().join(format!("facile-orm-garde-{}", std::process::id())).join("autre.facile");
+    let app = format!(
+        "c = model(\"zz_garde\" {{cle: field(:text {{unique: true}}) n: field(:int {{default: 0}})}} {{timestamps: false}})\n\
+         autre = db.open(\"memory://{}\" {{models: [c]}})\n\
+         fn pose(req) = db.upsert(c {{cle: \"a\" n: 5}} {{on: :cle}}) |> map(fn(r) = \"pose\")\n\
+         fn monte(req) = db.update_where(c {{n: db.increment()}}) |> map(fn(n) = \"monte\")\n\
+         fn valeur(req) = c |> db.first |> map(fn(r) = \"{{r.n}}\")\n\
+         fn la_bas(req) = \"{{db.on(autre fn() = db.count(c))}}\"\n\
+         fn ecrit_la_bas(req) = db.on(autre fn() = db.insert(c {{n: 1}})) |> map(fn(r) = \"ecrit\")\n\
+         app(\"Garde\") |> models([c]) |> on_get(\"/pose\" pose) |> on_get(\"/monte\" monte) |> on_get(\"/valeur\" valeur) |> on_get(\"/la-bas\" la_bas) |> on_get(\"/ecrit-la-bas\" ecrit_la_bas)\n",
+        other.display()
+    );
+    started("garde", app, "memory://", |rt| {
+        let body = |rt: &mut Runtime, path: &str| get(rt, path).1;
+        // Inserted, counted up, then put back by the same request asked again.
+        assert_eq!([body(rt, "/pose"), body(rt, "/monte"), body(rt, "/valeur")], ["pose", "monte", "6"]);
+        assert_eq!([body(rt, "/pose"), body(rt, "/valeur")], ["pose", "5"]);
+        assert_eq!([body(rt, "/monte"), body(rt, "/monte"), body(rt, "/valeur")], ["monte", "monte", "7"]);
+        // Another database: read again each time, written again each time.
+        assert_eq!([body(rt, "/la-bas"), body(rt, "/ecrit-la-bas"), body(rt, "/la-bas")], ["0", "ecrit", "1"]);
+        assert_eq!([body(rt, "/ecrit-la-bas"), body(rt, "/la-bas"), body(rt, "/la-bas")], ["ecrit", "2", "2"]);
+    })
+    .expect("the application starts");
+    facile::orm::memory::close(&other);
+    let _ = std::fs::remove_dir_all(other.parent().unwrap());
+}
+
 /// `db.to_sql`: the SQL of a query, of the database in use or of the one named.
 #[test]
 fn the_sql_of_a_query() {
