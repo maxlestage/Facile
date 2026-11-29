@@ -34,6 +34,10 @@ pub(super) const TOKEN: Token = Token(usize::MAX - 2);
 pub struct Http3 {
     server: Arc<ServerConfig>,
     endpoint: Arc<EndpointConfig>,
+    /// Past this many connections on a worker, a client must first show
+    /// that its address is its own (a "retry": a forged address never
+    /// answers). 2,048 unless changed.
+    pub validate_above: usize,
 }
 
 impl Http3 {
@@ -63,7 +67,7 @@ impl Http3 {
             // Datagrams stay within what every path carries: nothing here asks the system not to cut larger ones.
             .mtu_discovery_config(None);
         server.transport_config(Arc::new(transport));
-        Ok(Http3 { server: Arc::new(server), endpoint: Arc::new(EndpointConfig::default()) })
+        Ok(Http3 { server: Arc::new(server), endpoint: Arc::new(EndpointConfig::default()), validate_above: VALIDATE_ABOVE })
     }
 }
 
@@ -80,6 +84,7 @@ struct Peer {
 pub(super) struct Quic {
     socket: UdpSocket,
     endpoint: Endpoint,
+    validate_above: usize,
     limits: h2::Limits,
     /// The connections, by the number quinn-proto gave them.
     peers: Vec<Option<Box<Peer>>>,
@@ -99,9 +104,7 @@ pub(super) struct Quic {
 
 /// The most datagrams read in one turn: the connections of HTTP/1.1 and HTTP/2 have their turn too.
 const BURST: usize = 1024;
-/// Past this many connections on a worker, a client must first show that
-/// its address is its own (a "retry": a spoofed address never answers);
-/// past this many, new connections are refused.
+/// See [`Http3::validate_above`]; past `MAX_CONNECTIONS` on a worker, new connections are refused.
 const VALIDATE_ABOVE: usize = 2048;
 const MAX_CONNECTIONS: usize = 65536;
 
@@ -129,6 +132,7 @@ impl Quic {
         Ok(Some(Quic {
             socket,
             endpoint: Endpoint::new(http3.endpoint.clone(), Some(http3.server.clone()), false, None),
+            validate_above: http3.validate_above,
             limits: h2::Limits { max_head: config.max_head, max_body: config.max_body, read_timeout: config.read_timeout },
             peers: Vec::new(),
             open: 0,
@@ -234,7 +238,7 @@ impl Quic {
                         self.send(refusal.destination, refusal.size);
                         continue;
                     }
-                    if self.open >= VALIDATE_ABOVE && !incoming.remote_address_validated() && incoming.may_retry() {
+                    if self.open >= self.validate_above && !incoming.remote_address_validated() && incoming.may_retry() {
                         if let Ok(retry) = self.endpoint.retry(incoming, &mut self.out) {
                             self.send(retry.destination, retry.size);
                         }

@@ -390,3 +390,22 @@ fn a_request_that_does_not_arrive_is_given_up_alone() {
         assert_eq!(exchange(&connection, &get("/")).await, Ended::Response(200, b"bonjour".to_vec()));
     });
 }
+
+#[test]
+fn a_client_shows_that_its_address_is_its_own() {
+    // What a worker asks of new clients once it holds many connections, asked here of every client.
+    let (server, cert) = secure::serve_with("h3-retry", APP, 2, true, |config| {
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        let mut http3 = Http3::new(acceptor, config).expect("HTTP/3 starts");
+        http3.validate_above = 0;
+        config.http3 = Some(http3);
+    });
+    run(async {
+        for _ in 0..4 {
+            let (_endpoint, mut send) = connect(server.port, &cert).await;
+            assert_eq!(ask(&mut send, server.port, "GET", "/", &[], b"").await.body, "bonjour");
+            let a = ask(&mut send, server.port, "GET", "/big", &[], b"").await;
+            assert_eq!(a.body.len(), 300_000);
+        }
+    });
+}
