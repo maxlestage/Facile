@@ -210,6 +210,7 @@ pub static VIEW: &[Builtin] = &[
 
 /// Defines the view functions in an interpreter.
 pub fn define(it: &mut Interp) {
+    crate::component::let_components_define_update(it);
     util::define(it, TAGS);
     util::define(it, VIEW);
     util::define(it, crate::markdown::MARKDOWN);

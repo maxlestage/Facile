@@ -28,6 +28,8 @@ fn load(name: &str, source: &str) {
     unsafe { facile_load(n, nl, s, sl, 0) };
     let answer = out();
     assert_eq!(answer["ok"], true, "{answer}");
+    // Nothing for the console of the browser: the `update` of a component hides nothing.
+    assert!(answer.get("log").is_none(), "{answer}");
 }
 
 fn mount(name: &str, props: &str) -> Json {
