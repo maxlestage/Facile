@@ -235,7 +235,7 @@ taches = model("taches" {
 
 La vérification et l'écriture, ou la suppression et ce qui part avec elle, se font dans une seule transaction (un point de sauvegarde dans la vôtre) : annulées ensemble. Les règles valent entre les modèles de l'application (ceux donnés à `models`, `resource` et `admin_panel`), et pour une référence dont la table a un modèle ; les lignes écrites avant, ou par `db.sql`, ne sont pas regardées.
 
-> Avant la version 0.2, un `belongs_to` ne vérifiait rien. Une application qui comptait là-dessus (des lignes qui renvoient à des lignes supprimées depuis, des parents supprimés avant leurs enfants) se charge toujours, et reçoit maintenant le `409` ci-dessus : donnez à ces références `{on_delete: :ignore}` pour garder l'ancien comportement, ou `:cascade` ou `:set_null` pour dire ce que fait une suppression.
+> Jusqu'à la version 0.2.0, un `belongs_to` ne vérifiait rien. Une application qui comptait là-dessus (des lignes qui renvoient à des lignes supprimées depuis, des parents supprimés avant leurs enfants) se charge toujours, et reçoit maintenant le `409` ci-dessus : donnez à ces références `{on_delete: :ignore}` pour garder l'ancien comportement, ou `:cascade` ou `:set_null` pour dire ce que fait une suppression.
 
 ## Écrire
 

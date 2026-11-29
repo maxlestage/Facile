@@ -75,7 +75,7 @@ The database: what the models and the queries of an application can now say.
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.
 
-Fixed and changed, after the packages below: loose ends tied.
+## 0.2.0 — 2026-11-29
 
 Facile now does what Paquets, the Rust framework of the same family, does:
 HTTPS, HTTP/2 and HTTP/3 in the server, WebSockets, seven databases with

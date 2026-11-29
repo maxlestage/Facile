@@ -235,7 +235,7 @@ tasks = model("tasks" {
 
 The check and the write, or the delete and what goes with it, run in one transaction (a savepoint inside yours): undone together. The rules apply between the models of the application (those given to `models`, `resource` and `admin_panel`), and to a reference whose table has a model; rows written before, or by `db.sql`, are not looked at.
 
-> Before version 0.2 a `belongs_to` checked nothing. An application that relied on it (rows that refer to rows deleted since, parents deleted before their children) keeps loading, and now gets the `409` above: give those references `{on_delete: :ignore}` to keep the old behaviour, or `:cascade` or `:set_null` to say what a delete does.
+> Up to version 0.2.0 a `belongs_to` checked nothing. An application that relied on it (rows that refer to rows deleted since, parents deleted before their children) keeps loading, and now gets the `409` above: give those references `{on_delete: :ignore}` to keep the old behaviour, or `:cascade` or `:set_null` to say what a delete does.
 
 ## Writing
 
