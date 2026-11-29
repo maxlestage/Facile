@@ -251,7 +251,7 @@ Migrations run on a new, empty database too, where a model step makes the table 
 migration(4 "index_titles" "CREATE INDEX posts_title ON posts (title)")
 ```
 
-A file that needs a model uses the file that defines it (`use "../models.ry" as models`, then `models.posts`). Two migrations with the same version are refused when the application loads, and `facile check` says it. The files of the folder and `app.ry` share their top-level names: give the functions of a migration names of their own (`fn migrate_index_titles()`).
+A file that needs a model uses the file that defines it (`use "../models.ry" as models`, then `models.posts`). Two migrations with the same version are refused when the application loads, and `facile check` says it. Each file has its own top-level names, like a file brought in with `use ... as`: two migrations may both define `fn up()` or `fn slug()`, and each runs its own. A file also sees the top-level names of `app.ry` (not the files `app.ry` uses), so it cannot define one of those again: `facile check` says which.
 
 `facile make:migration index_titles` writes the next file of the folder, with its version, and adds `migrations("migrations")` to the application (see [Generators](/en/docs/generators#migrations)).
 

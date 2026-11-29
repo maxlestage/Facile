@@ -988,8 +988,20 @@ fn migration_values(driver: &mut Driver, app: &Value, entry: &Path) -> Result<Ve
     Ok(migrations)
 }
 
+/// A file name as a text of Rythme: `None` when it holds what such a text
+/// cannot say as it is (a quote, a brace that would start a value).
+fn rythme_text(name: &str) -> Option<String> {
+    let plain = !name.contains(|c: char| matches!(c, '"' | '\\' | '{' | '}') || c.is_control());
+    plain.then(|| format!("\"{name}\""))
+}
+
 /// The migrations of a folder: each `.ry` file, in the order of the names,
 /// ends with its `migration(...)`.
+///
+/// Each file is a module of its own, as a file brought in by `use ... as`
+/// is: its top-level names are its own (two files may both define `up`).
+/// It still sees the top-level names of `app.ry`, which ran before it, as
+/// it always did; so it cannot define one of those again.
 fn migration_files(driver: &mut Driver, folder: &Path) -> Result<Vec<Value>, LoadError> {
     let said = |en: String, fr: String| LoadError(util::tr(&en, &fr));
     let entries = std::fs::read_dir(folder).map_err(|e| {
@@ -1010,8 +1022,22 @@ fn migration_files(driver: &mut Driver, folder: &Path) -> Result<Vec<Value>, Loa
                 format!("`{shown}` doit se terminer par sa migration : `migration(1 \"create_posts\" ...)`"),
             )
         };
-        let Some(module) = driver.load_file(&file) else {
-            return Err(said(format!("the migration `{shown}` has errors"), format!("la migration `{shown}` a des erreurs")));
+        let errors = || said(format!("the migration `{shown}` has errors"), format!("la migration `{shown}` a des erreurs"));
+        // Brought in by a program of one line, with a name: Rythme then gives
+        // the file a namespace of its own. The file itself is run here, for
+        // the value it ends with.
+        let Some(name) = file.file_name().and_then(|n| n.to_str()).and_then(rythme_text) else {
+            return Err(said(
+                format!("the migration `{shown}` cannot be read under that name: name the file with letters, digits, `_` and `-`"),
+                format!("la migration `{shown}` ne peut pas être lue sous ce nom : nommez le fichier avec des lettres, des chiffres, `_` et `-`"),
+            ));
+        };
+        let canon = file.canonicalize().unwrap_or_else(|_| file.clone());
+        if driver.load_source(&shown.to_string(), &format!("use {name} as facile_migration\n"), None, folder).is_none() {
+            return Err(errors());
+        }
+        let Some(module) = driver.modules().into_iter().find(|m| m.ns != 0 && m.path.as_deref() == Some(canon.as_path())) else {
+            return Err(errors());
         };
         match driver.execute(&module, Mode::Run) {
             Ok(Some(v)) if field(&v, "facile").and_then(name_of).as_deref() == Some("migration") => out.push(v),

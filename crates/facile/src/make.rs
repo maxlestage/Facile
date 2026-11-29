@@ -684,7 +684,7 @@ fn migration(plan: &mut Plan, args: &[String], root: &Path, versions: &[i64]) ->
         }
     }
     let version = last + 1;
-    // The files of the folder and app.ry share their top-level names: this one is the migration's own.
+    // A file of the folder has its own top-level names, and sees those of app.ry: a name no application has.
     let function = format!("migrate_{name}");
     plan.files.push((
         PathBuf::from(format!("migrations/{version:04}_{name}.ry")),

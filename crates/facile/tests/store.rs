@@ -449,6 +449,69 @@ fn migrations_are_checked_when_the_application_loads() {
     assert!(e.contains("NUAGE_URL and NUAGE_TOKEN"), "{e}");
 }
 
+/// Each file of the folder has its own top-level names: two migrations may
+/// both define `up`, and each runs its own.
+#[test]
+fn the_files_of_a_folder_of_migrations_have_their_own_names() {
+    const MODELS: &str = "posts = model(\"mig_scoped\" {title: :text slug: :text})\n";
+    const APP: &str = "use models\n\ngreeting = \"from app.ry\"\n\nfn shout(text) = text.upper()\n\n\
+        fn rows(req) = json(models.posts |> order_by(:id) |> db.all |> map(fn(p) = [p.title p.slug]))\n\n\
+        app(\"Scoped\")\n  |> models([models.posts])\n  |> migrations(\"migrations\")\n  |> on_get(\"/\" rows)\n";
+    // The same names in both: a value, a function the step calls later, the step itself.
+    let file = |version: u8, title: &str| {
+        format!(
+            "use \"../models.ry\" as models\n\ntitle = \"{title}\"\n\nfn slug() = title.lower()\n\n\
+             fn up() = db.insert(models.posts {{title: title slug: slug()}})\n\nmigration({version} \"{}\" [models.posts up])\n",
+            title.to_lowercase()
+        )
+    };
+    let (first, second) = (file(1, "First"), file(2, "Second"));
+    // A file still sees the top-level names of app.ry, as it always did.
+    let third = "use \"../models.ry\" as models\n\nfn up() = db.insert(models.posts {title: shout(greeting) slug: \"third\"})\n\nmigration(3 \"third\" up)\n";
+    // On a database of its own: the tests of this program share the one in memory.
+    let base = Base::local("sqlite", "sqlite", "scoped", "base.db");
+    let dir = base.path.clone().unwrap().join("app");
+    for (path, content) in [
+        ("app.ry", APP),
+        ("models.ry", MODELS),
+        ("migrations/0001_first.ry", first.as_str()),
+        ("migrations/0002_second.ry", second.as_str()),
+        ("migrations/0003_third.ry", third),
+    ] {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), content).unwrap();
+    }
+    let url = base.url.clone();
+    support::on_worker(move || {
+        let mut rt = Runtime::load(&dir.join("app.ry"), false).expect("the application loads");
+        rt.settings.database = Some(url);
+        rt.start(true).expect("it starts");
+        // Each step ran its own `up`, which called its own `slug` and read its own `title`.
+        assert_eq!(get(&mut rt, "/").1, r#"[["First","first"],["Second","second"],["FROM APP.RY","third"]]"#);
+        let status = rt.migration_status().unwrap();
+        assert_eq!(status.iter().map(|s| (s.version, s.name.as_str())).collect::<Vec<_>>(), [(1, "first"), (2, "second"), (3, "third")]);
+        assert!(status.iter().all(|s| s.applied_at.is_some()), "{status:?}");
+    });
+    drop(base);
+    // So a name of app.ry cannot be defined again by a file: said where both are.
+    let again = "fn shout(text) = text\n\nmigration(1 \"again\" fn() = Ok(shout(\"x\")))\n";
+    let e = support::load_error("migrations-scoped-again", &[("app.ry", APP), ("models.ry", MODELS), ("migrations/0001_again.ry", again)]);
+    assert!(
+        e.contains("E011") && e.contains("`shout` is already defined") && e.contains("0001_again.ry") && e.contains("has errors"),
+        "{e}"
+    );
+    // A file with a mistake is named, with its line.
+    let wrong = "fn up() = db.insert(nowhere {title: 1})\n\nmigration(1 \"wrong\" up)\n";
+    let e = support::load_error("migrations-scoped-wrong", &[("app.ry", APP), ("models.ry", MODELS), ("migrations/0001_wrong.ry", wrong)]);
+    assert!(e.contains("unknown name `nowhere`") && e.contains("0001_wrong.ry:1:") && e.contains("has errors"), "{e}");
+    // A name Rythme cannot write in a `use`: said, with what to do.
+    let e = support::load_error(
+        "migrations-scoped-name",
+        &[("app.ry", APP), ("models.ry", MODELS), ("migrations/0001_{x}.ry", "migration(1 \"x\" \"SELECT 1\")\n")],
+    );
+    assert!(e.contains("name the file with letters, digits"), "{e}");
+}
+
 // ----- the commands -------------------------------------------------------
 
 /// `facile`, in English, without the variables that name a database.

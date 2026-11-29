@@ -100,7 +100,7 @@ migration(3 "add_slug" migrate_add_slug)
 
 Sa version suit celles des migrations que l'application a déjà (celles du dossier, et celles listées dans `app.ry`). Écrivez ses étapes : du SQL dans un texte, un modèle, une fonction, un enregistrement avec une étape par base (voir [ORM](/docs/orm#migrations)). Un fichier qui a besoin d'un modèle utilise le fichier qui le définit : `use ../models/post`, puis `post.posts`.
 
-> Les fichiers de `migrations/` et `app.ry` partagent leurs noms de premier niveau : deux d'entre eux ne peuvent pas définir une fonction du même nom. C'est pourquoi le générateur nomme la fonction d'après la migration (`migrate_add_slug`).
+> Chaque fichier de `migrations/` a ses propres noms de premier niveau : deux migrations peuvent définir une fonction du même nom (`fn up()`). Un fichier voit aussi les noms de premier niveau d'`app.ry`, et ne peut pas redéfinir l'un d'eux : le générateur nomme la fonction d'après la migration (`migrate_add_slug`), un nom qu'aucune application n'a.
 
 ## Tests
 
