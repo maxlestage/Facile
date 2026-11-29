@@ -162,6 +162,33 @@ fn ip(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
     current("ip", span, |r| r.with_client_ip(source, Value::text))
 }
 
+fn ip_of(it: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
+    ip(it, &[], span)
+}
+
+fn body_of(it: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
+    body(it, &[], span)
+}
+
+fn cookie_of(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    cookie(it, &a[1..], span)
+}
+
+/// `req.ip()`, `req.body()` and `req.cookie(name)` are fields of the request
+/// record. In Rythme `value.name()` is also `name(value)`: these functions
+/// make that form true, and tell the checker of the language that the names
+/// exist (it does not know the fields of the record a handler is given, and
+/// warned of an unknown function, W005, at each `req.ip()`). The other
+/// functions of the record have a function of their name already (`header`,
+/// `form` and `json` make HTML and JSON; `session` and `user` are in
+/// [`super::session::BY_NAME`]). Like the fields, they read the request
+/// being answered, and mark its response as one that cannot be kept.
+pub static BY_NAME: &[Builtin] = &[
+    host!("ip", "ip(req)", 1, 1, ip_of, "`req.ip()`.", "`req.ip()`."),
+    host!("body", "body(req)", 1, 1, body_of, "`req.body()`.", "`req.body()`."),
+    host!("cookie", "cookie(req name)", 2, 2, cookie_of, "`req.cookie(name)`.", "`req.cookie(name)`."),
+];
+
 /// The functions in the request record, in the order of its shape.
 pub static ACCESSORS: [Builtin; 8] = [
     host!(

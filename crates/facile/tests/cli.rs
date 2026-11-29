@@ -293,7 +293,8 @@ fn a_new_application_is_checked_tested_and_formatted() {
     let ci = read(&app, ".github/workflows/ci.yml");
     assert!(ci.contains("- run: facile check .") && ci.contains("- run: facile test ."));
     assert!(!read(&app, "README.md").contains("{{"));
-    facile(&dir, &["check", "my-app"]).ok().says("✓ my-app: no problems found, 8 route(s)");
+    // Not one warning on what `facile new` wrote: its component defines `update`, as every component does.
+    facile(&dir, &["check", "my-app"]).ok().says("✓ my-app: no problems found, 8 route(s)").does_not_say("warning");
     facile(&dir, &["test", "my-app"]).ok().says("1 file(s), 4 test(s): 4 passed, 0 failed");
     // Neither the checker nor the tests make the folder of the database.
     assert!(!app.join("data").exists());
@@ -306,6 +307,31 @@ fn a_new_application_is_checked_tested_and_formatted() {
     facile(&dir, &["new", "my-app"]).fails().says("`my-app` already exists and is not empty");
     facile(&dir, &["new", "a\"b"]).fails().says("give a simple name");
     facile(&dir, &["new"]).fails().says("give the name of the application");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The checker of the language knows what Facile gives: the functions of the
+/// request written after a dot, in a text too, and the `update` a component
+/// must define. What is really unknown is still told.
+#[test]
+fn the_checker_does_not_warn_about_what_facile_gives() {
+    let dir = folder("check-quiet");
+    let component = "fn init(props) = {n: 0}\n\nfn update(state message) = {..state n: state.n + 1}\n\nfn view(state) = button({on_click: :more} [state.n])\n\ncomponent = {name: \"counter\" init update view}\n";
+    let app = "use client/counter\n\n\
+        counts = update({apples: 3} \"pears\" 1 fn(n) = n + 1)\n\n\
+        fn who(req) = \"You are {req.ip()}: {req.body()}, {req.cookie(\"sid\")}, {req.header(\"accept\")}, {req.session()}, {req.user()}\"\n\n\
+        fn plain(req) = json({ip: req.ip() body: req.body() cookie: req.cookie(\"sid\") form: req.form() json: req.json() pears: counts.pears})\n\n\
+        fn home(req) = page({title: \"Home\"} island(counter.component {}))\n\n\
+        app(\"Quiet\")\n  |> on_get(\"/\" home)\n  |> on_post(\"/who\" who)\n  |> on_post(\"/plain\" plain)\n";
+    write(&dir, &[("app.ry", app), ("client/counter.ry", component)]);
+    facile(&dir, &["check"]).ok().says("✓ Quiet: no problems found, 3 route(s)").does_not_say("warning").does_not_say("W00");
+    // A function of the request that does not exist, and Rythme's `update` given too few values: both said.
+    let wrong = format!("{app}\nfn typo(req) = req.cokie(\"sid\")\n\nfn short() = update({{a: 1}} \"a\")\n\napp(\"Wrong\")\n");
+    write(&dir, &[("app.ry", &wrong)]);
+    let ran = facile(&dir, &["check"]);
+    ran.says("W005").says("there is no function named `cokie`").says("did you mean `cookie`?");
+    ran.says("`update` takes 4 arguments, but 2 were given");
+    ran.fails();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

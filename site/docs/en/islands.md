@@ -27,6 +27,8 @@ component = {name: "compteur" init update view}
 
 This is the Elm architecture: a **state** (a value), **messages**, `update` that computes the new state, `view` that shows it. Nothing changes in place.
 
+Rythme has a function `update` of its own (`update(record key default function)`, for records and dicts). In the file of a component, `update` is the component's: `facile check` says nothing about it.
+
 ## Putting it in a page
 
 ```rythme

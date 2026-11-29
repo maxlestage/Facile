@@ -27,6 +27,8 @@ component = {name: "compteur" init update view}
 
 C'est l'architecture d'Elm : un **état** (une valeur), des **messages**, `update` qui calcule le nouvel état, `view` qui le montre. Rien ne change en place.
 
+Rythme a sa propre fonction `update` (`update(enregistrement clé défaut fonction)`, pour les enregistrements et les dictionnaires). Dans le fichier d'un composant, `update` est celle du composant : `facile check` n'en dit rien.
+
 ## Le placer dans une page
 
 ```rythme

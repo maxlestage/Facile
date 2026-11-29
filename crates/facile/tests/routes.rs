@@ -472,6 +472,43 @@ fn a_quiet_application_prints_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ----- the request, by the names of its functions --------------------------
+
+/// `req.ip()` is also `ip(req)`, as any `value.name()` of Rythme: the
+/// functions exist, read the request being answered like the fields of the
+/// record, and their responses are never kept.
+#[test]
+fn the_functions_of_the_request_are_also_called_by_name() {
+    let app = "fn told(req) = json({ip: ip(req) body: body(req) cookie: cookie(req \"sid\") none: cookie(req \"other\")})\n\n\
+               fn dotted(req) = \"{req.ip()} sent {req.body()} with {req.cookie(\"sid\")}\"\n\n\
+               fn pure(req) = \"always the same\"\n\n\
+               app(\"Named\") |> on_post(\"/\" told) |> on_get(\"/\" told) |> on_post(\"/dotted\" dotted) |> on_get(\"/pure\" pure)\n";
+    with_folder(folder("request-by-name", &[("app.ry", app)]), |rt| {
+        let mut ask = |method: &str, target: &str, peer: &str, sid: &str, body: &str| {
+            let cookie = format!("sid={sid}");
+            let mut req = request(method, target, &[("cookie", cookie.as_str())], body);
+            req.peer = Some(peer.parse().unwrap());
+            let (status, _, body) = parse_response(&rt.respond(&req));
+            (status, body)
+        };
+        assert_eq!(
+            ask("POST", "/", "203.0.113.1", "abc", "hello"),
+            (200, r#"{"ip":"203.0.113.1","body":"hello","cookie":"abc","none":null}"#.to_string())
+        );
+        assert_eq!(ask("POST", "/dotted", "203.0.113.1", "abc", "hello"), (200, "203.0.113.1 sent hello with Some(\"abc\")".to_string()));
+        // The same path asked again by another client, with another cookie: never the answer kept for the first.
+        assert_eq!(
+            ask("GET", "/", "203.0.113.1", "abc", ""),
+            (200, r#"{"ip":"203.0.113.1","body":"","cookie":"abc","none":null}"#.to_string())
+        );
+        assert_eq!(
+            ask("GET", "/", "203.0.113.2", "xyz", ""),
+            (200, r#"{"ip":"203.0.113.2","body":"","cookie":"xyz","none":null}"#.to_string())
+        );
+        assert_eq!(ask("GET", "/pure", "203.0.113.2", "xyz", ""), (200, "always the same".to_string()));
+    });
+}
+
 // ----- the client's address ----------------------------------------------
 
 /// An application that tells the client's address and counts two requests
