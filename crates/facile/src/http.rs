@@ -222,12 +222,15 @@ pub enum Body {
     /// A file on the disk: read when the response is written, in pieces
     /// when it is large (it is not in `as_slice`).
     File(std::rc::Rc<FileBody>),
+    /// A body made over time by a function of the application (`stream`,
+    /// `sse.stream`): what it asked for, read when the response is written.
+    Stream(rythme::value::Value),
 }
 
 impl Body {
     pub fn as_slice(&self) -> &[u8] {
         match self {
-            Body::Empty | Body::File(_) => &[],
+            Body::Empty | Body::File(_) | Body::Stream(_) => &[],
             Body::Text(t) => t.as_bytes(),
             Body::Bytes(b) => b,
             Body::Shared(b) => b,
@@ -238,6 +241,11 @@ impl Body {
     /// Whether the body is a file still on the disk.
     pub fn is_file(&self) -> bool {
         matches!(self, Body::File(_))
+    }
+
+    /// Whether the body is not in memory: a file, or one made over time.
+    pub fn is_elsewhere(&self) -> bool {
+        matches!(self, Body::File(_) | Body::Stream(_))
     }
 
     pub fn len(&self) -> usize {

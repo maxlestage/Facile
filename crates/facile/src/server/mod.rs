@@ -18,6 +18,7 @@ use slab::Slab;
 
 use crate::http::{self, Request, Response};
 
+pub mod feed;
 #[cfg(feature = "tls")]
 pub mod h2;
 #[cfg(feature = "http3")]
@@ -44,6 +45,9 @@ pub mod ws;
 pub enum Tail {
     /// `left` more bytes of a file, from where it is.
     File { file: std::fs::File, left: u64 },
+    /// A body produced over time (Server-Sent Events, `stream`), as long
+    /// as it lasts: in HTTP/1.1, sent in chunks (`chunked`).
+    Feed { feed: Arc<feed::Feed>, chunked: bool, ended: bool },
 }
 
 /// What a [`Tail`] gave.
@@ -51,6 +55,8 @@ pub enum Tail {
 pub enum Fill {
     /// Bytes were written; more may follow.
     More,
+    /// Nothing now; more later (a feed that waits for its producer).
+    Wait,
     /// Nothing is left: the response is whole.
     End,
     /// It cannot give what the head of its response promised (a file that
@@ -62,6 +68,18 @@ pub enum Fill {
 impl Tail {
     pub fn file(file: std::fs::File, left: u64) -> Tail {
         Tail::File { file, left }
+    }
+
+    pub fn feed(feed: Arc<feed::Feed>) -> Tail {
+        Tail::Feed { feed, chunked: false, ended: false }
+    }
+
+    /// The feed of a tail that is one.
+    pub fn as_feed(&self) -> Option<&Arc<feed::Feed>> {
+        match self {
+            Tail::Feed { feed, .. } => Some(feed),
+            Tail::File { .. } => None,
+        }
     }
 
     /// Writes at most `max` more bytes at the end of `out`.
@@ -90,7 +108,55 @@ impl Tail {
                 *left -= got as u64;
                 Fill::More
             }
+            Tail::Feed { ended: true, .. } => Fill::End,
+            Tail::Feed { feed, chunked: false, .. } => feed.take(out, max),
+            Tail::Feed { feed, chunked: true, ended } => {
+                // A chunk: its size in hexadecimal (eight digits, written once its size is known), its bytes.
+                let at = out.len();
+                out.extend_from_slice(b"00000000\r\n");
+                match feed.take(out, max) {
+                    Fill::More => {
+                        let n = out.len() - at - 10;
+                        for (i, d) in out[at..at + 8].iter_mut().enumerate() {
+                            *d = b"0123456789abcdef"[(n >> (28 - 4 * i)) & 15];
+                        }
+                        out.extend_from_slice(b"\r\n");
+                        Fill::More
+                    }
+                    Fill::Wait => {
+                        out.truncate(at);
+                        Fill::Wait
+                    }
+                    Fill::End | Fill::Broken => {
+                        out.truncate(at);
+                        out.extend_from_slice(b"0\r\n\r\n");
+                        *ended = true;
+                        Fill::More
+                    }
+                }
+            }
         }
+    }
+}
+
+/// A number of a QUIC connection where a number of a connection is asked
+/// (the feeds of HTTP/3 streams), told apart from those of TCP.
+pub(crate) const QUIC_KEY: usize = 1 << (usize::BITS - 2);
+
+thread_local! {
+    /// What wakes this worker for its feeds.
+    static READY: std::cell::RefCell<Option<Arc<feed::Ready>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A tail the engine takes: when it is a feed, it tells this worker about
+/// the connection numbered `key`.
+pub(crate) fn adopt(tail: &Tail, key: usize) {
+    if let Some(feed) = tail.as_feed() {
+        READY.with(|r| {
+            if let Some(ready) = &*r.borrow() {
+                feed.adopt(ready, key);
+            }
+        });
     }
 }
 
@@ -109,6 +175,11 @@ pub trait Service {
     /// nothing to do (the default).
     fn tail(&mut self) -> Option<Tail> {
         None
+    }
+    /// How long the worker may sleep, `most` at most: a service whose
+    /// bodies are made over time asks to be called back (`after_turn`).
+    fn wait(&self, most: Duration) -> Duration {
+        most
     }
     /// Called after each turn of the event loop (to write the logs, say).
     fn after_turn(&mut self) {}
@@ -311,6 +382,8 @@ const IDLE: Duration = Duration::from_millis(500);
 const SPIN: Duration = Duration::from_micros(15);
 
 struct Conn {
+    /// Its number in the worker's connections.
+    key: usize,
     stream: TcpStream,
     peer: SocketAddr,
     /// Always initialized up to its length; the bytes read are `rbuf[..rlen]`.
@@ -375,10 +448,11 @@ fn run_worker(
     poll.registry().register(&mut listener, LISTENER, Interest::READABLE)?;
     let mut conns: Slab<Conn> = Slab::with_capacity(1024);
     // The worker's seat in the rooms of the service, when it has WebSocket routes.
-    let mut sockets = match service.hub() {
-        Some(hub) => Some(ws::Local::new(hub, Arc::new(mio::Waker::new(poll.registry(), WAKER)?))),
-        None => None,
-    };
+    // What wakes the worker: for its sockets' rooms, for its feeds.
+    let waker = Arc::new(mio::Waker::new(poll.registry(), WAKER)?);
+    let ready = feed::Ready::new(waker.clone());
+    READY.with(|r| *r.borrow_mut() = Some(ready.clone()));
+    let mut sockets = service.hub().map(|hub| ws::Local::new(hub, waker));
     let upgrades = sockets.is_some();
     // The UDP socket of HTTP/3, when the server speaks it.
     let mut quic = quic::Quic::start(poll.registry(), config, datagrams)?;
@@ -398,6 +472,12 @@ fn run_worker(
                 // Sockets are told the server goes away.
                 if upgrades {
                     ws::shutdown(&poll, &mut conns, &mut sockets, service.as_mut());
+                }
+                // Bodies produced over time end now: their clients get the end.
+                for (_, c) in conns.iter_mut() {
+                    if let Some(feed) = c.tail.as_ref().and_then(|t| t.as_feed()) {
+                        feed.close();
+                    }
                 }
                 // So are the clients of HTTP/2, and TLS says goodbye.
                 if secure {
@@ -433,7 +513,7 @@ fn run_worker(
         }
         if !found {
             // (A QUIC connection may ask to be called back sooner.)
-            let wait = quic.as_ref().map_or(IDLE, |q| q.wait(IDLE));
+            let wait = service.wait(quic.as_ref().map_or(IDLE, |q| q.wait(IDLE)));
             match poll.poll(&mut events, Some(wait)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -515,6 +595,37 @@ fn run_worker(
         if upgrades {
             ws::after_events(&poll, &mut conns, &mut sockets, service.as_mut());
         }
+        // Feeds that were given something: their connections take it.
+        if ready.any() {
+            for key in ready.take() {
+                if key & QUIC_KEY != 0 {
+                    if let Some(quic) = quic.as_mut() {
+                        quic.wake(key & !QUIC_KEY);
+                    }
+                    continue;
+                }
+                let Some(conn) = conns.get_mut(key) else { continue };
+                if conn.ws.is_some() {
+                    continue;
+                }
+                let mut alive = if conn.tls.as_ref().is_some_and(|t| t.h2()) {
+                    answer(conn, config, &mut req, service.as_mut(), upgrades) && flush(conn)
+                } else {
+                    flush(conn) && feed(conn)
+                };
+                while alive && conn.waiting && conn.tail.is_none() {
+                    conn.waiting = false;
+                    alive = answer(conn, config, &mut req, service.as_mut(), upgrades) && flush(conn) && feed(conn);
+                }
+                let over = alive && conn.close_after_write && !conn.pending() && !tls::linger(conn);
+                if alive && !over {
+                    alive = interest(&poll, key, conn);
+                }
+                if !alive || over {
+                    remove(&poll, &mut conns, key, &mut sockets, service.as_mut());
+                }
+            }
+        }
         if let Some(quic) = quic.as_mut() {
             quic.turn(datagrams, &mut req, service.as_mut());
         }
@@ -533,6 +644,15 @@ fn run_worker(
                 })
                 .map(|(k, _)| k)
                 .collect();
+            // Feeds that stayed silent get their keep-alive comment.
+            for (_, c) in conns.iter_mut() {
+                if let Some(feed) = c.tail.as_ref().and_then(|t| t.as_feed()) {
+                    feed.tick(now);
+                }
+            }
+            if secure {
+                tls::tick(&mut conns, now);
+            }
             for k in stale {
                 let mut c = conns.remove(k);
                 if secure {
@@ -572,6 +692,7 @@ fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>, confi
                     continue;
                 }
                 entry.insert(Conn {
+                    key: token.0,
                     stream,
                     peer,
                     rbuf: vec![0; 4096],
@@ -628,6 +749,10 @@ fn read(conn: &mut Conn, config: &Config) -> bool {
             Ok(0) => {
                 // The client closed its side: answer what was read, then close.
                 conn.close_after_write = true;
+                // A body produced over time has no end of its own: the client that leaves ends it.
+                if conn.tail.as_ref().is_some_and(|t| t.as_feed().is_some()) {
+                    return false;
+                }
                 return conn.rlen > 0 || conn.pending();
             }
             Ok(n) => {
@@ -707,6 +832,8 @@ fn feed(conn: &mut Conn) -> bool {
         }
         match tail.fill(&mut conn.wbuf, TAIL_CHUNK) {
             Fill::More => {}
+            // More later: the feed wakes the worker.
+            Fill::Wait => return true,
             Fill::End => conn.tail = None,
             Fill::Broken => return false,
         }
@@ -911,7 +1038,20 @@ fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dy
         start += consumed;
         conn.sent_continue = false;
         conn.last = Instant::now();
-        if let Some(tail) = service.tail() {
+        if let Some(mut tail) = service.tail() {
+            if let Tail::Feed { chunked, .. } = &mut tail {
+                if http10 {
+                    // Without chunks, the end of the body is the end of the connection.
+                    close = true;
+                } else if conn.wbuf.ends_with(b"\r\n\r\n") {
+                    let at = conn.wbuf.len() - 2;
+                    conn.wbuf.splice(at..at, b"transfer-encoding: chunked\r\n".iter().copied());
+                    *chunked = true;
+                } else {
+                    close = true;
+                }
+            }
+            adopt(&tail, conn.key);
             conn.tail = Some(Box::new(tail));
             if close {
                 conn.close_after_write = true;

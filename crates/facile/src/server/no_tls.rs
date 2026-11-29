@@ -74,6 +74,8 @@ pub(super) fn http2(_: &mut Conn, _: &Config, _: &mut Request, _: &mut dyn Servi
 
 pub(super) fn sweep(_: &Poll, _: &mut Slab<Conn>, _: Instant) {}
 
+pub(super) fn tick(_: &mut Slab<Conn>, _: Instant) {}
+
 pub(super) fn farewell(_: &mut Conn) {}
 
 pub(super) fn linger(_: &mut Conn) -> bool {

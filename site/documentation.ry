@@ -16,6 +16,7 @@ sujets = [
   ["islands" "Îlots WebAssembly" "WebAssembly islands"]
   ["3d" "La 3D dans un îlot" "3D in an island"]
   ["websocket" "WebSocket" "WebSocket"]
+  ["streaming" "Flux et Server-Sent Events" "Streams and Server-Sent Events"]
   ["authentication" "Authentification" "Authentication"]
   ["admin" "Panneau d'administration" "Admin panel"]
   ["security" "Sécurité" "Security"]

@@ -263,7 +263,7 @@ fn nothing_to_build() -> String {
 
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
-    use facile::host::{admin, app, auth, chain, client, mw, ops, page, request, respond, session, store, template, ws};
+    use facile::host::{admin, app, auth, chain, client, mw, ops, page, request, respond, session, store, stream, template, ws};
     use facile_core::{browser, effects, evaluate, markdown, scene, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
@@ -305,6 +305,12 @@ fn reference() -> String {
     section(&mut out, "Middlewares", &[&chain::NEXT], "");
     section(&mut out, "mw", &[all(mw::MW), all(mw::FUNCTIONS)].concat(), "");
     section(&mut out, "WebSocket", &[all(ws::ON_WS), vec![&ws::EVENT_JSON], all(ws::WS)].concat(), "");
+    section(
+        &mut out,
+        if fr { "Flux et Server-Sent Events" } else { "Streams and Server-Sent Events" },
+        &[all(stream::ON_SSE), all(stream::SSE)].concat(),
+        "",
+    );
     section(
         &mut out,
         if fr { "Pages et vues" } else { "Pages and views" },

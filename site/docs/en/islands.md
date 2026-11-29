@@ -92,6 +92,8 @@ end
 | `ws_open(url F)` | opens the island's WebSocket; then `F({type text code reason})` at each event |
 | `ws_send(message)` | sends a message on that socket: a text as it is, any other value as JSON |
 | `ws_close()` | closes it for good |
+| `sse_open(url F options)` | listens to Server-Sent Events; then `F({type event data id})` at each event (`{events: ["paid"]}` for the events with a name) |
+| `sse_close()` | stops listening |
 | `query(key url F options)` | data shared by the islands of the page, under a key: `F(Ok(value))` now when the page has it, and again each time it changes (see [Sharing data](#sharing-data-between-islands)) |
 | `mutate(:post url body F options)` | sends a change like `send_json`, then fetches again the queries named by `{invalidates: [...]}` |
 | `invalidate(keys)` | fetches again the queries whose key starts with a key (or one of a list) |
@@ -409,6 +411,8 @@ component = {name: "live" init update view}
 - An island has one socket: `ws_open` again closes the first one.
 
 The server side (`on_ws`, rooms, who may connect) is on the [WebSocket](/en/docs/websocket) page.
+
+When the island only listens, Server-Sent Events are simpler: `sse_open("/news" Got)` gets each event the server publishes as `Got({type event data id})`, the browser connecting again by itself, over HTTP/2 and HTTP/3 too (see [Streams and Server-Sent Events](/en/docs/streaming#in-the-browser)).
 
 ## What runs in the browser
 

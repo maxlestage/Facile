@@ -92,6 +92,8 @@ end
 | `ws_open(url F)` | ouvre le WebSocket de l'îlot ; puis `F({type text code reason})` à chaque événement |
 | `ws_send(message)` | envoie un message sur ce socket : un texte tel quel, toute autre valeur en JSON |
 | `ws_close()` | le ferme pour de bon |
+| `sse_open(url F options)` | écoute des Server-Sent Events ; puis `F({type event data id})` à chaque événement (`{events: ["paid"]}` pour les événements qui ont un nom) |
+| `sse_close()` | arrête l'écoute |
 | `query(cle url F options)` | des données partagées par les îlots de la page, sous une clé : `F(Ok(valeur))` tout de suite quand la page les a, puis à chaque fois qu'elles changent (voir [Partager des données](#partager-des-donnees-entre-les-ilots)) |
 | `mutate(:post url corps F options)` | envoie un changement comme `send_json`, puis cherche à nouveau les requêtes nommées par `{invalidates: [...]}` |
 | `invalidate(cles)` | cherche à nouveau les requêtes dont la clé commence par une clé (ou l'une d'une liste) |
@@ -409,6 +411,8 @@ component = {name: "discussion" init update view}
 - Un îlot a un socket : un nouveau `ws_open` ferme le premier.
 
 Le côté serveur (`on_ws`, les salons, qui peut se connecter) est sur la page [WebSocket](/docs/websocket).
+
+Quand l'îlot ne fait qu'écouter, les Server-Sent Events sont plus simples : `sse_open("/nouvelles" Recu)` reçoit chaque événement que le serveur publie comme `Recu({type event data id})`, le navigateur se reconnectant de lui-même, en HTTP/2 et HTTP/3 aussi (voir [Flux et Server-Sent Events](/docs/streaming#dans-le-navigateur)).
 
 ## Ce qui tourne dans le navigateur
 

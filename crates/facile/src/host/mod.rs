@@ -13,6 +13,7 @@ pub mod request;
 pub mod respond;
 pub mod session;
 pub mod store;
+pub mod stream;
 pub mod template;
 pub mod ws;
 
@@ -38,4 +39,5 @@ pub fn install(it: &mut Interp) {
     crate::orm::host::install(it);
     store::install(it);
     ws::install(it);
+    stream::install(it);
 }

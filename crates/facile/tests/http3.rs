@@ -149,6 +149,45 @@ fn large_files_and_ranges_over_http_3() {
     });
 }
 
+#[test]
+fn events_over_http_3() {
+    let source = r#"
+fn live(req) = [sse.join("h3") sse.send("welcome")]
+fn publish(req) = {reached: sse.publish("h3" req.body())}
+fn upto(n) = if n < 3 then Some(["piece {n}\n" n + 1]) else None
+fn pieces(req) = stream(0 upto)
+app("Events") |> on_sse("/live" live) |> on_post("/publish" publish) |> on_get("/pieces" pieces)
+"#;
+    let (server, cert) = secure::serve_with("h3-events", source, 1, true, |config| {
+        let acceptor = config.tls.as_ref().expect("a certificate");
+        config.http3 = Some(Http3::new(acceptor, config).expect("HTTP/3 starts"));
+    });
+    let port = server.port;
+    run(async {
+        let (_endpoint, mut send) = connect(port, &cert).await;
+        let request = http::Request::builder().method("GET").uri(format!("https://localhost:{port}/live")).body(()).unwrap();
+        let mut live = send.send_request(request).await.expect("the request is sent");
+        live.finish().await.expect("the request ends");
+        let response = live.recv_response().await.expect("a response");
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(response.headers().get("content-type").and_then(|v| v.to_str().ok()), Some("text/event-stream"));
+        let mut got = String::new();
+        async fn more(live: &mut h3::client::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>, got: &mut String, needle: &str) {
+            while !got.contains(needle) {
+                let mut chunk = live.recv_data().await.expect("the body").expect("more of the body");
+                got.push_str(&String::from_utf8_lossy(&chunk.copy_to_bytes(chunk.remaining())));
+            }
+        }
+        more(&mut live, &mut got, "data: welcome\n\n").await;
+        // Published by another request of the same connection.
+        let a = ask(&mut send, port, "POST", "/publish", &[], b"over quic").await;
+        assert!(a.body.contains("\"reached\":1"), "{}", a.body);
+        more(&mut live, &mut got, "data: over quic\n\n").await;
+        let a = ask(&mut send, port, "GET", "/pieces", &[], b"").await;
+        assert_eq!((a.status, a.body.as_str()), (200, "piece 0\npiece 1\npiece 2\n"));
+    });
+}
+
 /// What `facile serve` says once it speaks HTTP/3: responses tell browsers (the first call decides for the program).
 const ADVERTISED: u16 = 4433;
 

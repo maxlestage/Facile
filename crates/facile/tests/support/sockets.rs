@@ -43,6 +43,10 @@ impl Service for Watched {
         self.inner.tail()
     }
 
+    fn wait(&self, most: Duration) -> Duration {
+        self.inner.wait(most)
+    }
+
     fn accepted(&mut self) -> Option<ws::Accepted> {
         let a = self.inner.accepted();
         if a.is_some() {

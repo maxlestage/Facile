@@ -537,6 +537,12 @@ impl Connection {
             return;
         }
         self.leaving = true;
+        // Bodies produced over time end now.
+        for s in &self.streams {
+            if let Some(feed) = s.tail.as_ref().and_then(|t| t.as_feed()) {
+                feed.close();
+            }
+        }
         self.goaway(NO_ERROR, out);
         let handled = self.handled;
         let mut released = 0;
@@ -555,6 +561,18 @@ impl Connection {
         self.ready = 0;
         if self.streams.is_empty() {
             self.over = true;
+        }
+    }
+
+    /// Once a second: the feeds of its streams that stayed silent get their keep-alive comment.
+    pub fn tick(&mut self, now: Instant) {
+        if self.tails == 0 {
+            return;
+        }
+        for s in &self.streams {
+            if let Some(feed) = s.tail.as_ref().and_then(|t| t.as_feed()) {
+                feed.tick(now);
+            }
         }
     }
 
@@ -775,6 +793,8 @@ impl Connection {
             s.sent = 0;
             match tail.fill(&mut s.out, room.min(TAIL_CHUNK)) {
                 Fill::More => self.queued += s.out.len(),
+                // More later: its feed wakes the worker, which comes back here.
+                Fill::Wait => return false,
                 Fill::End => {
                     s.tail = None;
                     self.tails -= 1;

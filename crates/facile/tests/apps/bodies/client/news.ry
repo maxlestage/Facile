@@ -1,0 +1,24 @@
+# An island that listens to Server-Sent Events: what the room publishes
+# arrives in `update`; the browser connects again by itself.
+
+type Message = Event(event)
+
+fn init(props) = with_effects({items: [] live: false} [sse_open("/news" Event {events: ["paid"]})])
+
+fn update(state message) = match message
+  Event(event) -> match event.type
+    :open -> {..state live: true}
+    :message -> {..state items: state.items + ["{event.event}: {event.data}"]}
+    _ -> {..state live: false}
+  end
+end
+
+fn view(state)
+  status = if state.live then "live" else "offline"
+  div({class: "news"} [
+    p({class: status} status)
+    ul({class: "items"} state.items.map(fn(item) = li([item])))
+  ])
+end
+
+component = {name: "news" init update view}

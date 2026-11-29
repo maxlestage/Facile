@@ -1,5 +1,9 @@
 # Bodies in a real browser (tests/browser/bodies.cjs): a form that sends a
-# file, behind the shield, and the file sent back.
+# file, behind the shield, and the file sent back; an island that listens
+# to Server-Sent Events, and a video read in parts.
+#   facile serve crates/facile/tests/apps/bodies --port 3318
+
+use client/news
 
 fn upload_page(req) = page({title: "A photo"} [
   form({method: "post" action: "/photos" enctype: "multipart/form-data"} [
@@ -23,7 +27,17 @@ fn add_photo(req)
   end
 end
 
+fn news_page(req) = page({title: "News" lang: "en"} [h1("News") island(news.component {})])
+
+## Who opens the page is told the news of the room.
+fn news_events(req) = [sse.join("news") sse.send("welcome")]
+
+fn tell(req) = {reached: sse.publish("news" {event: "paid" data: req.body()})}
+
 app("Bodies")
   |> on_get("/photos/new" upload_page)
   |> on_post("/photos" add_photo)
+  |> on_get("/" news_page)
+  |> on_sse("/news" news_events)
+  |> on_post("/tell" tell)
   |> middleware(mw.shield({without: [:rate_limit]}))

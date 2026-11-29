@@ -295,6 +295,8 @@ pub fn settle(p: Pending, resp: Option<&Response>) {
                 None => None,
             }
         }
+        // A body made over time is never an answer to give again.
+        Some(Response { body: Body::Stream(_), .. }) => None,
         other => other,
     };
     if let Some(key) = &p.shared {

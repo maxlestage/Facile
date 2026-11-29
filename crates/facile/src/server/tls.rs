@@ -329,9 +329,14 @@ pub(super) fn http2(conn: &mut Conn, config: &Config, req: &mut Request, service
     let wbuf = &mut conn.wbuf;
     let h2 = session.http2.get_or_insert_with(|| Box::new(h2::Connection::new(limits(config), wbuf)));
     req.peer = Some(conn.peer.ip());
+    let key = conn.key;
     let read = h2.receive(&conn.rbuf[..conn.rlen], wbuf, conn.wpos, req, &mut |r, out| {
         service.handle(r, out);
-        service.tail()
+        let tail = service.tail();
+        if let Some(t) = &tail {
+            super::adopt(t, key);
+        }
+        tail
     });
     if read > 0 {
         conn.rbuf.copy_within(read..conn.rlen, 0);
@@ -346,6 +351,15 @@ pub(super) fn http2(conn: &mut Conn, config: &Config, req: &mut Request, service
     // The requests still arriving have their own time limit: see `sweep`.
     conn.started = None;
     true
+}
+
+/// Once a second: the feeds of HTTP/2 streams that stayed silent get their keep-alive comment.
+pub(super) fn tick(conns: &mut Slab<Conn>, now: Instant) {
+    for (_, conn) in conns.iter_mut() {
+        if let Some(h2) = conn.tls.as_mut().and_then(|t| t.http2.as_mut()) {
+            h2.tick(now);
+        }
+    }
 }
 
 /// Once a second, on a server that speaks HTTPS: the requests of HTTP/2

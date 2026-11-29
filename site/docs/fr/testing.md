@@ -112,7 +112,7 @@ Chaque fonction donne la réponse dans un enregistrement :
 | `reponse.bytes()` | le corps tel qu'il est arrivé, une liste d'octets : ce qui n'est pas du texte (une image, un téléchargement) |
 | `reponse.json` | le corps lu comme du JSON quand la réponse est du JSON (les objets sont des enregistrements : `reponse.json.titre`), `None` sinon |
 
-Les redirections ne sont pas suivies : un handler qui renvoie `redirect("/")` donne le statut `303` et `reponse.headers.location`.
+Les redirections ne sont pas suivies : un handler qui renvoie `redirect("/")` donne le statut `303` et `reponse.headers.location`. Un corps fait au fil du temps (`stream`, `sse.stream`) arrive entier, sa fonction appelée jusqu'au bout sans attendre `every` ; une route de `on_sse` donne ce qu'un client reçoit quand il se connecte (voir [Flux et Server-Sent Events](/docs/streaming#dans-les-tests)).
 
 ```rythme
 test "une mauvaise entrée est refusée"

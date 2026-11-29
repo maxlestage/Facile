@@ -692,6 +692,7 @@ class Island {
     this.id = -1;
     this.view = null;
     this.link = null; // its socket (`ws_open`)
+    this.events = null; // its events (`sse_open`)
     el.__island = this;
   }
 
@@ -752,6 +753,41 @@ class Island {
     link.over = true;
     clearTimeout(link.timer);
     if (link.ws) link.ws.close(1000);
+  }
+
+  // ----- the island's events (`sse_open`) ----------------------------------
+
+  eventsOpen(url, cb, names) {
+    this.eventsDrop();
+    let source;
+    try {
+      source = new EventSource(url);
+    } catch (err) {
+      this.callback(cb, { sse: { type: "error", data: String(err.message || err) } });
+      return;
+    }
+    const link = { source, down: false };
+    this.events = link;
+    source.onopen = () => {
+      link.down = false;
+      this.callback(cb, { sse: { type: "open" } });
+    };
+    const got = (e) => this.callback(cb, { sse: { type: "message", event: e.type, data: e.data, id: e.lastEventId } });
+    for (const name of names) source.addEventListener(name, got);
+    // The browser connects again by itself: told once while it is down.
+    source.onerror = () => {
+      if (link.down) return;
+      link.down = true;
+      this.callback(cb, { sse: { type: "error" } });
+    };
+  }
+
+  eventsDrop() {
+    const link = this.events;
+    if (!link) return;
+    this.events = null;
+    link.source.onopen = link.source.onerror = null;
+    link.source.close();
   }
 
   // Another socket takes the place of this one: it ends without a word.
@@ -963,6 +999,12 @@ class Island {
         break;
       case "ws_close":
         this.socketClose();
+        break;
+      case "sse_open":
+        this.eventsOpen(effect.url, effect.cb, effect.events || ["message"]);
+        break;
+      case "sse_close":
+        this.eventsDrop();
         break;
     }
   }

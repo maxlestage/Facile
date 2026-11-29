@@ -283,6 +283,20 @@ starting, and the files of a new one.
   answer `Range` (`206`, `416`, `Accept-Ranges: bytes`, `If-Range`) and carry
   their `Last-Modified`; `If-Modified-Since` gets `304`.
 
+- **Streaming responses and Server-Sent Events**: `on_sse(app path handler
+  {keep_alive retry max_connections middlewares})` keeps a connection open;
+  its handler returns `[sse.join(room) sse.send(event)]`, and
+  `sse.publish(room event)`, from any handler of any worker, reaches every
+  client of the room (`sse.count(room)`). Events are texts or `{event data id
+  retry comment}`. `sse.stream(state step {every})` and `stream(state step
+  {every content_type})` make a body step by step with a function of the
+  application, called when the client has taken what came before. A client
+  that leaves frees its place; one that does not read is given up past 4
+  MiB; keep-alive comments every 15 s. Chunked over HTTP/1.1, frames over
+  HTTP/2 and HTTP/3. Islands listen with `sse_open(url to_message {events})`
+  and `sse_close()`. A new page of the documentation: Streams and
+  Server-Sent Events.
+
 Changed:
 
 - Static files and `send_file` responses carry `Accept-Ranges: bytes` and

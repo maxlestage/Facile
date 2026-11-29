@@ -123,6 +123,11 @@ fn record_of(status: u16, headers: Value, body: Value) -> Value {
     Value::Record(Rc::new(Record::taking(shape, &mut [Value::Int(status as i64), headers, body])))
 }
 
+/// A response record of its three fields.
+pub fn response_record(status: u16, headers: Value, body: Value) -> Value {
+    record_of(status, headers, body)
+}
+
 /// A response record.
 pub fn response_value(status: u16, headers: Vec<(String, String)>, body: &str) -> Value {
     let hs = headers.into_iter().map(|(k, v)| Value::list(vec![Value::text(&k), Value::text(&v)])).collect();
@@ -319,6 +324,10 @@ pub fn from_value(v: &Value) -> Response {
                 if let Some(Value::Text(path)) = r.get("file") {
                     return file_response(status, headers, path);
                 }
+                // A body made over time (`stream`, `sse.stream`).
+                if let Some(spec @ Value::Record(_)) = r.get("stream") {
+                    return Response { status, headers, body: Body::Stream(spec.clone()) };
+                }
                 // Bytes (`binary`), kept as Base64.
                 if let Some(Value::Text(encoded)) = r.get("binary") {
                     let body = crate::orm::model::base64_bytes(encoded).map_or(Body::Empty, Body::Bytes);
@@ -478,7 +487,7 @@ fn with_header(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 pub(crate) fn keep_file(from: &Value, to: Value) -> Value {
     let mut to = to;
     if let Some(inner) = inner_response(from) {
-        for key in ["file", "binary", "body"] {
+        for key in ["file", "binary", "stream", "body"] {
             let kept = match (key, inner.get(key)) {
                 ("body", Some(b @ Value::List(_))) => Some(b),
                 ("body", _) => None,

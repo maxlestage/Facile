@@ -140,6 +140,18 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `ws.publish(room message options)` | Sends a message to every socket of a room, at once, from any handler (an ordinary route after a `POST`, `on_start`, a task): `ws.publish("orders" {id: 42 state: "paid"})`. Returns how many sockets are in the room. Same message and options as `ws.broadcast`. |
 | `ws.count(room)` | How many sockets are in a room, on every worker. |
 
+## Streams and Server-Sent Events
+
+| Function | Effect |
+|---|---|
+| `on_sse(app path handler options)` | The application with a route of Server-Sent Events (`EventSource` in the browser): `on_sse(app "/events" live)`. The handler gets the request and returns what to do when a client connects, made with `sse` (`[sse.join("orders") sse.send("hello")]`), or a response that refuses (`Err(:forbidden)`). The connection then stays open: `sse.publish(room event)` reaches its client. Options: `{keep_alive: 15}` (seconds between the comments that keep a quiet connection open; 0 for none), `{retry: 5000}` (what the browser waits before it connects again, in milliseconds), `{max_connections: 10000}` (on every worker; past it, 503), `{middlewares: [auth.login_required]}`. |
+| `stream(state step options)` | A response whose body is made over time by a function: `step(state)` gives `Some([piece next_state])`, or `None` at the end; a piece is a text or bytes. The worker calls it when the client has taken what came before; `{every: 1000}`: not more often than every second. `{content_type: "application/x-ndjson"}` (text when not given). The request is over when it runs: put in the state what it needs. |
+| `sse.send(event)` | An action for the handler of `on_sse`: sends an event to the client that connects. A text is its data; a record says `{event data id retry comment}` (`data` that is not a text is sent as JSON); any other value is its data, as JSON. |
+| `sse.join(room)` | An action for the handler of `on_sse`: puts the client in a room. It then gets what is published there, from any worker. It leaves its rooms when it goes. |
+| `sse.publish(room event)` | Sends an event to every client of a room, at once, from any handler (a route after a `POST`, `on_start`, a task): `sse.publish("orders" {event: "paid" data: {id: 42} id: "42"})`. Returns how many clients got it. |
+| `sse.count(room)` | How many clients a room has, on every worker. |
+| `sse.stream(state step options)` | A response of Server-Sent Events made by a function: `step(state)` gives `Some([event next_state])`, or `None` at the end. The worker calls it when the client has taken the event before; `{every: 1000}`: not more often than every second; `{keep_alive: 15}` as for `on_sse`. The request is over when it runs: put in the state what it needs. |
+
 ## Pages and views
 
 | Function | Effect |
@@ -174,6 +186,8 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `focus(selector)` | Puts the focus on an element of the page (`"#name"`). |
 | `ws_open(url to_message)` | Opens the island's WebSocket (`"/chat/ada"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first. |
 | `ws_send(message)` | Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens. |
+| `sse_open(url to_message options)` | Listens to Server-Sent Events (a route of `on_sse`, or `sse.stream`): each event goes to `update` as `to_message({type event data id})`, where `type` is `:open`, `:message` or `:error` (the connection dropped; the browser connects again by itself, sending the `id` of the last event). Events without a name come; those with one, when named: `{events: ["paid"]}`. An island listens to one address: opening another closes the first. |
+| `sse_close()` | Stops listening to the island's events, for good. |
 | `ws_close()` | Closes the island's socket, for good: it is not opened again. |
 | `query(key url to_message options)` | Shared data, kept in the page under a key: every island that asks for `"tasks"` shows the same data, fetched once. `to_message(Ok(value))` comes at once when the page already has the data, then again each time it changes (fetched again, `mutate`, `invalidate`, `set_query`); `to_message(Err(message))` when the request fails. Data already there is fetched again behind, unless it is younger than `{stale: seconds}`. |
 | `mutate(method url body to_message options)` | Sends a change as JSON, like `send_json`; once it succeeded, the queries whose key starts with one of `{invalidates: ["tasks"]}` are fetched again, and every island that shows them gets the fresh data. |

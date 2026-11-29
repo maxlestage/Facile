@@ -144,6 +144,7 @@ json(products)
 | a file | `send_file(path)` |
 | a download | `send_file(path {download: "name.pdf"})` |
 | bytes | `binary(bytes "image/png")` |
+| a body made over time | `stream(state step)`, `sse.stream(state step)`, a route of `on_sse` (see [Streams and Server-Sent Events](/en/docs/streaming)) |
 | a header, a cookie | `with_header(res name value)`, `with_cookie(res name value options)` |
 | a session | `with_session(res {cart: [1 2]})`, `clear_session(res)` (see [Authentication](/en/docs/authentication)) |
 

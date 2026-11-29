@@ -152,6 +152,36 @@ fn ws_close(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
     Ok(effect("ws_close", vec![]))
 }
 
+fn sse_open(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let url = text_arg(a, 0, "sse_open", span)?;
+    let to_msg = func_arg(a, 1, "sse_open", span)?;
+    let wrong = || {
+        error(
+            "sse_open",
+            tr(
+                "the options name the events to listen to, besides those without a name: `sse_open(\"/events\" Got {events: [\"paid\" \"shipped\"]})`",
+                "les options nomment les événements à écouter, en plus de ceux sans nom : `sse_open(\"/events\" Recu {events: [\"paid\" \"shipped\"]})`",
+            ),
+            span,
+        )
+    };
+    let mut names = vec![Value::text("message")];
+    match a.get(2) {
+        None | Some(Value::Unit) => {}
+        Some(Value::Record(o)) if o.keys().iter().all(|k| &**k == "events") => match o.get("events") {
+            Some(Value::List(l)) if l.iter().all(|n| matches!(n, Value::Text(t) if !t.is_empty())) => names.extend(l.iter().cloned()),
+            None => {}
+            _ => return Err(wrong()),
+        },
+        Some(_) => return Err(wrong()),
+    }
+    Ok(effect("sse_open", vec![("url", Value::text(url)), ("to_msg", to_msg.clone()), ("events", Value::list(names))]))
+}
+
+fn sse_close(_: &mut Interp, _: &[Value], _: Span) -> Fallible<Value> {
+    Ok(effect("sse_close", vec![]))
+}
+
 /// A whole number or a decimal one.
 fn number(v: &Value) -> Option<f64> {
     match v {
@@ -303,6 +333,19 @@ pub fn socket_event(fields: &Value) -> Value {
     util::record(vec![("type", util::sym(&kind)), ("text", text("text")), ("code", code), ("reason", text("reason"))])
 }
 
+/// What `update` gets from the events of an island (`sse_open`):
+/// `{type event data id}`, where `type` is `:open`, `:message` or `:error`.
+/// `fields` is what the page tells (`{"type": "message", "event": "paid",
+/// "data": "...", "id": "42"}`).
+pub fn stream_event(fields: &Value) -> Value {
+    let kind = field(fields, "type").map(|t| t.display()).unwrap_or_default();
+    let text = |k: &str| match field(fields, k) {
+        Some(Value::Text(t)) => Value::Text(t.clone()),
+        _ => Value::text(""),
+    };
+    util::record(vec![("type", util::sym(&kind)), ("event", text("event")), ("data", text("data")), ("id", text("id"))])
+}
+
 pub static EFFECTS: &[Builtin] = &[
     host!("with_effects", "with_effects(state effects)", 2, 2, with_effects,
         "What `init` or `update` returns to ask the browser for effects with the new state: `with_effects(s [after(1000 :tic)])`.",
@@ -334,6 +377,12 @@ pub static EFFECTS: &[Builtin] = &[
     host!("ws_send", "ws_send(message)", 1, 1, ws_send,
         "Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens.",
         "Envoie un message sur le socket de l'îlot : un texte tel quel, toute autre valeur en JSON. Ce qui est envoyé avant l'ouverture du socket part à son ouverture."),
+    host!("sse_open", "sse_open(url to_message options)", 2, 3, sse_open,
+        "Listens to Server-Sent Events (a route of `on_sse`, or `sse.stream`): each event goes to `update` as `to_message({type event data id})`, where `type` is `:open`, `:message` or `:error` (the connection dropped; the browser connects again by itself, sending the `id` of the last event). Events without a name come; those with one, when named: `{events: [\"paid\"]}`. An island listens to one address: opening another closes the first.",
+        "Écoute des Server-Sent Events (une route de `on_sse`, ou `sse.stream`) : chaque événement arrive à `update` comme `to_message({type event data id})`, où `type` vaut `:open`, `:message` ou `:error` (la connexion est tombée ; le navigateur se reconnecte de lui-même, en envoyant l'`id` du dernier événement). Les événements sans nom arrivent ; ceux qui en ont un, quand ils sont nommés : `{events: [\"paid\"]}`. Un îlot écoute une adresse : en ouvrir une autre ferme la première."),
+    host!("sse_close", "sse_close()", 0, 0, sse_close,
+        "Stops listening to the island's events, for good.",
+        "Arrête d'écouter les événements de l'îlot, pour de bon."),
     host!("ws_close", "ws_close()", 0, 0, ws_close,
         "Closes the island's socket, for good: it is not opened again.",
         "Ferme le socket de l'îlot, pour de bon : il n'est pas rouvert."),

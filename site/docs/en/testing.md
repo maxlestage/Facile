@@ -112,7 +112,7 @@ Each function gives the response as a record:
 | `response.bytes()` | the body as it came, a list of bytes: what is not text (an image, a download) |
 | `response.json` | the body read as JSON when the response is JSON (objects are records: `response.json.title`), `None` otherwise |
 
-Redirections are not followed: a handler that returns `redirect("/")` gives the status `303` and `response.headers.location`.
+Redirections are not followed: a handler that returns `redirect("/")` gives the status `303` and `response.headers.location`. A body made over time (`stream`, `sse.stream`) comes whole, its function stepped to the end without waiting for `every`; a route of `on_sse` gives what a client gets when it connects (see [Streams and Server-Sent Events](/en/docs/streaming#in-tests)).
 
 ```rythme
 test "bad input is refused"

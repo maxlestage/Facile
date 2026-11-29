@@ -815,6 +815,11 @@ impl Connection {
                     s.out.extend_from_slice(&piece);
                     self.queued += s.out.len();
                 }
+                // More later: the feed wakes the worker, and [`Connection::feeds`] comes back here.
+                Fill::Wait => {
+                    self.block = piece;
+                    return;
+                }
                 Fill::End => s.tail = None,
                 Fill::Broken => {
                     s.tail = None;
@@ -833,6 +838,25 @@ impl Connection {
         }
         self.queued -= s.out.len() - s.sent;
         self.streams.remove(i);
+    }
+
+    /// The streams whose body is produced over time take what their feeds were given.
+    pub fn feeds(&mut self, quic: &mut Quic) {
+        let ids: Vec<StreamId> = self.streams.iter().filter(|s| s.phase == Phase::Sending && s.tail.is_some()).map(|s| s.id).collect();
+        for id in ids {
+            if let Some(i) = self.streams.iter().position(|s| s.id == id) {
+                self.send(quic, i);
+            }
+        }
+    }
+
+    /// Once a second: the feeds of its streams that stayed silent get their keep-alive comment.
+    pub fn tick(&mut self, now: Instant) {
+        for s in &self.streams {
+            if let Some(feed) = s.tail.as_ref().and_then(|t| t.as_feed()) {
+                feed.tick(now);
+            }
+        }
     }
 
     /// A stream can take more of its response.
@@ -944,6 +968,11 @@ impl Connection {
             return;
         }
         self.leaving = true;
+        for s in &self.streams {
+            if let Some(feed) = s.tail.as_ref().and_then(|t| t.as_feed()) {
+                feed.close();
+            }
+        }
         if let Some(control) = self.control {
             let mut frame = Vec::new();
             write_varint(GOAWAY, &mut frame);

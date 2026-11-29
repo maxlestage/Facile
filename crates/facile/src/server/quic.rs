@@ -168,6 +168,11 @@ impl Quic {
         self.out.clear();
     }
 
+    /// A feed of a connection was given something.
+    pub(super) fn wake(&mut self, handle: usize) {
+        self.touch(handle);
+    }
+
     fn touch(&mut self, handle: usize) {
         if !self.dirty.contains(&handle) {
             self.dirty.push(handle);
@@ -277,7 +282,11 @@ impl Quic {
         req.peer = Some(remote.ip());
         let handle_request = &mut |r: &Request, out: &mut Vec<u8>| {
             service.handle(r, out);
-            service.tail()
+            let tail = service.tail();
+            if let Some(t) = &tail {
+                super::adopt(t, handle | super::QUIC_KEY);
+            }
+            tail
         };
         // A few rounds: what a step does may give work to the one before.
         let mut progress = false;
@@ -296,6 +305,7 @@ impl Quic {
                     _ => {}
                 }
             }
+            peer.h3.feeds(&mut peer.quic);
             peer.h3.pump(&mut peer.quic, &mut *handle_request);
             while let Some(datagram) = peer.quic.poll_transmit(now, 1, &mut self.out) {
                 progress = true;
@@ -336,6 +346,7 @@ impl Quic {
         for handle in 0..self.peers.len() {
             if let Some(peer) = self.peers[handle].as_mut() {
                 if peer.h3.open() > 0 {
+                    peer.h3.tick(now);
                     peer.h3.expire(&mut peer.quic, now);
                     self.touch(handle);
                 }

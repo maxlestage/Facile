@@ -13,7 +13,9 @@ const APP: &str = r#"
 fn home(req) = "bonjour"
 fn big(req) = text(repeat("abcdefghij" 30000))
 
-app("Stop") |> on_get("/" home) |> on_get("/big" big)
+fn live(req) = [sse.send("welcome")]
+
+app("Stop") |> on_get("/" home) |> on_get("/big" big) |> on_sse("/live" live)
 "#;
 
 #[test]
@@ -40,6 +42,22 @@ fn the_server_stops_as_tls_and_http_2_stop() {
         let frame = waiting.next().expect("the beginning of the response");
         if frame.kind == DATA {
             got += frame.payload.len();
+        }
+    }
+    // Streams of events, over HTTP/1.1 and HTTP/2: they never end by themselves.
+    let mut events = connect(server.port, &cert, &["http/1.1"]);
+    events.write_all(b"GET /live HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut seen = Vec::new();
+    while !String::from_utf8_lossy(&seen).contains("data: welcome") {
+        let n = events.read(&mut chunk).unwrap();
+        seen.extend_from_slice(&chunk[..n]);
+    }
+    let mut events2 = H2::connect(server.port, &cert);
+    events2.request(1, "GET", "/live", &[]);
+    loop {
+        let frame = events2.next().expect("the first event");
+        if frame.kind == DATA && String::from_utf8_lossy(&frame.payload).contains("welcome") {
+            break;
         }
     }
     // A request that is still arriving.
@@ -84,6 +102,15 @@ fn the_server_stops_as_tls_and_http_2_stop() {
     }
     assert_eq!(got, 300_000);
     assert_eq!(waiting.stream.read(&mut chunk).expect("the goodbye of TLS"), 0);
+    // The streams of events end: the last chunk, the end of the HTTP/2 stream.
+    seen.extend_from_slice(&read_all(&mut events));
+    assert!(String::from_utf8_lossy(&seen).ends_with("0\r\n\r\n"), "{}", String::from_utf8_lossy(&seen));
+    loop {
+        let frame = events2.next().expect("the end of the stream of events");
+        if frame.stream == 1 && frame.flags & END_STREAM != 0 {
+            break;
+        }
+    }
     // Nobody is listening any more.
     support::sockets::eventually("the port is closed", || std::net::TcpStream::connect(("127.0.0.1", server.port)).is_err());
 }

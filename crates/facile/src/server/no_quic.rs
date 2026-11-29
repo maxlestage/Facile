@@ -55,4 +55,8 @@ impl Quic {
     pub(super) fn shutdown(&mut self) {
         match self.0 {}
     }
+
+    pub(super) fn wake(&mut self, _: usize) {
+        match self.0 {}
+    }
 }

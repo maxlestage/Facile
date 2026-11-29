@@ -17,11 +17,12 @@ use rythme::interp::Mode;
 use rythme::source::Span;
 use rythme::value::Value;
 
-use crate::host::{chain, request, respond, ws};
+use crate::host::{chain, request, respond, stream, ws};
 use crate::http::{self, IpSource, Request, Response};
 use crate::http::{FileBody, Ranged};
 use crate::natives::Natives;
 use crate::router::{params_record, Pattern, Router};
+use crate::server::feed::Feed;
 use crate::server::ws::{Accepted, Event, Hub, Out};
 use crate::server::{Service, Tail};
 use crate::statics::{safe_join, Asset, Statics};
@@ -165,6 +166,8 @@ pub fn note_component(name: &str) {
 
 enum Handler {
     Func(Value),
+    /// A route of Server-Sent Events (`on_sse`).
+    Events(Rc<stream::Route>),
     Resource {
         model: Value,
         action: String,
@@ -425,7 +428,23 @@ pub struct Runtime {
     /// The rest of the body of the response just written, read by the
     /// engine as the client takes it (a large file).
     tail: Option<Tail>,
+    /// The bodies made over time by functions of the application
+    /// (`stream`, `sse.stream`), stepped by this worker as their clients read.
+    producers: Vec<Producing>,
 }
+
+/// A body made by a function of the application, while its client reads it.
+struct Producing {
+    feed: Arc<Feed>,
+    producer: stream::Producer,
+    /// When it may be stepped again.
+    next: Instant,
+}
+
+/// A body made over time is stepped while less than this waits for its client.
+const PRODUCED_LOW: usize = 64 * 1024;
+/// In tests (`Runtime::respond`), the steps a body made over time is given at most.
+const RESPOND_MAX_STEPS: usize = 10_000;
 
 /// A runtime whose requests are counted (`metrics(app)`).
 struct Counted(Runtime);
@@ -453,6 +472,10 @@ impl Service for Counted {
 
     fn tail(&mut self) -> Option<Tail> {
         self.0.tail.take()
+    }
+
+    fn wait(&self, most: std::time::Duration) -> std::time::Duration {
+        self.0.wait(most)
     }
 
     fn socket(&mut self, socket: &mut Out<'_>, req: &Request, state: &mut dyn std::any::Any, event: Event<'_>) {
@@ -564,6 +587,11 @@ impl Runtime {
                     model: h.get("resource").cloned().unwrap_or(Value::Unit),
                     action: h.get("action").and_then(name_of).unwrap_or_default(),
                 },
+                Some(Value::Record(h)) if h.get("events").is_some() => Handler::Events(Rc::new(stream::Route {
+                    handler: h.get("events").cloned().unwrap_or(Value::Unit),
+                    options: stream::Options::read(h.get("options")).map_err(LoadError)?,
+                    open: stream::route_counter(seed, router.routes().len()),
+                })),
                 Some(Value::Record(h)) if h.get("socket").is_some() => {
                     // The rooms and the counters are those of the application: its workers share them.
                     let hub = hub.get_or_insert_with(|| Hub::of(seed));
@@ -592,9 +620,13 @@ impl Runtime {
                 // A handshake is a `GET`; the list of routes says what it opens.
                 method = "WS".to_string();
             }
+            if matches!(router.routes().last().map(|r| &r.target.handler), Some(Handler::Events(_))) {
+                method = "SSE".to_string();
+            }
             routes.push((method, path));
         }
         ws::set_hub(hub.clone());
+        stream::set_events(stream::Events::of(seed));
         // What `health`, `metrics`, `api_docs` and `pwa` serve, and what pages read.
         let operations = crate::ops::prepare(value).map_err(LoadError)?;
         for (path, handler) in &operations.routes {
@@ -667,6 +699,7 @@ impl Runtime {
             accepted: None,
             alt_svc: ALT_SVC.get().map(|line| &**line),
             tail: None,
+            producers: Vec::new(),
             cache_enabled: settings.cache,
             ip: settings.client_ip,
             route: None,
@@ -825,9 +858,30 @@ impl Runtime {
         } else {
             self.handle(req, &mut out);
         }
-        // The rest of a body the engine would read as the client takes it: here, all of it.
+        // The rest of a body the engine would read as the client takes it:
+        // here, all of it; a body made by a function, step after step (its
+        // `every` aside); the events a route of `on_sse` gave when it opened.
         if let Some(mut tail) = self.tail.take() {
-            while tail.fill(&mut out, crate::server::TAIL_CHUNK) == crate::server::Fill::More {}
+            let mut steps = 0;
+            loop {
+                match tail.fill(&mut out, crate::server::TAIL_CHUNK) {
+                    crate::server::Fill::More => {}
+                    crate::server::Fill::Wait => {
+                        let mine = tail.as_feed().and_then(|f| self.producers.iter().position(|p| Arc::ptr_eq(&p.feed, f)));
+                        match mine {
+                            Some(i) if steps < RESPOND_MAX_STEPS => {
+                                steps += 1;
+                                self.step(i);
+                            }
+                            _ => break,
+                        }
+                    }
+                    crate::server::Fill::End | crate::server::Fill::Broken => break,
+                }
+            }
+            if let Some(feed) = tail.as_feed() {
+                self.producers.retain(|p| !Arc::ptr_eq(&p.feed, feed));
+            }
         }
         out
     }
@@ -858,6 +912,10 @@ impl Runtime {
         if let http::Body::File(file) = &resp.body {
             let file = file.clone();
             return self.write_file(req, resp, &file, started, out);
+        }
+        if let http::Body::Stream(spec) = &resp.body {
+            let spec = spec.clone();
+            return self.first_step(req, resp, &spec, started, out);
         }
         if self.natives.etag && resp.status == 200 && matches!(req.method(), "GET" | "HEAD") {
             if let Some(tag) = etag_of(resp) {
@@ -897,15 +955,16 @@ impl Runtime {
     /// request, then the body.
     fn finish(&mut self, req: &Request, status: u16, body: &[u8], gz: Option<&[u8]>, started: Option<Instant>, out: &mut Vec<u8>) {
         let sent = gz.unwrap_or(body);
-        self.end_head(req, status, gz.is_some(), sent.len() as u64, started, out);
+        self.end_head(req, status, gz.is_some(), Some(sent.len() as u64), started, out);
         if req.method() != "HEAD" && status != 204 && status != 304 {
             out.extend_from_slice(sent);
         }
     }
 
     /// Ends the head of a response: the headers that depend on the request,
-    /// the length of its body (`len` bytes, gzipped or not), the empty line.
-    fn end_head(&mut self, req: &Request, status: u16, gzipped: bool, len: u64, started: Option<Instant>, out: &mut Vec<u8>) {
+    /// the length of its body (`len` bytes, gzipped or not; `None`: made over
+    /// time, the engine says how it ends), the empty line.
+    fn end_head(&mut self, req: &Request, status: u16, gzipped: bool, len: Option<u64>, started: Option<Instant>, out: &mut Vec<u8>) {
         let own_policy = std::mem::take(&mut self.own_policy);
         self.natives.dynamic_headers(req, self.route, own_policy, out);
         if gzipped {
@@ -930,12 +989,12 @@ impl Runtime {
             out.extend_from_slice(line);
         }
         http::write_date(out);
-        if !req.keep_alive {
+        if !req.keep_alive || (req.http10 && len.is_none()) {
             out.extend_from_slice(b"connection: close\r\n");
         } else if req.http10 {
             out.extend_from_slice(b"connection: keep-alive\r\n");
         }
-        if status != 204 && status != 304 && !(100..200).contains(&status) {
+        if let (true, Some(len)) = (status != 204 && status != 304 && !(100..200).contains(&status), len) {
             http::write_length(len as usize, out);
         }
         out.extend_from_slice(b"\r\n");
@@ -1028,9 +1087,160 @@ impl Runtime {
         started: Option<Instant>,
         out: &mut Vec<u8>,
     ) {
-        self.end_head(req, status, false, len, started, out);
+        self.end_head(req, status, false, Some(len), started, out);
         if let (Some(file), true) = (file, req.method() != "HEAD") {
             self.tail = Some(Tail::file(file, len));
+        }
+    }
+
+    /// Writes a response whose body a function of the application makes
+    /// over time (`stream`, `sse.stream`), once its first step went well:
+    /// the engine sends each piece as it comes, the worker steps the
+    /// function as the client takes them.
+    fn first_step(&mut self, req: &Request, resp: &Response, spec: &Value, started: Option<Instant>, out: &mut Vec<u8>) {
+        let Some(producer) = stream::Producer::of(spec) else {
+            let r = self.failure(req, "a response of `stream` lost what makes it");
+            return self.write(req, &r, started, out);
+        };
+        if req.method() == "HEAD" {
+            let head = Response { status: resp.status, headers: resp.headers.clone(), body: http::Body::Empty };
+            self.own_policy = self.natives.write_head(req.path(), self.route, &head, out);
+            return self.end_head(req, head.status, false, None, started, out);
+        }
+        let feed = Feed::new(producer.keep_alive, None);
+        self.producers.push(Producing { feed: feed.clone(), producer, next: Instant::now() });
+        let i = self.producers.len() - 1;
+        if let Err(message) = self.try_step(i) {
+            self.producers.pop();
+            let r = self.failure(req, &message);
+            return self.write(req, &r, started, out);
+        }
+        let head = Response { status: resp.status, headers: resp.headers.clone(), body: http::Body::Empty };
+        self.own_policy = self.natives.write_head(req.path(), self.route, &head, out);
+        self.end_head(req, head.status, false, None, started, out);
+        self.tail = Some(Tail::feed(feed));
+    }
+
+    /// Steps the bodies made over time whose clients took what came before,
+    /// when their time has come; forgets those whose clients left.
+    fn produce(&mut self) {
+        let now = Instant::now();
+        let mut i = 0;
+        while i < self.producers.len() {
+            let p = &self.producers[i];
+            // Only this worker holds it: its client left.
+            if Arc::strong_count(&p.feed) == 1 || p.feed.is_over() {
+                self.producers.swap_remove(i);
+                continue;
+            }
+            if p.feed.waiting() < PRODUCED_LOW && p.next <= now && !self.step(i) {
+                self.producers.swap_remove(i);
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    /// One step of the body made over time numbered `i`: false when it
+    /// ended (a step that fails ends it, and says why).
+    fn step(&mut self, i: usize) -> bool {
+        self.try_step(i).unwrap_or_else(|message| {
+            eprintln!("facile: {}", tr_stream_failed(&message));
+            self.producers[i].feed.close();
+            false
+        })
+    }
+
+    /// One step: `Ok(false)` when the body ended, `Err` when the step failed.
+    fn try_step(&mut self, i: usize) -> Result<bool, String> {
+        let (step, state) = (self.producers[i].producer.step.clone(), self.producers[i].producer.state.clone());
+        let returned = self.driver.interp.call(step, vec![state], Span::default());
+        let p = &mut self.producers[i];
+        let read = match returned {
+            Ok(v) => p.producer.read(&v)?,
+            Err(d) => return Err(d.render(false)),
+        };
+        Ok(match read {
+            Some((piece, next)) => {
+                p.producer.state = next;
+                p.next = Instant::now() + p.producer.every;
+                p.feed.push(&piece)
+            }
+            None => {
+                p.feed.close();
+                false
+            }
+        })
+    }
+
+    /// Opens a route of Server-Sent Events: its middlewares and its handler
+    /// say what the client gets first, and which rooms it is in; the
+    /// connection then stays open for what the rooms publish.
+    #[allow(clippy::too_many_arguments)]
+    fn open_events(
+        &mut self,
+        req: &Request,
+        route: &Rc<stream::Route>,
+        mws: &Rc<[Value]>,
+        rv: Value,
+        started: Option<Instant>,
+        out: &mut Vec<u8>,
+    ) {
+        // The middlewares written in Rythme: one that answers without `next` refuses the client.
+        let rv = if mws.is_empty() {
+            rv
+        } else {
+            ws::forget_welcomed();
+            let (it, ip) = (&mut self.driver.interp, self.ip);
+            let welcome = Value::Builtin(&ws::WELCOME);
+            let answered = request::with_request(req, ip, || chain::run(it, mws, &welcome, 0, rv, Span::default()));
+            let refusal = match answered {
+                Ok(v) => respond::from_value(&v),
+                Err(d) => self.failure(req, &d.render(false)),
+            };
+            match ws::welcomed() {
+                Some(rv) if refusal.status == 101 => rv,
+                _ => return self.answer(req, &refusal, started, out),
+            }
+        };
+        let (it, ip) = (&mut self.driver.interp, self.ip);
+        let handler = route.handler.clone();
+        let returned = request::with_request(req, ip, || it.call(handler, vec![rv], Span::default()));
+        let actions = match returned {
+            Ok(Value::List(actions)) => actions,
+            // A response: what refuses the client (or anything else the handler answers instead).
+            Ok(v) => {
+                let r = respond::from_value(&v);
+                return self.answer(req, &r, started, out);
+            }
+            Err(d) => {
+                let r = self.failure(req, &d.render(false));
+                return self.answer(req, &r, started, out);
+            }
+        };
+        let Some(feed) = route.feed() else {
+            let mut r = respond::error_response(
+                503,
+                "too many clients are connected: try again later",
+                "trop de clients sont connectés : réessayez plus tard",
+            );
+            r.set_header("retry-after", "5");
+            return self.answer(req, &r, started, out);
+        };
+        if let Err(message) = stream::perform(actions.as_slice(), &feed) {
+            let r = self.failure(req, &message);
+            return self.answer(req, &r, started, out);
+        }
+        let mut head = Response::empty(200);
+        head.headers.push(("content-type".into(), "text/event-stream".into()));
+        head.headers.push(("cache-control".into(), "no-cache".into()));
+        // Proxies that hold bodies back (Nginx) let these go at once.
+        head.headers.push(("x-accel-buffering".into(), "no".into()));
+        self.natives.after(req, self.route, &head);
+        self.own_policy = self.natives.write_head(req.path(), self.route, &head, out);
+        self.end_head(req, 200, false, None, started, out);
+        if req.method() != "HEAD" {
+            self.tail = Some(Tail::feed(feed));
         }
     }
 
@@ -1492,6 +1702,14 @@ fn not_modified(req: &Request, tag: &str) -> bool {
     req.header("if-none-match").is_some_and(|given| given.split(',').map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == tag))
 }
 
+/// What is shown when a function that makes a body over time fails.
+fn tr_stream_failed(message: &str) -> String {
+    util::tr(
+        &format!("a body made over time (`stream`, `sse.stream`) ends here, its step failed: {message}"),
+        &format!("un corps fait au fil du temps (`stream`, `sse.stream`) s'arrête ici, son pas a échoué : {message}"),
+    )
+}
+
 /// The part of a file of `len` bytes a `GET` asks for (`Range`, `If-Range`).
 fn wanted_part(req: &Request, len: u64, etag: &str, modified: Option<u64>) -> Ranged {
     if req.method() != "GET" {
@@ -1597,6 +1815,15 @@ impl Service for Runtime {
         self.tail.take()
     }
 
+    fn wait(&self, most: std::time::Duration) -> std::time::Duration {
+        if self.producers.is_empty() {
+            return most;
+        }
+        let now = Instant::now();
+        let soonest = self.producers.iter().filter(|p| p.feed.waiting() < PRODUCED_LOW).map(|p| p.next).min();
+        soonest.map_or(most, |at| at.saturating_duration_since(now).min(most))
+    }
+
     fn handle(&mut self, req: &Request, out: &mut Vec<u8>) {
         let started = self.clock();
         let method = req.method();
@@ -1667,6 +1894,10 @@ impl Service for Runtime {
             let (route, mws) = (route.clone(), entry.middlewares.clone());
             return self.handshake(req, &route, &mws, rv, started, out);
         }
+        if let Handler::Events(route) = &entry.handler {
+            let (route, mws) = (route.clone(), entry.middlewares.clone());
+            return self.open_events(req, &route, &mws, rv, started, out);
+        }
         util::reset_impure();
         let (it, ip) = (&mut self.driver.interp, self.ip);
         if self.natives.strict_cookies {
@@ -1682,7 +1913,7 @@ impl Service for Runtime {
                 request::with_request(req, ip, || crate::orm::resource::run(it, &mws, &model, &action, rv, Span::default()))
             }
             // Answered above.
-            Handler::Socket(_) => Ok(Value::Unit),
+            Handler::Socket(_) | Handler::Events(_) => Ok(Value::Unit),
         };
         if self.natives.strict_cookies {
             respond::strict_cookies(false);
@@ -1699,6 +1930,7 @@ impl Service for Runtime {
             && !util::was_impure()
             && resp.status == 200
             && resp.body.len() <= CACHE_MAX_BODY
+            && !resp.body.is_elsewhere()
             && !resp.headers.iter().any(|(k, _)| k == "set-cookie");
         if keep {
             let mut head = Vec::with_capacity(256);
@@ -1733,6 +1965,9 @@ impl Service for Runtime {
     }
 
     fn after_turn(&mut self) {
+        if !self.producers.is_empty() {
+            self.produce();
+        }
         if !self.log.is_empty() {
             let mut stdout = std::io::stdout().lock();
             let _ = stdout.write_all(&self.log);

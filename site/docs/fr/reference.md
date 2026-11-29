@@ -140,6 +140,18 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `ws.publish(room message options)` | Envoie un message à tous les sockets d'un salon, tout de suite, depuis n'importe quel handler (une route ordinaire après un `POST`, `on_start`, une tâche) : `ws.publish("commandes" {id: 42 etat: "payee"})`. Renvoie le nombre de sockets du salon. Même message et mêmes options que `ws.broadcast`. |
 | `ws.count(room)` | Le nombre de sockets d'un salon, sur tous les workers. |
 
+## Flux et Server-Sent Events
+
+| Fonction | Effet |
+|---|---|
+| `on_sse(app path handler options)` | L'application avec une route de Server-Sent Events (`EventSource` dans le navigateur) : `on_sse(app "/events" direct)`. Le handler reçoit la requête et renvoie ce qu'il faut faire quand un client se connecte, construit avec `sse` (`[sse.join("commandes") sse.send("bonjour")]`), ou une réponse qui refuse (`Err(:forbidden)`). La connexion reste alors ouverte : `sse.publish(salon événement)` atteint son client. Options : `{keep_alive: 15}` (secondes entre les commentaires qui gardent ouverte une connexion silencieuse ; 0 pour aucun), `{retry: 5000}` (ce qu'attend le navigateur avant de se reconnecter, en millisecondes), `{max_connections: 10000}` (sur tous les workers ; au-delà, 503), `{middlewares: [auth.login_required]}`. |
+| `stream(state step options)` | Une réponse dont le corps est fait au fil du temps par une fonction : `step(état)` donne `Some([morceau état_suivant])`, ou `None` à la fin ; un morceau est un texte ou des octets. Le worker l'appelle quand le client a pris ce qui précédait ; `{every: 1000}` : pas plus souvent que chaque seconde. `{content_type: "application/x-ndjson"}` (du texte quand il n'est pas donné). La requête est terminée quand elle tourne : mettez dans l'état ce dont elle a besoin. |
+| `sse.send(event)` | Une action pour le handler de `on_sse` : envoie un événement au client qui se connecte. Un texte est sa donnée ; un enregistrement dit `{event data id retry comment}` (une `data` qui n'est pas un texte part en JSON) ; toute autre valeur est sa donnée, en JSON. |
+| `sse.join(room)` | Une action pour le handler de `on_sse` : met le client dans un salon. Il reçoit alors ce qui y est publié, depuis n'importe quel worker. Il quitte ses salons quand il s'en va. |
+| `sse.publish(room event)` | Envoie un événement à chaque client d'un salon, tout de suite, depuis n'importe quel handler (une route après un `POST`, `on_start`, une tâche) : `sse.publish("commandes" {event: "paid" data: {id: 42} id: "42"})`. Renvoie combien de clients l'ont reçu. |
+| `sse.count(room)` | Combien de clients a un salon, sur tous les workers. |
+| `sse.stream(state step options)` | Une réponse de Server-Sent Events faite par une fonction : `step(état)` donne `Some([événement état_suivant])`, ou `None` à la fin. Le worker l'appelle quand le client a pris l'événement d'avant ; `{every: 1000}` : pas plus souvent que chaque seconde ; `{keep_alive: 15}` comme pour `on_sse`. La requête est terminée quand elle tourne : mettez dans l'état ce dont elle a besoin. |
+
 ## Pages et vues
 
 | Fonction | Effet |
@@ -174,6 +186,8 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `focus(selector)` | Met le focus sur un élément de la page (`"#nom"`). |
 | `ws_open(url to_message)` | Ouvre le WebSocket de l'îlot (`"/chat/ada"`, ou une adresse `wss://` entière). Chaque événement arrive à `update` comme `to_message({type text code reason})`, où `type` vaut `:open`, `:message` ou `:close`. Une connexion qui tombe est rouverte, en attendant plus longtemps à chaque fois (1 s, 2 s, 4 s... jusqu'à 30 s). Un îlot a un socket : en ouvrir un autre ferme le premier. |
 | `ws_send(message)` | Envoie un message sur le socket de l'îlot : un texte tel quel, toute autre valeur en JSON. Ce qui est envoyé avant l'ouverture du socket part à son ouverture. |
+| `sse_open(url to_message options)` | Écoute des Server-Sent Events (une route de `on_sse`, ou `sse.stream`) : chaque événement arrive à `update` comme `to_message({type event data id})`, où `type` vaut `:open`, `:message` ou `:error` (la connexion est tombée ; le navigateur se reconnecte de lui-même, en envoyant l'`id` du dernier événement). Les événements sans nom arrivent ; ceux qui en ont un, quand ils sont nommés : `{events: ["paid"]}`. Un îlot écoute une adresse : en ouvrir une autre ferme la première. |
+| `sse_close()` | Arrête d'écouter les événements de l'îlot, pour de bon. |
 | `ws_close()` | Ferme le socket de l'îlot, pour de bon : il n'est pas rouvert. |
 | `query(key url to_message options)` | Des données partagées, gardées dans la page sous une clé : tous les îlots qui demandent `"tasks"` montrent les mêmes données, cherchées une seule fois. `to_message(Ok(valeur))` arrive tout de suite quand la page a déjà les données, puis à chaque fois qu'elles changent (cherchées à nouveau, `mutate`, `invalidate`, `set_query`) ; `to_message(Err(message))` quand la requête échoue. Des données déjà là sont cherchées à nouveau derrière, sauf si elles ont moins de `{stale: secondes}`. |
 | `mutate(method url body to_message options)` | Envoie un changement en JSON, comme `send_json` ; une fois réussi, les requêtes dont la clé commence par l'une de `{invalidates: ["tasks"]}` sont cherchées à nouveau, et tous les îlots qui les montrent reçoivent les données fraîches. |

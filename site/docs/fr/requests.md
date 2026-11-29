@@ -144,6 +144,7 @@ json(produits)
 | un fichier | `send_file(chemin)` |
 | un téléchargement | `send_file(chemin {download: "nom.pdf"})` |
 | des octets | `binary(octets "image/png")` |
+| un corps fait au fil du temps | `stream(état pas)`, `sse.stream(état pas)`, une route de `on_sse` (voir [Flux et Server-Sent Events](/docs/streaming)) |
 | un en-tête, un cookie | `with_header(res nom valeur)`, `with_cookie(res nom valeur options)` |
 | une session | `with_session(res {panier: [1 2]})`, `clear_session(res)` (voir [Authentification](/docs/authentication)) |
 

@@ -30,6 +30,8 @@ struct Instance {
     /// The function that turns the events of the island's socket into
     /// messages (`ws_open`), and its number: called at each event.
     socket: Option<(u32, Value)>,
+    /// The same for the island's events (`sse_open`).
+    events: Option<(u32, Value)>,
     /// The functions called each time their data changes, by number: those
     /// of the queries (`query`) and of the values followed (`watch`).
     lasting: HashMap<u32, Value>,
@@ -224,6 +226,15 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
             inst.socket = Some((n, field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
             o.insert("cb".into(), Json::from(n));
         }
+        "sse_open" => {
+            o.insert("url".into(), Json::String(field(e, "url").map(|m| m.display()).unwrap_or_default()));
+            o.insert("events".into(), to_json(field(e, "events").unwrap_or(&Value::Unit)));
+            // One address per island: the function of the one before is forgotten.
+            let n = inst.next_callback;
+            inst.next_callback += 1;
+            inst.events = Some((n, field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
+            o.insert("cb".into(), Json::from(n));
+        }
         "query" | "watch" => {
             let mut key = text("key");
             if kind == "query" {
@@ -316,6 +327,7 @@ pub unsafe extern "C" fn facile_mount(name: *mut u8, name_len: usize, props: *mu
             callbacks: HashMap::new(),
             next_callback: 0,
             socket: None,
+            events: None,
             lasting: HashMap::new(),
             followed: HashMap::new(),
         };
@@ -423,6 +435,7 @@ pub unsafe extern "C" fn facile_callback(id: usize, cb: u32, value: *mut u8, val
         inst.callbacks
             .remove(&cb)
             .or_else(|| inst.socket.as_ref().filter(|(n, _)| *n == cb).map(|(_, f)| f.clone()))
+            .or_else(|| inst.events.as_ref().filter(|(n, _)| *n == cb).map(|(_, f)| f.clone()))
             .or_else(|| inst.lasting.get(&cb).cloned())
     });
     let Some(f) = f else {
@@ -438,6 +451,9 @@ pub unsafe extern "C" fn facile_callback(id: usize, cb: u32, value: *mut u8, val
             let parsed = parse_json(it, value.as_bytes()).unwrap_or(Value::Unit);
             if let Some(event) = field(&parsed, "ws") {
                 return facile_core::effects::socket_event(event);
+            }
+            if let Some(event) = field(&parsed, "sse") {
+                return facile_core::effects::stream_event(event);
             }
             match (field(&parsed, "ok"), field(&parsed, "err"), field(&parsed, "some"), field(&parsed, "none")) {
                 (Some(v), _, _, _) => it.ok(v.clone()),
