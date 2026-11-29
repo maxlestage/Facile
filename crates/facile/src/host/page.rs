@@ -469,7 +469,7 @@ pub static PAGE: &[Builtin] = &[
         "The response with sources added to its Content-Security-Policy, for itself only: `with_csp(res \"script-src https://cdn.example.com\")`.",
         "La réponse avec des sources ajoutées à sa Content-Security-Policy, pour elle seule : `with_csp(res \"script-src https://cdn.example.com\")`."),
     host!("island", "island(component props)", 1, 2, island,
-        "A component computed on the server and brought to life in the browser by WebAssembly: `island(compteur.component {depart: 0})`.",
+        "A component computed on the server and brought to life in the browser by WebAssembly: `island(counter.component {start: 0})`.",
         "Un composant calculé sur le serveur puis animé dans le navigateur par WebAssembly : `island(compteur.component {depart: 0})`."),
     host!("stylesheet", "stylesheet(href)", 1, 1, stylesheet,
         "A `<link rel=\"stylesheet\">`.", "Un `<link rel=\"stylesheet\">`."),

@@ -510,7 +510,7 @@ pub static RESPOND: &[Builtin] =
             2,
             2,
             status,
-            "The response with another status: `\"Introuvable\" |> status(404)`.",
+            "The response with another status: `\"Not found\" |> status(404)`.",
             "La réponse avec un autre statut : `\"Introuvable\" |> status(404)`."
         ),
         host!(
@@ -550,7 +550,7 @@ pub static RESPOND: &[Builtin] =
             1,
             2,
             problem,
-            "A JSON error: `problem(422 \"le titre manque\")` gives `{\"error\": \"le titre manque\"}`.",
+            "A JSON error: `problem(422 \"the title is missing\")` gives `{\"error\": \"the title is missing\"}`.",
             "Une erreur JSON : `problem(422 \"le titre manque\")` donne `{\"error\": \"le titre manque\"}`."
         ),
     ];

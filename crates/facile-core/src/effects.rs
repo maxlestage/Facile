@@ -275,7 +275,7 @@ pub static EFFECTS: &[Builtin] = &[
     host!("load", "load(key to_message)", 2, 2, load,
         "Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`.", "Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`."),
     host!("navigate", "navigate(url)", 1, 1, navigate, "Goes to another page.", "Va sur une autre page."),
-    host!("focus", "focus(selector)", 1, 1, focus, "Puts the focus on an element of the page (`\"#nom\"`).", "Met le focus sur un élément de la page (`\"#nom\"`)."),
+    host!("focus", "focus(selector)", 1, 1, focus, "Puts the focus on an element of the page (`\"#name\"`).", "Met le focus sur un élément de la page (`\"#nom\"`)."),
     host!("ws_open", "ws_open(url to_message)", 2, 2, ws_open,
         "Opens the island's WebSocket (`\"/chat/ada\"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first.",
         "Ouvre le WebSocket de l'îlot (`\"/chat/ada\"`, ou une adresse `wss://` entière). Chaque événement arrive à `update` comme `to_message({type text code reason})`, où `type` vaut `:open`, `:message` ou `:close`. Une connexion qui tombe est rouverte, en attendant plus longtemps à chaque fois (1 s, 2 s, 4 s... jusqu'à 30 s). Un îlot a un socket : en ouvrir un autre ferme le premier."),

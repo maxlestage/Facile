@@ -7,7 +7,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | Function | Effect |
 |---|---|
 | `app(name)` | A new web application, without routes yet. The file ends with the application to serve. |
-| `route(app method path handler middlewares)` | The application with one more route: `route(app :get "/taches/:id" detail)`. The handler gets the request. Optional: middlewares for this route only (`[only_admins mw.bearer(token)]`). |
+| `route(app method path handler middlewares)` | The application with one more route: `route(app :get "/tasks/:id" detail)`. The handler gets the request. Optional: middlewares for this route only (`[only_admins mw.bearer(token)]`). |
 | `on_get(app path handler middlewares)` | `route(app :get path handler)`. Optional: middlewares for this route only. |
 | `on_post(app path handler middlewares)` | `route(app :post path handler)`. |
 | `on_put(app path handler middlewares)` | `route(app :put path handler)`. |
@@ -57,13 +57,13 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 |---|---|
 | `html(content status)` | An HTML response, from a text or a view. |
 | `json(value status)` | A JSON response: records are objects, lists arrays. |
-| `status(response code)` | The response with another status: `"Introuvable" \|> status(404)`. |
+| `status(response code)` | The response with another status: `"Not found" \|> status(404)`. |
 | `redirect(url code)` | A redirection: 303 See Other (after a form) unless given: 301 (moved for good), 302, 307 and 308 (the method and the body are kept). |
 | `with_header(response name value)` | The response with a header. |
 | `with_cookie(response name value options)` | The response with a cookie (HttpOnly, SameSite=Lax, Secure in production and over the server's own HTTPS). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it. |
 | `send_file(path options)` | The content of a file, with its media type. `{download: "invoice.pdf"}` asks the browser to save it under that name. |
 | `no_content()` | An empty response (204). |
-| `problem(status detail)` | A JSON error: `problem(422 "le titre manque")` gives `{"error": "le titre manque"}`. |
+| `problem(status detail)` | A JSON error: `problem(422 "the title is missing")` gives `{"error": "the title is missing"}`. |
 
 ## Sessions
 
@@ -134,7 +134,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 |---|---|
 | `page(settings content...)` | A whole HTML page. Settings: `{title description lang url image icon css: [...] js: [...] head: [...] json_ld theme_color alternates noindex status}`, the built-in theme (`theme: true`, `:light`, `:dark`), animated changes of page (`transitions: true`), the next pages loaded before the click (`prefetch` and `prerender`: `:hover`, `:press`, `:visible`). |
 | `with_csp(response sources)` | The response with sources added to its Content-Security-Policy, for itself only: `with_csp(res "script-src https://cdn.example.com")`. |
-| `island(component props)` | A component computed on the server and brought to life in the browser by WebAssembly: `island(compteur.component {depart: 0})`. |
+| `island(component props)` | A component computed on the server and brought to life in the browser by WebAssembly: `island(counter.component {start: 0})`. |
 | `stylesheet(href)` | A `<link rel="stylesheet">`. |
 | `script(src)` | A `<script type="module">` loaded from a file. |
 | `meta(attributes)` | A `<meta>` element: `meta({name: "author" content: "Ada"})`. |
@@ -157,7 +157,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `save(key value)` | Keeps a value in the browser (localStorage), as JSON. |
 | `load(key to_message)` | Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`. |
 | `navigate(url)` | Goes to another page. |
-| `focus(selector)` | Puts the focus on an element of the page (`"#nom"`). |
+| `focus(selector)` | Puts the focus on an element of the page (`"#name"`). |
 | `ws_open(url to_message)` | Opens the island's WebSocket (`"/chat/ada"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first. |
 | `ws_send(message)` | Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens. |
 | `ws_close()` | Closes the island's socket, for good: it is not opened again. |
@@ -180,13 +180,13 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 
 | Function | Effect |
 |---|---|
-| `model(table fields options)` | A model: a table and its fields. `model("taches" {titre: :text fait: field(:bool {default: false})})`. Options: `{timestamps: false}`. A model is also the query of all its rows. |
+| `model(table fields options)` | A model: a table and its fields. `model("tasks" {title: :text done: field(:bool {default: false})})`. Options: `{timestamps: false}`. A model is also the query of all its rows. |
 | `field(kind options)` | A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. |
-| `belongs_to(table options)` | A relation to a row of another table: `projet: belongs_to("projets")` stores `projet_id`; `include(q :projet)` adds the row. |
-| `has_many(table field)` | The rows of another table that refer to this one: `taches: has_many("taches" :projet)`; `include(q :taches)` adds them. |
-| `where(query field operator value)` | Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
-| `where_not(query field operator value)` | Keeps the rows for which the condition is false: `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])`. With a list of conditions, the rows that do not meet them all. A row whose field is empty is not kept (as in SQL): add `where_any` with `:is_null` to keep it. |
-| `where_any(query conditions)` | Keeps the rows that meet one of the conditions: `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. A condition can be a list of conditions that must all hold (`[[:a 1] [:b 2]]`), or the opposite of one (`[:not [:a 1]]`). |
+| `belongs_to(table options)` | A relation to a row of another table: `project: belongs_to("projects")` stores `project_id`; `include(q :project)` adds the row. |
+| `has_many(table field)` | The rows of another table that refer to this one: `tasks: has_many("tasks" :project)`; `include(q :tasks)` adds them. |
+| `where(query field operator value)` | Keeps the rows where the field has the value (`where(q :done false)`), or compares it: `where(q :price "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
+| `where_not(query field operator value)` | Keeps the rows for which the condition is false: `where_not(q :status "closed")`, `where_not(q :price :between [10 20])`. With a list of conditions, the rows that do not meet them all. A row whose field is empty is not kept (as in SQL): add `where_any` with `:is_null` to keep it. |
+| `where_any(query conditions)` | Keeps the rows that meet one of the conditions: `where_any(q [[:city "Paris"] [:city "Lyon"]])`. A condition can be a list of conditions that must all hold (`[[:a 1] [:b 2]]`), or the opposite of one (`[:not [:a 1]]`). |
 | `search(query fields text)` | The rows where one of the fields contains the text (case ignored). |
 | `order_by(query field direction)` | Sorts the rows by a field, :asc (the default) or :desc; several calls sort by several fields. |
 | `limit(query n)` | At most n rows. |

@@ -459,7 +459,7 @@ pub static APP: &[Builtin] = &[
         "A new web application, without routes yet. The file ends with the application to serve.",
         "Une nouvelle application web, encore sans routes. Le fichier se termine par l'application à servir."),
     host!("route", "route(app method path handler middlewares)", 4, 5, route,
-        "The application with one more route: `route(app :get \"/taches/:id\" detail)`. The handler gets the request. Optional: middlewares for this route only (`[only_admins mw.bearer(token)]`).",
+        "The application with one more route: `route(app :get \"/tasks/:id\" detail)`. The handler gets the request. Optional: middlewares for this route only (`[only_admins mw.bearer(token)]`).",
         "L'application avec une route de plus : `route(app :get \"/taches/:id\" detail)`. Le handler reçoit la requête. En option : des middlewares pour cette route seulement (`[admins_seulement mw.bearer(jeton)]`)."),
     host!("on_get", "on_get(app path handler middlewares)", 3, 4, on_get,
         "`route(app :get path handler)`. Optional: middlewares for this route only.", "`route(app :get chemin handler)`. En option : des middlewares pour cette route seulement."),
