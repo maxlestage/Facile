@@ -18,6 +18,17 @@ use slab::Slab;
 
 use crate::http::{self, Request, Response};
 
+#[cfg(feature = "tls")]
+pub mod h2;
+#[cfg(feature = "tls")]
+pub mod hpack;
+#[cfg(feature = "tls")]
+pub mod huffman;
+#[cfg(feature = "tls")]
+pub mod tls;
+#[cfg(not(feature = "tls"))]
+#[path = "no_tls.rs"]
+pub mod tls;
 pub mod ws;
 
 /// What a worker does with the requests it reads.
@@ -56,6 +67,11 @@ pub struct Config {
     pub keep_alive: Duration,
     /// A request must arrive whole within this time (slow clients).
     pub read_timeout: Duration,
+    /// HTTPS: the certificate shown to clients. Connections then start
+    /// with a TLS handshake; without one, the server speaks plain HTTP.
+    pub tls: Option<tls::Acceptor>,
+    /// With `tls`: a port that answers plain HTTP by sending to HTTPS.
+    pub redirect: Option<tls::Redirect>,
 }
 
 impl Default for Config {
@@ -67,12 +83,17 @@ impl Default for Config {
             max_body: 8 * 1024 * 1024,
             keep_alive: Duration::from_secs(75),
             read_timeout: Duration::from_secs(30),
+            tls: None,
+            redirect: None,
         }
     }
 }
 
 /// Set by SIGTERM (Heroku, Docker) or Ctrl-C: the workers finish and stop.
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Once told to stop, a worker gives what is being written this long to leave.
+const GRACE: Duration = Duration::from_secs(10);
 
 pub fn stop() {
     STOP.store(true, Ordering::SeqCst);
@@ -88,12 +109,23 @@ where
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         let _ = signal_hook::flag::register(sig, flag.clone());
     }
+    // With a certificate, SIGHUP reads its files again (after a renewal).
+    let renewed = Arc::new(AtomicBool::new(false));
+    if config.tls.is_some() {
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGHUP, renewed.clone());
+    }
     {
         let flag = flag.clone();
+        let tls = config.tls.clone();
         std::thread::spawn(move || loop {
             if flag.load(Ordering::Relaxed) {
                 STOP.store(true, Ordering::SeqCst);
                 return;
+            }
+            if renewed.swap(false, Ordering::Relaxed) {
+                if let Some(tls) = &tls {
+                    tls::reloaded(tls);
+                }
             }
             std::thread::sleep(Duration::from_millis(100));
         });
@@ -109,6 +141,17 @@ where
     };
     let make = Arc::new(make);
     let mut threads = Vec::new();
+    // The plain port that sends to HTTPS: a small service of its own, on one thread.
+    if let Some(redirect) = config.redirect.clone().filter(|_| config.tls.is_some()) {
+        let socket = listener(redirect.addr, false)
+            .map_err(|e| io::Error::new(e.kind(), format!("{e} (the port {} that redirects to HTTPS)", redirect.addr.port())))?;
+        let plain = Config { addr: redirect.addr, workers: 1, max_body: 64 * 1024, tls: None, redirect: None, ..config.clone() };
+        threads.push(std::thread::Builder::new().name("facile-redirect".into()).spawn(move || {
+            if let Err(e) = run_worker(&plain, socket, Box::new(redirect)) {
+                eprintln!("facile: redirect: {e}");
+            }
+        })?);
+    }
     for w in 0..config.workers.max(1) {
         let config = config.clone();
         let make = make.clone();
@@ -173,11 +216,31 @@ struct Conn {
     sent_continue: bool,
     /// The connection left HTTP for WebSocket: its frames, its rooms.
     ws: Option<Box<ws::Socket>>,
+    /// The connection is encrypted (the server has a certificate): what is
+    /// read and written goes through TLS.
+    tls: Option<Box<tls::Session>>,
+}
+
+impl Conn {
+    /// Whether something still waits to be written to the socket.
+    #[inline]
+    fn pending(&self) -> bool {
+        self.wpos < self.wbuf.len() || self.tls.as_ref().is_some_and(|t| t.wants_write())
+    }
+
+    /// How long the connection may stay without a request.
+    #[inline]
+    fn patience(&self, config: &Config) -> Duration {
+        self.tls.as_ref().and_then(|t| t.patience()).unwrap_or(config.keep_alive)
+    }
 }
 
 /// Forgets a connection; a socket's `Close` event is given, and its rooms left.
 fn remove(poll: &Poll, conns: &mut Slab<Conn>, key: usize, sockets: &mut Option<ws::Local>, service: &mut dyn Service) {
     let Some(mut c) = conns.try_remove(key) else { return };
+    if let Some(t) = c.tls.as_mut() {
+        t.close(&mut c.stream);
+    }
     let _ = poll.registry().deregister(&mut c.stream);
     if let (Some(mut socket), Some(local)) = (c.ws.take(), sockets.as_mut()) {
         ws::closed(conns, key, &mut socket, local, service);
@@ -200,20 +263,27 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
     let mut last_sweep = Instant::now();
     let mut listening = true;
     let mut busy = false;
+    let secure = config.tls.is_some();
+    let mut stopped = None;
     loop {
         if STOP.load(Ordering::Relaxed) {
+            let now = Instant::now();
             if listening {
                 let _ = poll.registry().deregister(&mut listener);
                 listening = false;
+                stopped = Some(now);
                 // Sockets are told the server goes away.
                 if upgrades {
                     ws::shutdown(&poll, &mut conns, &mut sockets, service.as_mut());
                 }
+                // So are the clients of HTTP/2, and TLS says goodbye.
+                if secure {
+                    tls::shutdown(&mut conns);
+                }
             }
             // Finish what is being written, then stop.
-            let now = Instant::now();
-            conns.retain(|_, c| c.wpos < c.wbuf.len() && ws::lingers(c, now));
-            if conns.is_empty() {
+            conns.retain(|_, c| (c.pending() || c.tls.as_ref().is_some_and(|t| t.busy(now))) && ws::lingers(c, now));
+            if conns.is_empty() || stopped.is_some_and(|t| now.duration_since(t) > GRACE) {
                 return Ok(());
             }
         }
@@ -248,7 +318,7 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
         }
         for event in events.iter() {
             if event.token() == LISTENER {
-                accept(&poll, &mut listener, &mut conns);
+                accept(&poll, &mut listener, &mut conns, config);
                 continue;
             }
             if event.token() == WAKER {
@@ -267,10 +337,18 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                     alive = read(conn, config);
                 }
                 if alive {
-                    alive = process(conn, config, &mut req, service.as_mut(), upgrades);
+                    alive = answer(conn, config, &mut req, service.as_mut(), upgrades);
                 }
                 if alive {
                     alive = flush(conn);
+                }
+                // Over TLS, what was left unread because the buffer was full is read once there is room.
+                while alive && conn.tls.as_ref().is_some_and(|t| t.unread) && !conn.close_after_write {
+                    let before = conn.rlen;
+                    alive = read(conn, config) && answer(conn, config, &mut req, service.as_mut(), upgrades) && flush(conn);
+                    if conn.rlen >= before && conn.rlen > 0 {
+                        break;
+                    }
                 }
             }
             // A socket (opened, perhaps, by the handshake just answered): its
@@ -286,10 +364,13 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                 let Some(again) = conns.get_mut(key) else { continue };
                 conn = again;
             }
-            if alive {
+            // All was written to a connection that ends: closed now (an HTTP/2
+            // connection first waits a moment for its client to close).
+            let over = alive && conn.close_after_write && !conn.pending() && !tls::linger(conn);
+            if alive && !over {
                 alive = interest(&poll, key, conn);
             }
-            if !alive || (conn.close_after_write && conn.wpos >= conn.wbuf.len()) {
+            if !alive || over {
                 remove(&poll, &mut conns, key, &mut sockets, service.as_mut());
             }
         }
@@ -306,14 +387,21 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
                     c.ws.is_none()
                         && match c.started {
                             Some(t) => now.duration_since(t) > config.read_timeout,
-                            None => now.duration_since(c.last) > config.keep_alive,
+                            None => now.duration_since(c.last) > c.patience(config),
                         }
                 })
                 .map(|(k, _)| k)
                 .collect();
             for k in stale {
                 let mut c = conns.remove(k);
+                if secure {
+                    c.close_after_write = true;
+                    tls::farewell(&mut c);
+                }
                 let _ = poll.registry().deregister(&mut c.stream);
+            }
+            if secure {
+                tls::sweep(&poll, &mut conns, now);
             }
             if upgrades {
                 ws::sweep(&poll, &mut conns, &mut sockets, service.as_mut(), now);
@@ -322,11 +410,18 @@ fn run_worker(config: &Config, socket: std::net::TcpListener, mut service: Box<d
     }
 }
 
-fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>) {
+fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>, config: &Config) {
     loop {
         match listener.accept() {
             Ok((mut stream, peer)) => {
                 let _ = stream.set_nodelay(true);
+                let tls = match &config.tls {
+                    None => None,
+                    Some(acceptor) => match acceptor.session() {
+                        Some(session) => Some(session),
+                        None => continue,
+                    },
+                };
                 let entry = conns.vacant_entry();
                 let token = Token(entry.key());
                 if poll.registry().register(&mut stream, token, Interest::READABLE).is_err() {
@@ -345,6 +440,7 @@ fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>) {
                     writable: false,
                     sent_continue: false,
                     ws: None,
+                    tls,
                 });
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
@@ -355,24 +451,38 @@ fn accept(poll: &Poll, listener: &mut TcpListener, conns: &mut Slab<Conn>) {
     }
 }
 
+/// Reads what arrived on a connection at the end of its buffer: from the
+/// socket, or through TLS.
+#[inline]
+fn recv(conn: &mut Conn) -> io::Result<usize> {
+    let rlen = conn.rlen;
+    match conn.tls.as_mut() {
+        None => conn.stream.read(&mut conn.rbuf[rlen..]),
+        Some(t) => t.recv(&mut conn.stream, &mut conn.rbuf[rlen..]),
+    }
+}
+
 /// Reads all that arrived. False when the connection is over.
 fn read(conn: &mut Conn, config: &Config) -> bool {
     let limit = config.max_head + config.max_body + 64 * 1024;
     loop {
         if conn.rlen >= limit {
-            // `process` answers 413 or 431 and closes.
+            // `process` answers 413 or 431 and closes. Over TLS, more may
+            // wait that no event will tell again.
+            if let Some(t) = conn.tls.as_mut() {
+                t.unread = true;
+            }
             return true;
         }
         if conn.rbuf.len() - conn.rlen < 2048 {
             let grown = (conn.rbuf.len() * 2).min(limit + 4096);
             conn.rbuf.resize(grown, 0);
         }
-        let rlen = conn.rlen;
-        match conn.stream.read(&mut conn.rbuf[rlen..]) {
+        match recv(conn) {
             Ok(0) => {
                 // The client closed its side: answer what was read, then close.
                 conn.close_after_write = true;
-                return conn.rlen > 0 || conn.wpos < conn.wbuf.len();
+                return conn.rlen > 0 || conn.pending();
             }
             Ok(n) => {
                 let room = conn.rbuf.len() - conn.rlen;
@@ -383,11 +493,17 @@ fn read(conn: &mut Conn, config: &Config) -> bool {
                 // Less than the room given: the socket is empty now. Events are
                 // edge-triggered, so bytes arriving later wake the loop again:
                 // no need for a read that would only say "nothing more".
-                if n < room {
+                // (Over TLS, a short read only ends a record.)
+                if n < room && conn.tls.is_none() {
                     return true;
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return true,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if let Some(t) = conn.tls.as_mut() {
+                    t.unread = false;
+                }
+                return true;
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return false,
         }
@@ -396,6 +512,22 @@ fn read(conn: &mut Conn, config: &Config) -> bool {
 
 /// Writes what is waiting. False when the connection is over.
 fn flush(conn: &mut Conn) -> bool {
+    if let Some(t) = conn.tls.as_mut() {
+        let before = conn.wpos;
+        return match t.flush(&mut conn.stream, &conn.wbuf, &mut conn.wpos) {
+            Ok(all) => {
+                if conn.wpos > before {
+                    conn.last = Instant::now();
+                }
+                if all {
+                    conn.wbuf.clear();
+                    conn.wpos = 0;
+                }
+                true
+            }
+            Err(_) => false,
+        };
+    }
     while conn.wpos < conn.wbuf.len() {
         match conn.stream.write(&conn.wbuf[conn.wpos..]) {
             Ok(0) => return false,
@@ -415,7 +547,7 @@ fn flush(conn: &mut Conn) -> bool {
 
 /// Asks for write events only while something waits to be written.
 fn interest(poll: &Poll, key: usize, conn: &mut Conn) -> bool {
-    let pending = conn.wpos < conn.wbuf.len();
+    let pending = conn.pending();
     if pending != conn.writable {
         conn.writable = pending;
         let i = if pending { Interest::READABLE | Interest::WRITABLE } else { Interest::READABLE };
@@ -435,6 +567,16 @@ fn engine_response(status: u16, msg: &str, out: &mut Vec<u8>) {
     http::write_length(r.body.len(), out);
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(r.body.as_slice());
+}
+
+/// Answers what was read on a connection: the requests of HTTP/1.1, or the
+/// frames of HTTP/2 when the client chose it during the TLS handshake.
+#[inline]
+fn answer(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dyn Service, upgrades: bool) -> bool {
+    if conn.tls.as_ref().is_some_and(|t| t.h2()) {
+        return tls::http2(conn, config, req, service);
+    }
+    process(conn, config, req, service, upgrades)
 }
 
 /// Answers every whole request in the buffer. False when the connection
@@ -575,6 +717,7 @@ fn process(conn: &mut Conn, config: &Config, req: &mut Request, service: &mut dy
         }
         req.http10 = http10;
         req.keep_alive = !close;
+        req.secure = conn.tls.is_some();
         req.peer = Some(conn.peer.ip());
         service.handle(req, &mut conn.wbuf);
         start += consumed;

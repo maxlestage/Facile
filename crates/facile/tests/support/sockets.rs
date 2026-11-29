@@ -68,6 +68,11 @@ pub fn wait_for(port: u16) {
 
 /// Serves the application at `entry` with this many workers, until the tests end.
 pub fn serve_entry(entry: PathBuf, workers: usize) -> Server {
+    serve_config(entry, server::Config { workers, ..server::Config::default() })
+}
+
+/// Serves the application at `entry` as `config` says, on a free port of this machine.
+pub fn serve_config(entry: PathBuf, mut config: server::Config) -> Server {
     // Loaded once first, as `facile serve` does: the database, `on_start`.
     let first = entry.clone();
     super::on_worker(move || {
@@ -77,8 +82,11 @@ pub fn serve_entry(entry: PathBuf, workers: usize) -> Server {
     let port = free_port();
     let accepted = Arc::new(Mutex::new(Vec::new()));
     let seen = accepted.clone();
+    config.addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if let Some(redirect) = config.redirect.as_mut() {
+        redirect.port = port;
+    }
     std::thread::spawn(move || {
-        let config = server::Config { addr: SocketAddr::from(([127, 0, 0, 1], port)), workers, ..server::Config::default() };
         server::serve(config, move |worker| {
             let mut rt = Runtime::load(&entry, true).expect("the application loads");
             rt.start(false).expect("it starts");
@@ -114,8 +122,8 @@ pub enum Frame {
     Close(u16, String),
 }
 
-pub struct Client {
-    pub stream: TcpStream,
+pub struct Client<S = TcpStream> {
+    pub stream: S,
     pub buf: Vec<u8>,
 }
 
@@ -143,9 +151,14 @@ pub const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
 /// Sends a handshake: the head of the answer, and what followed it.
 pub fn handshake(port: u16, target: &str, headers: &[(&str, &str)]) -> (TcpStream, String, Vec<u8>) {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     stream.set_nodelay(true).unwrap();
+    handshake_on(stream, port, target, headers)
+}
+
+/// Sends a handshake on a connection that is open (a TLS one, say).
+pub fn handshake_on<S: Read + Write>(mut stream: S, port: u16, target: &str, headers: &[(&str, &str)]) -> (S, String, Vec<u8>) {
     let mut head = format!("GET {target} HTTP/1.1\r\n");
     let mut given = |name: &str, value: &str| {
         if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name)) {
@@ -202,7 +215,17 @@ impl Client {
 
     /// The socket, and the head of the `101` answer.
     pub fn connect_with(port: u16, target: &str, headers: &[(&str, &str)]) -> (Client, String) {
-        let (stream, head, rest) = handshake(port, target, headers);
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_nodelay(true).unwrap();
+        Client::over(stream, port, target, headers)
+    }
+}
+
+impl<S: Read + Write> Client<S> {
+    /// A socket on a connection that is open (a TLS one, say), and the head of the `101` answer.
+    pub fn over(stream: S, port: u16, target: &str, headers: &[(&str, &str)]) -> (Client<S>, String) {
+        let (stream, head, rest) = handshake_on(stream, port, target, headers);
         assert!(head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"), "{head}");
         let lower = head.to_ascii_lowercase();
         assert!(lower.contains("\r\nupgrade: websocket\r\n") && lower.contains("\r\nconnection: upgrade\r\n"), "{head}");
@@ -238,7 +261,7 @@ impl Client {
             match self.stream.read(&mut chunk) {
                 Ok(0) => return false,
                 Ok(k) => self.buf.extend_from_slice(&chunk[..k]),
-                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => return false,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof) => return false,
                 Err(e) => panic!("no frame arrived: {e}"),
             }
         }

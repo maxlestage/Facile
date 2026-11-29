@@ -17,6 +17,8 @@ pub struct Request {
     pub body: Vec<u8>,
     pub http10: bool,
     pub keep_alive: bool,
+    /// The request came over HTTPS served by this server (not by a proxy in front of it).
+    pub secure: bool,
     pub peer: Option<std::net::IpAddr>,
 }
 

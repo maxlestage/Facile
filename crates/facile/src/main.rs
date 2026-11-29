@@ -30,7 +30,8 @@ Usage:
   facile new NAME          create an application (a folder NAME); --minimal: one page,
                            nothing in the browser
   facile dev [APP]         serve with live reload and detailed errors
-  facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL)
+  facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL,
+                           TLS_CERT and TLS_KEY for HTTPS)
   facile check [APP]       check the application without serving it
   facile test [APP]        run the tests written in Rythme, in memory (--filter NAME, --sqlite)
   facile routes [APP]      list the routes, with what each one does
@@ -56,7 +57,8 @@ Utilisation :
   facile new NOM           crée une application (un dossier NOM) ; --minimal : une page,
                            rien dans le navigateur
   facile dev [APP]         sert avec rechargement et erreurs détaillées
-  facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL)
+  facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL,
+                           TLS_CERT et TLS_KEY pour HTTPS)
   facile check [APP]       vérifie l'application sans la servir
   facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM, --sqlite)
   facile routes [APP]      liste les routes, avec ce que fait chacune
@@ -440,11 +442,20 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
             // The tables are made, and `on_start` runs, once, before the workers start.
             let database = r.database_name();
             let started = r.start(true).err();
-            (r.settings.workers, r.settings.body_limit, r.name.clone(), started, r.settings.port, r.settings.quiet, database)
+            (
+                r.settings.workers,
+                r.settings.body_limit,
+                r.name.clone(),
+                started,
+                r.settings.port,
+                r.settings.quiet,
+                database,
+                r.settings.tls.clone(),
+            )
         })
     })
     .map_err(|e| e.0)?;
-    let (workers, body_limit, name, db_error, port, quiet, database) = settings;
+    let (workers, body_limit, name, db_error, port, quiet, database, tls) = settings;
     if let Some(e) = db_error {
         return Err(e);
     }
@@ -456,9 +467,21 @@ fn serve(o: &Options, production: bool) -> Result<(), String> {
     if let Some(b) = body_limit {
         config.max_body = b;
     }
+    // HTTPS in the server: `TLS_CERT` and `TLS_KEY`, or `settings(app {tls: {...}})`.
+    // A certificate that cannot be used stops the server here, before it listens.
+    let var = |k: &str| std::env::var(k).ok();
+    let tls = runtime::choose_tls(var("TLS_CERT").as_deref(), var("TLS_KEY").as_deref(), tls.as_ref())?;
+    let mut address = format!("http://localhost:{port}");
+    if let Some(t) = &tls {
+        let challenges = t.challenges.as_deref().map(runtime::resolve);
+        server::tls::setup(&mut config, &runtime::resolve(&t.cert), &runtime::resolve(&t.key), t.http2, t.redirect, challenges)?;
+        // Cookies are `Secure` from now on: said before the workers load the application.
+        runtime::set_https(true);
+        address = format!("https://localhost:{port}{}", if t.http2 { " · HTTP/2" } else { "" });
+    }
     let mode = if production { "production".to_string() } else { tr("development", "développement") };
     if !quiet {
-        println!("Facile · {name} · http://localhost:{port} · {} workers · {mode} · {database}", config.workers);
+        println!("Facile · {name} · {address} · {} workers · {mode} · {database}", config.workers);
     }
     server::serve(config, move |w| {
         let mut rt = match Runtime::load(&file, true) {

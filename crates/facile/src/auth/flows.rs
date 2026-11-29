@@ -73,7 +73,7 @@ fn seen(f: &str, span: Span) -> Fallible<Seen> {
             pending: r.cookie_text(PENDING_COOKIE).map(|c| c.into_owned()),
             wants_html: r.header("accept").is_some_and(|a| a.contains("text/html")),
             host: r.header("host").map(str::to_string),
-            https: r.header("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https")),
+            https: r.secure || r.header("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https")),
             cross_site: post && crate::natives::cross_site(r),
             ip,
         }

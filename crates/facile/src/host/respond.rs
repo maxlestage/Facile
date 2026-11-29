@@ -348,7 +348,7 @@ fn with_cookie(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     c.push_str(&format!("; SameSite={}", capitalize(&same)));
     let secure = match get("secure") {
         Some(Value::Bool(b)) => b,
-        _ => crate::runtime::production(),
+        _ => crate::runtime::secure_cookies(),
     };
     if secure {
         c.push_str("; Secure");
@@ -532,8 +532,8 @@ pub static RESPOND: &[Builtin] =
             "La réponse avec un en-tête."
         ),
         host!("with_cookie", "with_cookie(response name value options)", 3, 4, with_cookie,
-        "The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it.",
-        "La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime."),
+        "The response with a cookie (HttpOnly, SameSite=Lax, Secure in production and over the server's own HTTPS). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it.",
+        "La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production et sur le HTTPS du serveur). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime."),
         host!(
             "send_file",
             "send_file(path options)",

@@ -182,7 +182,7 @@ pub fn read(req: &Request) -> Result<Option<String>, String> {
 pub fn cookie_line(name: &str, value: &str, max_age: u64) -> String {
     let mut line = format!("{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=");
     line.push_str(if crate::host::respond::cookies_are_strict() { "Strict" } else { "Lax" });
-    if crate::runtime::production() {
+    if crate::runtime::secure_cookies() {
         line.push_str("; Secure");
     }
     line

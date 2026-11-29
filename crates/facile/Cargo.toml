@@ -34,6 +34,9 @@ tls = ["dep:rustls", "dep:webpki-roots"]
 
 [dev-dependencies]
 httparse = "1.10"
+# The tests of HTTPS: certificates made on the spot, and a TLS client.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dependencies]
 facile-core = { path = "../facile-core" }

@@ -15,7 +15,7 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::{self, Read};
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -25,7 +25,7 @@ use mio::{Poll, Waker};
 use rustc_hash::FxHashMap;
 use slab::Slab;
 
-use super::{flush, interest, remove, Conn, Service};
+use super::{flush, interest, recv, remove, Conn, Service};
 use crate::http::Request;
 
 pub const TEXT: u8 = 1;
@@ -688,13 +688,13 @@ fn read(conn: &mut Conn) -> Got {
             let grown = (conn.rbuf.len() * 2).clamp(4096, limit + 4096);
             conn.rbuf.resize(grown, 0);
         }
-        let rlen = conn.rlen;
-        match conn.stream.read(&mut conn.rbuf[rlen..]) {
+        match recv(conn) {
             Ok(0) => return Got::Closed,
             Ok(n) => {
                 let room = conn.rbuf.len() - conn.rlen;
                 conn.rlen += n;
-                if n < room {
+                // (Over TLS, a short read only ends a record.)
+                if n < room && conn.tls.is_none() {
                     return Got::Empty;
                 }
             }
@@ -979,7 +979,7 @@ fn settle(poll: &Poll, conns: &mut Slab<Conn>, key: usize, sockets: &mut Option<
         }
         alive = interest(poll, key, conn);
     }
-    if !alive || (conn.close_after_write && conn.wpos >= conn.wbuf.len()) {
+    if !alive || (conn.close_after_write && !conn.pending()) {
         remove(poll, conns, key, sockets, service);
     }
 }

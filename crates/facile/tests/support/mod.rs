@@ -5,6 +5,8 @@
 use std::path::PathBuf;
 use std::sync::Once;
 
+#[cfg(feature = "tls")]
+pub mod secure;
 pub mod sockets;
 
 use facile::runtime::{self, Global, Runtime};

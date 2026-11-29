@@ -47,6 +47,25 @@ pub fn production() -> bool {
     global().is_some_and(|g| g.production)
 }
 
+static HTTPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Says that this server speaks HTTPS itself (it was given a certificate):
+/// set once, before the workers load the application.
+pub fn set_https(on: bool) {
+    HTTPS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether this server speaks HTTPS itself.
+pub fn https() -> bool {
+    HTTPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether cookies are marked `Secure`: in production (HTTPS is in front
+/// of the server, or in it), and whenever the server speaks HTTPS itself.
+pub fn secure_cookies() -> bool {
+    production() || https()
+}
+
 static APP_LANG: OnceLock<String> = OnceLock::new();
 
 /// The language the application asked for (`settings(app {lang: "fr"})`):
@@ -174,6 +193,65 @@ pub struct Settings {
     pub quiet: bool,
     /// `settings(app {client_ip: :heroku})`: where the client's address is read.
     pub client_ip: IpSource,
+    /// `settings(app {tls: {cert: "cert.pem" key: "key.pem"}})`: HTTPS in the server.
+    pub tls: Option<TlsSettings>,
+}
+
+/// What `settings(app {tls: {...}})` says (`settings` checked it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TlsSettings {
+    /// The PEM file of the certificate, with those that signed it.
+    pub cert: String,
+    /// The PEM file of its private key.
+    pub key: String,
+    /// Offer HTTP/2 (unless `{http2: false}`).
+    pub http2: bool,
+    /// `{redirect: 80}`: a port that answers plain HTTP by sending to HTTPS.
+    pub redirect: Option<u16>,
+    /// `{challenges: "/var/www/acme"}`: the folder whose
+    /// `.well-known/acme-challenge/` files that port serves.
+    pub challenges: Option<String>,
+}
+
+impl TlsSettings {
+    fn read(v: Option<&Value>) -> Option<TlsSettings> {
+        let v = v?;
+        let text = |k: &str| match field(v, k) {
+            Some(Value::Text(t)) => Some(t.to_string()),
+            _ => None,
+        };
+        Some(TlsSettings {
+            cert: text("cert")?,
+            key: text("key")?,
+            http2: !matches!(field(v, "http2"), Some(Value::Bool(false))),
+            redirect: match field(v, "redirect") {
+                Some(Value::Int(n)) => u16::try_from(*n).ok().filter(|p| *p > 0),
+                _ => None,
+            },
+            challenges: text("challenges"),
+        })
+    }
+}
+
+/// The certificate the server shows: `TLS_CERT` and `TLS_KEY` (two files),
+/// then what the application says. `None`: the server speaks plain HTTP.
+pub fn choose_tls(cert: Option<&str>, key: Option<&str>, setting: Option<&TlsSettings>) -> Result<Option<TlsSettings>, String> {
+    let given = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    match (given(cert), given(key)) {
+        (Some(cert), Some(key)) => Ok(Some(match setting {
+            Some(s) => TlsSettings { cert, key, ..s.clone() },
+            None => TlsSettings { cert, key, http2: true, redirect: None, challenges: None },
+        })),
+        (None, None) => Ok(setting.cloned()),
+        (Some(_), None) => Err(util::tr(
+            "`TLS_CERT` is set without `TLS_KEY`: give both, the certificate and its private key (two PEM files)",
+            "`TLS_CERT` est défini sans `TLS_KEY` : donnez les deux, le certificat et sa clé privée (deux fichiers PEM)",
+        )),
+        (None, Some(_)) => Err(util::tr(
+            "`TLS_KEY` is set without `TLS_CERT`: give both, the certificate and its private key (two PEM files)",
+            "`TLS_KEY` est défini sans `TLS_CERT` : donnez les deux, le certificat et sa clé privée (deux fichiers PEM)",
+        )),
+    }
 }
 
 /// The port to listen on: `--port`, then `PORT`, then the application's
@@ -507,6 +585,7 @@ impl Runtime {
             },
             quiet: matches!(field(&s, "quiet"), Some(Value::Bool(true))),
             client_ip: ip_source(field(&s, "client_ip")),
+            tls: TlsSettings::read(field(&s, "tls")),
         };
         natives.ip = settings.client_ip;
         // Sessions and accounts: what the application asked, read now; the

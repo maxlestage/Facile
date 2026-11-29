@@ -454,7 +454,9 @@ impl Natives {
                 }
                 Kind::Waf { headers } => waf(req, *headers),
                 Kind::BlockBots => is_bot(req).then(|| Response::text(404, "Not Found")),
-                Kind::Https if production => {
+                // A request that came over the server's own HTTPS is where it should be,
+                // whatever its headers say.
+                Kind::Https if production && !req.secure => {
                     if req.header("x-forwarded-proto") == Some("http") {
                         let host = req.header("host").unwrap_or("");
                         let mut r = Response::empty(308);

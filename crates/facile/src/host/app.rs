@@ -355,6 +355,11 @@ fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
             crate::session::too_short(&tr("each key of `previous_secret` (a text, or a list of texts)", "chaque clé de `previous_secret` (un texte, ou une liste de textes)")),
             span,
         )),
+        ("tls", Value::Record(r)) => check_tls(r, span),
+        ("tls", _) => wrong(
+            "`tls` gives the certificate and its private key, two PEM files: `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
+            "`tls` donne le certificat et sa clé privée, deux fichiers PEM : `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
+        ),
         ("session_ttl", Value::Int(n)) if *n > 0 => Ok(()),
         ("session_ttl", _) => wrong(
             "`session_ttl` is how long a session lasts, in seconds, above 0: `{session_ttl: 86400}` for a day",
@@ -362,6 +367,59 @@ fn check_setting(key: &str, v: &Value, span: Span) -> Fallible<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// What `{tls: {...}}` may hold: the two files, and how the server uses them.
+fn check_tls(tls: &Record, span: Span) -> Fallible<()> {
+    let wrong = |en: &str, fr: &str| Err(error("settings", tr(en, fr), span));
+    for (k, v) in tls.iter() {
+        match (&**k, v) {
+            ("cert" | "key" | "challenges", Value::Text(t)) if !t.is_empty() => {}
+            ("cert" | "key", _) => {
+                return wrong(
+                    "`tls` names two PEM files, as texts: `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
+                    "`tls` nomme deux fichiers PEM, en textes : `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
+                )
+            }
+            ("challenges", _) => {
+                return wrong(
+                    "`challenges` is the folder a certificate tool writes in (certbot's `--webroot -w`): `{challenges: \"/var/www/acme\"}`",
+                    "`challenges` est le dossier où un outil de certificats écrit (le `--webroot -w` de certbot) : `{challenges: \"/var/www/acme\"}`",
+                )
+            }
+            ("http2", Value::Bool(_)) => {}
+            ("http2", _) => {
+                return wrong(
+                    "`http2` is `true` (the default: HTTP/2 for the clients that ask) or `false`",
+                    "`http2` vaut `true` (par défaut : HTTP/2 pour les clients qui le demandent) ou `false`",
+                )
+            }
+            ("redirect", Value::Int(n)) if (1..=65535).contains(n) => {}
+            ("redirect", _) => {
+                return wrong(
+                    "`redirect` is the port that answers plain HTTP by sending to HTTPS: `{redirect: 80}`",
+                    "`redirect` est le port qui répond au HTTP en clair en renvoyant vers HTTPS : `{redirect: 80}`",
+                )
+            }
+            (other, _) => {
+                return Err(error(
+                    "settings",
+                    tr(
+                        &format!("`tls` has no `{other}`: it takes `cert`, `key`, `http2`, `redirect` and `challenges`"),
+                        &format!("`tls` n'a pas de `{other}` : il prend `cert`, `key`, `http2`, `redirect` et `challenges`"),
+                    ),
+                    span,
+                ))
+            }
+        }
+    }
+    if tls.get("cert").is_none() || tls.get("key").is_none() {
+        return wrong(
+            "`tls` needs both the certificate and its private key: `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
+            "`tls` a besoin du certificat et de sa clé privée : `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`",
+        );
+    }
+    Ok(())
 }
 
 /// `settings(app {cache: false body_limit: 1_000_000})`.
@@ -438,8 +496,8 @@ pub static APP: &[Builtin] = &[
         "A function called once when the server starts (to fill a database, say).",
         "Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple)."),
     host!("settings", "settings(app settings)", 2, 2, settings,
-        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page), `{secret: \"...\"}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds).",
-        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: \"...\"}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes)."),
+        "Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (the built-in theme on every page), `{secret: \"...\"}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS and HTTP/2 served by the server itself, from two PEM files; `TLS_CERT` and `TLS_KEY` win; optional `http2: false`, `redirect: 80` for a port that sends plain HTTP to HTTPS, `challenges: \"/var/www/acme\"` for the files of a certificate tool).",
+        "Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: \"fr\"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: \"...\"}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes), `{tls: {cert: \"cert.pem\" key: \"key.pem\"}}` (HTTPS et HTTP/2 servis par le serveur lui-même, à partir de deux fichiers PEM ; `TLS_CERT` et `TLS_KEY` l'emportent ; en option `http2: false`, `redirect: 80` pour un port qui renvoie le HTTP en clair vers HTTPS, `challenges: \"/var/www/acme\"` pour les fichiers d'un outil de certificats)."),
     host!("database", "database(app url)", 2, 2, database,
         "The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB: `nuage(app \"data\")`). `DATABASE_URL` wins when it is set.",
         "La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB : `nuage(app \"data\")`). `DATABASE_URL` l'emporte s'il est défini."),
