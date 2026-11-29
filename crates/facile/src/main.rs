@@ -45,6 +45,7 @@ Usage:
   facile nuage create [NAME]   a new application on a Nuage DB server (NUAGE_URL,
                            NUAGE_ADMIN_TOKEN); its address and token go in .env
   facile nuage list        the applications of that server
+  facile reference         every function of Facile, as Markdown
   facile version
 
 APP is a folder holding app.ry, or a .ry file (default: the current folder).
@@ -72,6 +73,7 @@ Utilisation :
   facile nuage create [NOM]    une nouvelle application sur un serveur Nuage DB (NUAGE_URL,
                            NUAGE_ADMIN_TOKEN) ; son adresse et son jeton vont dans .env
   facile nuage list        les applications de ce serveur
+  facile reference         toutes les fonctions de Facile, en Markdown
   facile version
 
 APP est un dossier qui contient app.ry, ou un fichier .ry (par défaut : le dossier actuel).

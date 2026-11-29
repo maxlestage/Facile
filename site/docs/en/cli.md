@@ -28,7 +28,7 @@ Options: `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (the language of 
 
 ```sh
 facile new my-app
-# ✓ my-app created (13 files).
+# ✓ my-app created (14 files).
 #
 #   cd my-app
 #   facile dev        http://localhost:3000
@@ -45,16 +45,17 @@ facile new my-app
 | `.env.example` | the settings (`PORT`, `APP_KEY`, the database), to copy to `.env` |
 | `.gitignore`, `.dockerignore` | keep `data/`, the databases and `.env` out of Git and of Docker images |
 | `Dockerfile`, `heroku.yml`, `app.json` | deployment (see [Deploying](/en/docs/deploy)) |
-| `.github/workflows/ci.yml` | on each push: `facile check .` and `facile test .` |
+| `.github/workflows/ci.yml` | on each push: `facile check .` and `facile test .`; when they pass, the branch is merged into the default branch, but `wip/...` (see [Deploying](/en/docs/deploy#from-github-even-from-a-phone)) |
+| `.github/workflows/heroku.yml` | deploys the default branch to Heroku through its API, after each merge or by hand (`HEROKU_API_KEY`, `HEROKU_APP_NAME`, `HEROKU_REGION`) |
 | `README.md` | how to run, test and deploy the project |
 
 The application keeps its data with [Nuage DB](/en/docs/nuage): `nuage("data")` in `app.ry` puts the database in the folder `data/` while you develop (nothing to install; the folder is in `.gitignore`), and `NUAGE_URL` with `NUAGE_TOKEN` point it to a Nuage DB server in production, without changing the code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) still chooses another database. The tests never touch `data/`.
 
-`facile new my-app --minimal` writes one page and its test (10 files): no model, no island, no `public/`, and the same files to deploy. The generators add the rest when you need it.
+`facile new my-app --minimal` writes one page and its test (11 files): no model, no island, no `public/`, and the same files to deploy. The generators add the rest when you need it.
 
 `facile new` then runs `git init` in the folder (on the branch `main`, the one the README pushes), and says so: nothing is added nor committed. It does not when `git` is not installed, nor when the folder is already inside a repository (an application made in a folder of a larger project belongs to that project's repository); the application is as complete without it. What it writes is in English, names and comments, like what the generators write; `facile check` has nothing to say about it.
 
-The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty.
+The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty. The name is ASCII letters, digits, `-` and `_`, starting with a letter, 64 characters at most (`my-app`, `blog2`, `todo_list`, `Shop`): it is written in `app.ry`, `app.json` and the README. Another one is refused before anything is written: `` `My App` is not a valid name: use letters, digits, `-` and `_`, starting with a letter ``. Paquets asks for lowercase letters, because its name is a Cargo package's; nothing in Facile needs it.
 
 ## Serving
 

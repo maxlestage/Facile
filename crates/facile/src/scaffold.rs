@@ -12,6 +12,7 @@ const COMMON: &[(&str, &str)] = &[
     ("heroku.yml", include_str!("../templates/heroku.yml")),
     ("app.json", include_str!("../templates/app.json")),
     (".github/workflows/ci.yml", include_str!("../templates/ci.yml")),
+    (".github/workflows/heroku.yml", include_str!("../templates/heroku-workflow.yml")),
 ];
 
 /// A page, a model with its REST API, an island in the browser, tests.
@@ -38,24 +39,38 @@ const FULL_FILES: &str = "| File | Role |
 | `tests/` | the tests, run by `facile test` |
 | `public/` | files served at `/static` |
 | `.env.example` | the settings, to copy to `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json` | deployment |";
+| `Dockerfile`, `heroku.yml`, `app.json` | deployment |
+| `.github/workflows/` | `ci.yml` checks and tests each push, then merges the green branches; `heroku.yml` deploys |";
 
 const MINIMAL_FILES: &str = "| File | Role |
 |---|---|
 | `app.ry` | the application: its routes, its pages |
 | `tests/` | the tests, run by `facile test` |
 | `.env.example` | the settings, to copy to `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json` | deployment |";
+| `Dockerfile`, `heroku.yml`, `app.json` | deployment |
+| `.github/workflows/` | `ci.yml` checks and tests each push, then merges the green branches; `heroku.yml` deploys |";
 
 fn tr(en: &str, fr: &str) -> String {
     facile_core::util::tr(en, fr)
 }
 
+/// Whether `name` can name an application: ASCII letters, digits, `-` and
+/// `_`, starting with a letter, 64 characters at most. It is written in
+/// `app.ry`, `app.json`, the README, and it becomes the folder.
+pub fn valid_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub fn create(name: &str, minimal: bool) -> Result<(), String> {
     let dir = Path::new(name);
     let shown = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string());
-    if shown.is_empty() || shown.contains(['"', '\\', '{', '}', '<', '>', '&']) || shown.starts_with('-') {
-        return Err(tr("give a simple name: `facile new my-app`", "donnez un nom simple : `facile new mon-app`"));
+    if !valid_name(&shown) {
+        return Err(tr(
+            &format!("`{shown}` is not a valid name: use letters, digits, `-` and `_`, starting with a letter, 64 characters at most (`facile new my-app`, `facile new blog2`, `facile new sites/todo_list`)"),
+            &format!("`{shown}` n'est pas un nom valide : utilisez des lettres, des chiffres, `-` et `_`, en commençant par une lettre, 64 caractères au plus (`facile new mon-app`, `facile new blog2`, `facile new sites/liste_de_taches`)"),
+        ));
     }
     if dir.exists() && dir.read_dir().map(|mut d| d.next().is_some()).unwrap_or(true) {
         return Err(tr(&format!("`{name}` already exists and is not empty"), &format!("`{name}` existe déjà et n'est pas vide")));

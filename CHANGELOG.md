@@ -226,6 +226,19 @@ starting, and the files of a new one.
   They were in French whatever the language.
 - **`/files` matches `/files/*path`**, with an empty `path`, as `/files/`
   did.
+- **`facile new` deploys from GitHub, even from a phone.** Its
+  `.github/workflows/ci.yml` merges every branch whose checks and tests pass
+  into the default branch (a fast-forward when it can; never a branch named
+  `wip/...`), then starts the new `.github/workflows/heroku.yml`, which
+  deploys through Heroku's API with the secret `HEROKU_API_KEY` and the
+  variables `HEROKU_APP_NAME` and `HEROKU_REGION` (the app is made when it
+  does not exist), and can be run again by hand. `deploy.md` tells every step
+  from a phone. The `Dockerfile` runs the application as a user that is not
+  root, who owns `/app/data`.
+- **Changed: the name given to `facile new` is checked**: ASCII letters,
+  digits, `-` and `_`, starting with a letter (`My App` and `2fast` are
+  refused, before anything is written).
+- `facile help` lists `facile reference`.
 
 ## 0.2.0 — 2026-11-29
 

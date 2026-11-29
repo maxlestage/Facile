@@ -8,7 +8,7 @@ facile serve mon-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` écrit un `Dockerfile` en deux étapes : la compilation de `facile` (`cargo install`, où s'ajoutent `--features http3` ou `--features mongodb` quand l'application a besoin de [HTTP/3](#http-3) ou de [MongoDB](#bases-de-donnees)), puis une image légère qui ne contient que le binaire et l'application.
+`facile new` écrit un `Dockerfile` en deux étapes : la compilation de `facile` (`cargo install`, où s'ajoutent `--features http3` ou `--features mongodb` quand l'application a besoin de [HTTP/3](#http-3) ou de [MongoDB](#bases-de-donnees)), puis une image légère qui ne contient que le binaire et l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs.
 
 ```sh
 docker build -t mon-app .
@@ -33,6 +33,33 @@ Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS 
 Derrière un autre proxy (Render, Fly.io, Cloudflare, Nginx), dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (voir [Sécurité](/docs/security)). Sans cela, tous les visiteurs ont l'adresse du proxy et partagent une seule limite de débit.
 
 Les WebSockets (`on_ws`) marchent sur Heroku tels quels, en `wss://` avec l'adresse de l'application : le serveur envoie un ping aux sockets silencieux toutes les 30 secondes, sous les 55 secondes du routeur de Heroku. Derrière Nginx, le proxy doit transmettre le changement de protocole et l'en-tête `Host` (voir [WebSocket](/docs/websocket)). Les salons vivent dans la mémoire d'un serveur : avec plusieurs dynos, une diffusion atteint les sockets du dyno où elle a été faite.
+
+### Depuis GitHub, même depuis un téléphone
+
+Une nouvelle application contient aussi deux workflows GitHub, qui la mettent en ligne sans la CLI de Heroku ni ordinateur : chaque étape ci-dessous se fait dans le navigateur d'un téléphone.
+
+| Fichier | Nom dans l'onglet Actions | Tourne | Fait |
+|---|---|---|---|
+| `.github/workflows/ci.yml` | **CI** | à chaque envoi et pull request, et à la main | `facile check .` et `facile test .` ; quand ils passent, fusionne la branche dans la branche par défaut (`main`) et lance le déploiement |
+| `.github/workflows/heroku.yml` | **Deploy to Heroku** | après chaque fusion, à un envoi sur la branche par défaut, à la main | envoie le code à Heroku, qui construit l'image de `heroku.yml`, et écrit l'adresse de l'application dans le résumé du run |
+
+**La fusion.** Seulement pour les envois, sur toute branche sauf celle par défaut, et jamais pour une branche dont le nom commence par `wip/` (`wip/nouveau-design` : testée, jamais fusionnée, pour le travail en cours). Une branche partie de la branche par défaut la fait avancer ; une que la branche par défaut a laissée derrière est fusionnée par un commit `Merge branch '...' into main (auto-merge)`. Une branche déjà dedans ne change rien ; les fusions s'attendent l'une l'autre. Un conflit fait échouer le job et laisse la branche par défaut telle quelle : ramenez-la dans votre branche, corrigez, envoyez à nouveau. Le job lance ensuite le déploiement lui-même, puisqu'un envoi fait par un workflow ne lance aucun autre workflow.
+
+**Régler le déploiement**, une fois, sur github.com (l'application GitHub ne montre pas ces réglages) : le dépôt, **Settings → Secrets and variables → Actions**.
+
+| Nom | Sorte | Valeur |
+|---|---|---|
+| `HEROKU_API_KEY` | secret | la clé d'API de votre compte Heroku : dashboard.heroku.com, **Account settings → API Key → Reveal** (ou un jeton à part : **Applications → Create authorization**) |
+| `HEROKU_APP_NAME` | variable | le nom de l'application Heroku ; le workflow la crée (stack container, un `APP_KEY` fait pour elle, `FACILE_ENV=production`) quand elle n'existe pas |
+| `HEROKU_REGION` | variable, facultative | `us` (par défaut) ou `eu`, lue quand l'application est créée |
+
+Sans le secret et la variable, le déploiement est sauté avec une note, et le run reste vert.
+
+**Déployer depuis un téléphone**, ensuite : modifiez un fichier sur github.com (le crayon), choisissez **Create a new branch for this commit**, confirmez. **CI** le vérifie et le teste ; vert, il fusionne la branche et lance **Deploy to Heroku** ; quelques minutes plus tard (la première construction compile `facile`, ce qui prend un moment), la nouvelle version est en ligne. **Pour redéployer à la main** (après avoir changé une variable de configuration, par exemple) : **Actions → Deploy to Heroku → Run workflow**, sur la branche par défaut. Heroku ne publie qu'une construction réussie : quand une échoue, la version d'avant reste en ligne, et le journal du run dit pourquoi.
+
+L'application que crée ce workflow n'a pas de module de base de données : ajoutez **Heroku Postgres** dans son onglet **Resources** (Heroku donne alors `DATABASE_URL`), ou donnez `NUAGE_URL` et `NUAGE_TOKEN` dans ses **Settings → Config Vars**, avant d'y garder des données : le disque de Heroku est vidé à chaque démarrage.
+
+### Avec le buildpack Rust
 
 Avec le buildpack Rust (`emk/rust`) plutôt que le stack container, le dépôt de Facile montre le montage pour son propre site : `RustConfig` saute la construction par défaut et lance `heroku-build.sh`, qui construit la commande `facile` dans `bin/`, et le `Procfile` sert l'application :
 

@@ -28,7 +28,7 @@ Options : `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (la langue des m
 
 ```sh
 facile new mon-app
-# ✓ mon-app est créée (13 fichiers).
+# ✓ mon-app est créée (14 fichiers).
 #
 #   cd mon-app
 #   facile dev        http://localhost:3000
@@ -45,16 +45,17 @@ facile new mon-app
 | `.env.example` | les réglages (`PORT`, `APP_KEY`, la base), à copier dans `.env` |
 | `.gitignore`, `.dockerignore` | tiennent `data/`, les bases et `.env` hors de Git et des images Docker |
 | `Dockerfile`, `heroku.yml`, `app.json` | le déploiement (voir [Déployer](/docs/deploy)) |
-| `.github/workflows/ci.yml` | à chaque envoi : `facile check .` et `facile test .` |
+| `.github/workflows/ci.yml` | à chaque envoi : `facile check .` et `facile test .` ; quand ils passent, la branche est fusionnée dans la branche par défaut, sauf `wip/...` (voir [Déployer](/docs/deploy#depuis-github-meme-depuis-un-telephone)) |
+| `.github/workflows/heroku.yml` | déploie la branche par défaut sur Heroku par son API, après chaque fusion ou à la main (`HEROKU_API_KEY`, `HEROKU_APP_NAME`, `HEROKU_REGION`) |
 | `README.md` | comment lancer, tester et déployer le projet |
 
 L'application garde ses données avec [Nuage DB](/docs/nuage) : `nuage("data")` dans `app.ry` met la base dans le dossier `data/` pendant le développement (rien à installer ; le dossier est dans `.gitignore`), et `NUAGE_URL` avec `NUAGE_TOKEN` la dirigent vers un serveur Nuage DB en production, sans changer le code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) choisit toujours une autre base. Les tests ne touchent jamais à `data/`.
 
-`facile new mon-app --minimal` écrit une page et son test (10 fichiers) : pas de modèle, pas d'îlot, pas de `public/`, et les mêmes fichiers pour déployer. Les générateurs ajoutent le reste quand vous en avez besoin.
+`facile new mon-app --minimal` écrit une page et son test (11 fichiers) : pas de modèle, pas d'îlot, pas de `public/`, et les mêmes fichiers pour déployer. Les générateurs ajoutent le reste quand vous en avez besoin.
 
 `facile new` lance ensuite `git init` dans le dossier (sur la branche `main`, celle que pousse le README), et le dit : rien n'est ajouté ni commité. Il ne le fait pas quand `git` n'est pas installé, ni quand le dossier est déjà dans un dépôt (une application créée dans un dossier d'un projet plus grand appartient au dépôt de ce projet) ; l'application est aussi complète sans. Ce qu'il écrit est en anglais, noms et commentaires, comme ce qu'écrivent les générateurs ; `facile check` n'a rien à en dire.
 
-Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide.
+Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide. Le nom s'écrit avec des lettres ASCII, des chiffres, `-` et `_`, en commençant par une lettre, 64 caractères au plus (`mon-app`, `blog2`, `liste_de_taches`, `Boutique`) : il est écrit dans `app.ry`, `app.json` et le README. Un autre est refusé avant que rien ne soit écrit : `` `Mon App` n'est pas un nom valide : utilisez des lettres, des chiffres, `-` et `_`, en commençant par une lettre ``. Paquets demande des minuscules, parce que son nom est celui d'un paquet Cargo ; rien dans Facile n'en a besoin.
 
 ## Servir
 

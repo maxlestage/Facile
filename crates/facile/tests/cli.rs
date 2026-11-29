@@ -264,7 +264,7 @@ fn an_application_that_writes_sql_is_tested_on_sqlite_in_memory() {
 #[test]
 fn a_new_application_is_checked_tested_and_formatted() {
     let dir = folder("new");
-    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (13 files).").says("Database: Nuage DB, in data/");
+    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (14 files).").says("Database: Nuage DB, in data/");
     let app = dir.join("my-app");
     for file in [
         "app.ry",
@@ -280,6 +280,7 @@ fn a_new_application_is_checked_tested_and_formatted() {
         "heroku.yml",
         "app.json",
         ".github/workflows/ci.yml",
+        ".github/workflows/heroku.yml",
     ] {
         assert!(app.join(file).is_file(), "{file} is missing");
     }
@@ -292,6 +293,36 @@ fn a_new_application_is_checked_tested_and_formatted() {
     assert!(read(&app, "app.json").contains("\"NUAGE_TOKEN\"") && read(&app, "app.json").contains("\"name\": \"my-app\""));
     let ci = read(&app, ".github/workflows/ci.yml");
     assert!(ci.contains("- run: facile check .") && ci.contains("- run: facile test ."));
+    // A green branch is brought into the default branch, but `wip/...`; then the deployment starts.
+    for line in [
+        "needs: test",
+        "github.event_name == 'push' &&",
+        "github.ref_name != github.event.repository.default_branch &&",
+        "!startsWith(github.ref_name, 'wip/')",
+        "git merge --ff-only \"$SHA\"",
+        "git push origin \"HEAD:$TARGET\"",
+        "gh workflow run heroku.yml --ref \"$TARGET\"",
+    ] {
+        assert!(ci.contains(line), "ci.yml has no `{line}`:\n{ci}");
+    }
+    let deploy = read(&app, ".github/workflows/heroku.yml");
+    for line in [
+        "secrets.HEROKU_API_KEY",
+        "vars.HEROKU_APP_NAME",
+        "vars.HEROKU_REGION || 'us'",
+        "workflow_dispatch:",
+        "https://api.heroku.com/apps/$APP/builds",
+        r#"\"stack\":\"container\""#,
+    ] {
+        assert!(deploy.contains(line), "heroku.yml has no `{line}`:\n{deploy}");
+    }
+    // The image runs as a user that is not root, who owns the folder of the database.
+    let docker = read(&app, "Dockerfile");
+    assert!(
+        docker.contains("useradd --system --uid 10001") && docker.contains("RUN mkdir -p data && chown app data\nUSER app\n"),
+        "{docker}"
+    );
+    assert!(read(&app, "README.md").contains("HEROKU_API_KEY"));
     assert!(!read(&app, "README.md").contains("{{"));
     // English all through: the names of the code as well as its comments and what the page says.
     for (file, words) in [
@@ -321,7 +352,15 @@ fn a_new_application_is_checked_tested_and_formatted() {
         .says("GET     /\n");
     // Not over an application that exists, nor under a name that is none.
     facile(&dir, &["new", "my-app"]).fails().says("`my-app` already exists and is not empty");
-    facile(&dir, &["new", "a\"b"]).fails().says("give a simple name");
+    // A name is ASCII letters, digits, `-` and `_`, starting with a letter: the last part of a path.
+    for wrong in ["a\"b", "My App", "2fast", "-x", "café", "a.b", "_hidden"] {
+        facile(&dir, &["new", wrong])
+            .fails()
+            .says(&format!("`{wrong}` is not a valid name: use letters, digits, `-` and `_`, starting with a letter"));
+        assert!(!dir.join(wrong).exists(), "{wrong} was made");
+    }
+    facile(&dir, &["new", "sites/Blog_2", "--minimal"]).ok().says("✓ Blog_2 created (11 files).");
+    assert!(read(&dir.join("sites/Blog_2"), "app.ry").contains("app(\"Blog_2\")"));
     facile(&dir, &["new"]).fails().says("give the name of the application");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -366,7 +405,7 @@ fn a_new_application_gets_its_git_repository() {
     std::fs::create_dir_all(&nowhere).unwrap();
     facile_with(&dir, &["new", "plain"], &[("PATH", nowhere.to_str().unwrap())])
         .ok()
-        .says("✓ plain created (13 files).")
+        .says("✓ plain created (14 files).")
         .does_not_say("Git");
     assert!(dir.join("plain/app.ry").is_file() && !dir.join("plain/.git").exists());
     if !has_git() {
@@ -382,7 +421,7 @@ fn a_new_application_gets_its_git_repository() {
         let _ = std::fs::remove_dir_all(&dir);
         return;
     }
-    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (13 files).").says(said);
+    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (14 files).").says(said);
     let app = dir.join("my-app");
     assert!(app.join(".git").is_dir());
     assert_eq!(read(&app, ".git/HEAD").trim(), "ref: refs/heads/main");
@@ -404,7 +443,7 @@ fn a_new_application_gets_its_git_repository() {
     facile(&app, &["check"]).ok().does_not_say("warning");
     facile(&app, &["test"]).ok().says("4 passed, 0 failed");
     // In a folder of a repository, the application belongs to that repository: no second one inside.
-    facile(&app, &["new", "inner", "--minimal"]).ok().says("✓ inner created (10 files).").does_not_say("Git");
+    facile(&app, &["new", "inner", "--minimal"]).ok().says("✓ inner created (11 files).").does_not_say("Git");
     assert!(app.join("inner/app.ry").is_file() && !app.join("inner/.git").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -412,7 +451,7 @@ fn a_new_application_gets_its_git_repository() {
 #[test]
 fn a_minimal_application_has_nothing_in_the_browser() {
     let dir = folder("minimal");
-    facile(&dir, &["new", "petite", "--minimal"]).ok().says("✓ petite created (10 files).");
+    facile(&dir, &["new", "petite", "--minimal"]).ok().says("✓ petite created (11 files).");
     let app = dir.join("petite");
     assert!(!app.join("client").exists() && !app.join("public").exists() && !app.join("models").exists());
     assert!(app.join(".env.example").is_file() && app.join("Dockerfile").is_file() && app.join(".github/workflows/ci.yml").is_file());
@@ -832,5 +871,28 @@ fn there_is_nothing_to_build() {
         .says("facile doctor [APP]")
         .says("facile make:model")
         .does_not_say("facile build");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn help_lists_every_command() {
+    let dir = folder("help");
+    let help = facile(&dir, &["help"]).ok().out.clone();
+    for command in [
+        "facile new",
+        "facile dev",
+        "facile serve",
+        "facile check",
+        "facile test",
+        "facile routes",
+        "facile doctor",
+        "make:model",
+        "facile db:migrate",
+        "facile nuage create",
+        "facile reference",
+        "facile version",
+    ] {
+        assert!(help.contains(command), "`facile help` does not list `{command}`:\n{help}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

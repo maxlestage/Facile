@@ -39,3 +39,15 @@ git push heroku main
 ```
 
 Heroku empties the disk at each start: the application runs there on the Postgres add-on (`DATABASE_URL`), or on a Nuage DB server when `NUAGE_URL` and `NUAGE_TOKEN` are set.
+
+## Deploy from GitHub, even from a phone
+
+`.github/workflows/ci.yml` checks and tests every push; when everything is green, it brings the branch into `main` by itself (but the branches whose name starts with `wip/`) and starts `.github/workflows/heroku.yml`, which deploys `main` through Heroku's API, without the Heroku CLI. In the repository on GitHub, **Settings → Secrets and variables → Actions**:
+
+| Name | Kind | Value |
+|---|---|---|
+| `HEROKU_API_KEY` | secret | your Heroku API key (Heroku: Account settings, API Key, Reveal) |
+| `HEROKU_APP_NAME` | variable | the name of the Heroku app; it is made when it does not exist |
+| `HEROKU_REGION` | variable, optional | `us` (the default) or `eu`, when the app is made |
+
+To deploy again by hand: **Actions → Deploy to Heroku → Run workflow**. Without the secret and the variable, the deployment is skipped with a notice.
