@@ -74,6 +74,20 @@ fn failure(a: &Http) -> Failure {
     Failure { why, message }
 }
 
+/// Whether a statement changes nothing: one `SELECT`, alone in its text.
+/// When in doubt, no: a statement taken for a write is only never sent twice.
+fn only_reads(text: &str) -> bool {
+    let t = text.trim().trim_end_matches(';').trim_end();
+    let first = t.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+    let word = first.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+    word.eq_ignore_ascii_case("select") && !t.contains(';')
+}
+
+/// The commands of the store that change nothing.
+fn command_reads(args: &[&str]) -> bool {
+    args.first().is_some_and(|c| ["GET", "EXISTS", "PTTL", "TTL", "KEYS"].iter().any(|r| r.eq_ignore_ascii_case(c)))
+}
+
 /// A cell as plain JSON (what `/v1/sql` and the store read).
 fn plain(c: &Cell) -> Json {
     match c {
@@ -214,8 +228,10 @@ impl Server {
         Ok(())
     }
 
-    /// A request on the database: with the branch, and the transaction when asked.
-    fn send(&mut self, method: &str, path: &str, in_transaction: bool, body: &[u8]) -> Result<Http, Failure> {
+    /// A request on the database: with the branch, and the transaction when
+    /// asked. `reads` says it changes nothing: if its connection is lost,
+    /// the client may send it again (see [`Client::read`]).
+    fn send(&mut self, method: &str, path: &str, in_transaction: bool, body: &[u8], reads: bool) -> Result<Http, Failure> {
         let mut headers: Vec<(&str, &str)> = Vec::with_capacity(2);
         if let Some(b) = &self.branch {
             headers.push((BRANCH_HEADER, b));
@@ -223,7 +239,8 @@ impl Server {
         if let (true, Some(t)) = (in_transaction, &self.transaction) {
             headers.push((TRANSACTION_HEADER, t));
         }
-        self.http.request(method, path, &headers, body).map_err(Failure::other)
+        let answer = if reads { self.http.read(method, path, &headers, body) } else { self.http.request(method, path, &headers, body) };
+        answer.map_err(Failure::other)
     }
 
     fn ok(a: Http) -> Result<Json, Failure> {
@@ -235,7 +252,7 @@ impl Server {
 
     fn sql(&mut self, text: &str, params: &[Cell]) -> Result<Answer, Failure> {
         let body = json!({ "sql": text, "params": params.iter().map(plain).collect::<Vec<_>>(), "arrays": true });
-        let mut j = Self::ok(self.send("POST", "/v1/sql", false, body.to_string().as_bytes())?)?;
+        let mut j = Self::ok(self.send("POST", "/v1/sql", false, body.to_string().as_bytes(), only_reads(text))?)?;
         let mut answer = Answer::default();
         match j.get_mut("results").map(Json::take) {
             // Several statements in one text: the rows of the last one that gives some.
@@ -253,7 +270,7 @@ impl Transport for Server {
         }
         let body = json!({ "query": { "raw": text, "params": params.iter().map(wire).collect::<Vec<_>>() } });
         let path = if rows { "/v1/fetch" } else { "/v1/execute" };
-        let mut j = Self::ok(self.send("POST", path, true, body.to_string().as_bytes())?)?;
+        let mut j = Self::ok(self.send("POST", path, true, body.to_string().as_bytes(), only_reads(text))?)?;
         Ok(if rows {
             Answer { rows: rows_of(j.get_mut("rows").map(Json::take)), ..Answer::default() }
         } else {
@@ -288,7 +305,7 @@ impl Transport for Server {
     }
 
     fn begin(&mut self) -> Result<(), Failure> {
-        let j = Self::ok(self.send("POST", "/v1/transactions", false, b"")?)?;
+        let j = Self::ok(self.send("POST", "/v1/transactions", false, b"", false)?)?;
         let id = j.get("id").and_then(Json::as_str).ok_or_else(|| Failure::other("Nuage DB: a transaction without a name"))?;
         self.transaction = Some(id.to_string());
         Ok(())
@@ -297,7 +314,7 @@ impl Transport for Server {
     fn end(&mut self, commit: bool) -> Result<(), Failure> {
         let Some(id) = self.transaction.take() else { return Ok(()) };
         let path = format!("/v1/transactions/{}/{}", percent(&id), if commit { "commit" } else { "rollback" });
-        match Self::ok(self.send("POST", &path, false, b"")?) {
+        match Self::ok(self.send("POST", &path, false, b"", false)?) {
             Ok(_) => Ok(()),
             // Undoing a transaction the server already forgot is done.
             Err(_) if !commit => Ok(()),
@@ -306,7 +323,7 @@ impl Transport for Server {
     }
 
     fn ping(&mut self) -> Result<(), String> {
-        let a = self.send("GET", "/v1/ping", false, b"").map_err(|f| f.message)?;
+        let a = self.send("GET", "/v1/ping", false, b"", true).map_err(|f| f.message)?;
         if a.status == 200 {
             Ok(())
         } else {
@@ -334,8 +351,8 @@ fn reply(j: &Json) -> Reply {
 
 impl Server {
     /// A request on the store (it has no branches: one store per application).
-    fn kv_request(&mut self, method: &str, path: &str, body: &[u8]) -> Result<Json, String> {
-        let a = self.http.request(method, path, &[], body)?;
+    fn kv_request(&mut self, method: &str, path: &str, body: &[u8], reads: bool) -> Result<Json, String> {
+        let a = if reads { self.http.read(method, path, &[], body)? } else { self.http.request(method, path, &[], body)? };
         if !(200..300).contains(&a.status) {
             return Err(failure(&a).message);
         }
@@ -345,7 +362,7 @@ impl Server {
 
 impl Commands for Server {
     fn command(&mut self, args: &[&str]) -> Result<Reply, String> {
-        let j = self.kv_request("POST", "/v1/kv", json!(args).to_string().as_bytes())?;
+        let j = self.kv_request("POST", "/v1/kv", json!(args).to_string().as_bytes(), command_reads(args))?;
         match j.get("result") {
             Some(Json::Object(o)) => {
                 Err(format!("Nuage DB: {}", o.get("error").and_then(Json::as_str).unwrap_or("the store refused the command")))
@@ -392,7 +409,7 @@ impl Commands for Server {
     }
 
     fn clear(&mut self) -> Result<i64, String> {
-        let j = self.kv_request("DELETE", "/v1/kv", b"")?;
+        let j = self.kv_request("DELETE", "/v1/kv", b"", false)?;
         Ok(j.get("deleted").and_then(Json::as_i64).unwrap_or(0))
     }
 }
@@ -514,6 +531,28 @@ mod tests {
         assert_eq!(a.columns, ["id", "n"]);
         assert_eq!(a.rows, vec![vec![Cell::Int(1), Cell::Float(2.5)], vec![Cell::Int(2), Cell::Null]]);
         assert_eq!((a.affected, a.last_id), (2, Some(2)));
+    }
+
+    #[test]
+    fn what_only_reads() {
+        for read in ["SELECT 1", "  select * from t where a = ?;", "(SELECT a FROM t) UNION (SELECT a FROM u)", "SELECT\n* FROM t"] {
+            assert!(only_reads(read), "{read}");
+        }
+        for write in [
+            "INSERT INTO t (a) VALUES (1) RETURNING id",
+            "UPDATE t SET a = 1",
+            "DELETE FROM t",
+            "SELECT 1; DELETE FROM t",
+            "WITH gone AS (DELETE FROM t RETURNING id) SELECT * FROM gone",
+            "selection",
+            "",
+        ] {
+            assert!(!only_reads(write), "{write}");
+        }
+        assert!(command_reads(&["GET", "k"]) && command_reads(&["pttl", "k"]) && command_reads(&["KEYS", "*"]));
+        assert!(
+            !command_reads(&["SET", "k", "v"]) && !command_reads(&["DEL", "k"]) && !command_reads(&["PERSIST", "k"]) && !command_reads(&[])
+        );
     }
 
     #[test]
