@@ -505,15 +505,12 @@ impl Natives {
                     if req.method() == "OPTIONS" && req.header("access-control-request-method").is_some() =>
                 {
                     let mut r = Response::empty(204);
-                    if let Some(o) = allowed_origin(req, origins) {
-                        r.set_header("access-control-allow-origin", o);
+                    // The origin (with `vary` and the credentials) is written with the headers of
+                    // every response: written here too, a browser would read two and refuse both.
+                    if allowed_origin(req, origins).is_some() {
                         r.set_header("access-control-allow-methods", methods.clone());
                         r.set_header("access-control-allow-headers", headers.clone());
                         r.set_header("access-control-max-age", max_age.to_string());
-                        if *credentials {
-                            r.set_header("access-control-allow-credentials", "true");
-                        }
-                        r.set_header("vary", "origin");
                     }
                     return Some(r);
                 }

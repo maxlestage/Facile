@@ -170,6 +170,7 @@ fn native_middlewares_of_one_route() {
         // CORS for one route, its preflight request included.
         let a = send(rt, "OPTIONS", "/ouvert", &[("origin", "https://ami.fr"), ("access-control-request-method", "PUT")], "");
         assert_eq!((a.status, a.header("access-control-allow-origin")), (204, Some("https://ami.fr")));
+        assert_eq!(a.headers.iter().filter(|(k, _)| k == "access-control-allow-origin").count(), 1, "{:?}", a.headers);
         let a = send(rt, "PUT", "/ouvert", &[("origin", "https://ami.fr")], "");
         assert_eq!((a.body.as_str(), a.header("access-control-allow-origin")), ("ok", Some("https://ami.fr")));
         assert_eq!(send(rt, "GET", "/", &[("origin", "https://ami.fr")], "").header("access-control-allow-origin"), None);

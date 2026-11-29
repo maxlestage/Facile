@@ -245,6 +245,14 @@ app("MW")
         // CORS, with a preflight request.
         let a = send(rt, "OPTIONS", "/ecrire", &[("origin", "https://ami.fr"), ("access-control-request-method", "POST")], "");
         assert_eq!((a.status, a.header("access-control-allow-origin")), (204, Some("https://ami.fr")));
+        assert_eq!(a.header("access-control-allow-methods"), Some("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
+        // Each header once: a browser that reads the origin twice refuses the answer.
+        for name in ["access-control-allow-origin", "access-control-allow-methods", "vary"] {
+            assert_eq!(a.headers.iter().filter(|(k, _)| k == name).count(), 1, "{name}: {:?}", a.headers);
+        }
+        // An origin that is not allowed is told nothing.
+        let a = send(rt, "OPTIONS", "/ecrire", &[("origin", "https://autre.fr"), ("access-control-request-method", "POST")], "");
+        assert_eq!((a.status, a.header("access-control-allow-origin"), a.header("access-control-allow-methods")), (204, None, None));
         let a = send(rt, "GET", "/", &[("origin", "https://ami.fr")], "");
         assert_eq!(a.header("access-control-allow-origin"), Some("https://ami.fr"));
         let a = send(rt, "GET", "/", &[("origin", "https://autre.fr")], "");
