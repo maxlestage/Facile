@@ -1,7 +1,8 @@
 //! The components' runtime as the page drives it, without a browser: a
 //! component is loaded and mounted, its effects are read as the page reads
 //! them, and their results come back as messages. Here: the effects whose
-//! function stays (shared data, a value followed), and the 3D scenes.
+//! function stays (shared data, a value followed, the address, a collection
+//! watched), the records kept in the browser, and the 3D scenes.
 
 use facile_client::*;
 use serde_json::{json, Value as Json};
@@ -90,7 +91,7 @@ fn shared_data_and_followed_values_keep_their_function() {
     // What the page is asked: the key, the address, how long the data stays fresh.
     let effects = first["effects"].as_array().unwrap();
     assert_eq!(effects[0], json!({ "effect": "query", "url": "/api/tasks", "stale": 30.0, "key": "tasks", "cb": 0 }));
-    assert_eq!(effects[1], json!({ "effect": "watch", "key": "cart", "cb": 1 }));
+    assert_eq!(effects[1], json!({ "effect": "watch", "key": "cart", "storage": "local", "cb": 1 }));
 
     // The data comes, then changes: the same function is called each time.
     assert_eq!(shown(&callback(id, 0, json!({ "ok": [{ "title": "a" }] }))), "1 task(s), cart: ?");
@@ -233,4 +234,63 @@ fn a_scene_goes_to_the_page_as_data_and_what_happens_in_it_comes_back_as_message
     // A handler that is a message is given as it is; this component has no case for it.
     let key = event(id, 3, r#"{"type": "down", "key": "ArrowUp"}"#, 2);
     assert!(key["error"].as_str().is_some_and(|e| e.contains(":key")), "{key}");
+}
+
+const SCREENS: &str = r#"
+type Message = Moved(where) | Go | Listed(result) | Saved(result) | Found(note) | Draft(saved)
+
+fn init(props) = with_effects({path: "?" count: 0 said: ""} [
+  location(Moved)
+  browser.watch("notes" Listed {where: {done: false} order_by: [:id :desc] limit: 10})
+  watch("draft" Draft {storage: :session})
+])
+
+fn update(state message) = match message
+  Moved(where) -> {..state path: "{where.path} {unwrap_or(get(where.query "tab") "-")}"}
+  Go -> with_effects(state [navigate("/b?tab=2" {reload: false}) browser.save("notes" {text: "x"} Saved) browser.find("notes" 1 Found) browser.delete("notes" 1)])
+  Listed(Ok(notes)) -> {..state count: notes.size}
+  Listed(Err(e)) -> {..state said: e}
+  Saved(Ok(note)) -> {..state said: "saved {note.id}"}
+  Saved(Err(e)) -> {..state said: e}
+  Found(Some(note)) -> {..state said: note.text}
+  Found(None) -> {..state said: "none"}
+  Draft(_) -> state
+end
+
+fn view(state) = p({on_click: Go} "{state.path}, {state.count}, {state.said}")
+
+component = {name: "screens" init update view}
+"#;
+
+#[test]
+fn the_address_and_the_records_of_the_browser_come_back_as_messages() {
+    load("screens", SCREENS);
+    let first = mount("screens", "{}");
+    let id = first["id"].as_u64().unwrap();
+    let effects = first["effects"].as_array().unwrap();
+    assert_eq!(effects[0], json!({ "effect": "location", "cb": 0 }));
+    assert_eq!(
+        effects[1],
+        json!({ "effect": "browser_watch", "collection": "notes", "where": { "done": false }, "order_by": "id", "desc": true, "limit": 10, "cb": 1 })
+    );
+    assert_eq!(effects[2], json!({ "effect": "watch", "key": "draft", "storage": "session", "cb": 2 }));
+    // The address comes as it is, each time it changes: the function stays.
+    let at = |path: &str, tab: Json| json!({ "value": { "path": path, "query": tab, "hash": "", "url": path } });
+    assert_eq!(shown(&callback(id, 0, at("/a", json!({})))), "/a -, 0, ");
+    assert_eq!(shown(&callback(id, 0, at("/b", json!({ "tab": "2" })))), "/b 2, 0, ");
+    // So do the records of a collection watched.
+    assert_eq!(shown(&callback(id, 1, json!({ "ok": [{ "id": 1 }, { "id": 2 }] }))), "/b 2, 2, ");
+    assert_eq!(shown(&callback(id, 1, json!({ "ok": [] }))), "/b 2, 0, ");
+    // The other effects of the browser: their functions are called once.
+    let go = event(id, first["vdom"]["e"]["click"].as_u64().unwrap(), "", 0);
+    let asked = go["effects"].as_array().unwrap();
+    assert_eq!(asked[0], json!({ "effect": "navigate", "url": "/b?tab=2", "reload": false, "replace": false }));
+    assert_eq!(asked[1], json!({ "effect": "browser_save", "collection": "notes", "record": { "text": "x" }, "cb": 3 }));
+    assert_eq!(asked[2], json!({ "effect": "browser_find", "collection": "notes", "id": 1, "cb": 4 }));
+    // Without a function, nothing is told back.
+    assert_eq!(asked[3], json!({ "effect": "browser_delete", "collection": "notes", "id": 1 }));
+    assert_eq!(shown(&callback(id, 3, json!({ "ok": { "id": 7, "text": "x" } }))), "/b 2, 0, saved 7");
+    assert_eq!(callback(id, 3, json!({ "ok": {} }))["error"], "no such callback");
+    assert_eq!(shown(&callback(id, 4, json!({ "some": { "id": 1, "text": "first" } }))), "/b 2, 0, first");
+    assert_eq!(shown(&callback(id, 1, json!({ "err": "no IndexedDB" }))), "/b 2, 0, no IndexedDB");
 }
