@@ -166,6 +166,23 @@ out.orbit = { size: [before.width, before.height], before: before.red, after: af
 out.image_asked = orbit.asked.includes("/static/green.png");
 out.orbit_refused = await orbit.evaluate(() => window.refused);
 
+// ----- a browser without WebGL 2: the canvas stays empty, the island lives --------
+const plain = await browser.newContext({ viewport: { width: 900, height: 700 } });
+await plain.addInitScript(() => {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    return kind === "webgl2" ? null : real.call(this, kind, ...rest);
+  };
+});
+const without = await plain.newPage();
+const said = [];
+without.on("console", (m) => { if (m.type() === "error") said.push(m.text()); });
+await without.goto(base + "/fall");
+await without.waitForSelector("canvas[data-scene3d=failed]", { timeout: 30000 });
+await without.click(".fall .pause");
+await without.click(".fall .push");
+out.without_webgl = { said: said.join(" "), frames: await number(without, ".fall .frames"), live: await without.getAttribute("facile-island", "data-live") };
+
 // ----- a page without a scene does not load the 3D module ------------------------
 const cart = await open("/cart");
 await cart.waitForSelector("facile-island[data-component=badge][data-live]", { state: "attached", timeout: 15000 });
@@ -200,6 +217,7 @@ const ok =
   Math.abs(out.orbit.after.x - out.orbit.before.x) > 15 &&
   // The image of the sign was fetched and covers it.
   out.image_asked && out.orbit.image > 200 &&
+  out.without_webgl.said.includes("WebGL 2 is not available") && out.without_webgl.frames === 0 && out.without_webgl.live === "" &&
   !out.without_scene.some((p) => p.startsWith("/_facile/scene")) && out.without_scene.includes("/_facile/facile.wasm") &&
   out.errors.length === 0;
 if (!ok) process.exit(1);

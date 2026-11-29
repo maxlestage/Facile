@@ -232,6 +232,16 @@ fn cameras_lights_and_colors() {
     // A mesh without a name is known by its place.
     assert!(world.position("#0").is_some());
 
+    // Without `lights`, a soft light and a sun; with an empty list, the dark.
+    let mut lit = World::new();
+    lit.apply(&json!({ "meshes": [{ "geometry": { "type": "box" } }] }));
+    let frame = lit.scene().frame(lit.eye(), 1.0);
+    assert_eq!(frame.lights.directional.len(), 1);
+    assert!(frame.lights.ambient.r > 0.1, "{:?}", frame.lights.ambient);
+    lit.apply(&json!({ "lights": [], "meshes": [{ "geometry": { "type": "box" } }] }));
+    let frame = lit.scene().frame(lit.eye(), 1.0);
+    assert_eq!((frame.lights.directional.len(), frame.lights.ambient), (0, Color::BLACK));
+
     assert_eq!(color(Some(&json!("#e52")), Color::BLACK), Color::hex(0xee5522));
     assert_eq!(color(Some(&json!(0x44aa88)), Color::BLACK), Color::hex(0x44aa88));
     assert_eq!(color(Some(&json!("tomato")), Color::WHITE), Color::WHITE);

@@ -320,7 +320,7 @@ impl World {
             _ => Report::Nothing,
         };
         self.apply_camera(description.get("camera").unwrap_or(&Json::Null));
-        self.apply_lights(description.get("lights").unwrap_or(&Json::Null));
+        self.apply_lights(description.get("lights").filter(|l| !l.is_null()).unwrap_or(&Json::Bool(false)));
         self.apply_meshes(description.get("meshes").and_then(Json::as_array).map(Vec::as_slice).unwrap_or(&[]));
     }
 
@@ -369,7 +369,15 @@ impl World {
         for id in self.lights.drain(..) {
             self.scene.remove(id);
         }
-        for l in spec.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        // Without `lights`, a scene is lit all the same: a soft light from
+        // everywhere and a sun. `lights: []` is the dark.
+        let default =
+            [json!({ "type": "ambient", "intensity": 0.6 }), json!({ "type": "directional", "position": [3, 6, 4], "intensity": 2.5 })];
+        let lights: &[Json] = match spec {
+            Json::Array(l) => l,
+            _ => &default,
+        };
+        for l in lights {
             let c = color(l.get("color"), Color::WHITE);
             let target = vector(l.get("target"), Vector3::ZERO);
             let light = match word(l, "type", "directional") {

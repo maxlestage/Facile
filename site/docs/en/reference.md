@@ -161,7 +161,20 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `ws_open(url to_message)` | Opens the island's WebSocket (`"/chat/ada"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first. |
 | `ws_send(message)` | Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens. |
 | `ws_close()` | Closes the island's socket, for good: it is not opened again. |
+| `query(key url to_message options)` | Shared data, kept in the page under a key: every island that asks for `"tasks"` shows the same data, fetched once. `to_message(Ok(value))` comes at once when the page already has the data, then again each time it changes (fetched again, `mutate`, `invalidate`, `set_query`); `to_message(Err(message))` when the request fails. Data already there is fetched again behind, unless it is younger than `{stale: seconds}`. |
+| `mutate(method url body to_message options)` | Sends a change as JSON, like `send_json`; once it succeeded, the queries whose key starts with one of `{invalidates: ["tasks"]}` are fetched again, and every island that shows them gets the fresh data. |
+| `invalidate(keys)` | Fetches again the queries whose key starts with this key (or one of a list): `invalidate("tasks")` reloads `"tasks"`, `"tasks/7"`... |
+| `set_query(key value)` | Replaces the data of a query at once, in every island that shows it, without a request: an optimistic update, before `mutate`. |
+| `drop_query(key)` | The island stops showing the data of a key: it is no longer told when it changes, and the key is not fetched again for it. For an island that goes from one key to another (a page of a list, a filter): `[drop_query("tasks?page=1") query("tasks?page=2" url Loaded)]`. |
+| `watch(key to_message)` | Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge). |
+| `push3d(id impulse)` | Gives a push to a body of the island's `scene3d`: `push3d("ball" [0 5 0])` (an impulse, in N·s: a mass of 1 kg leaves at 5 m/s). |
 | `evaluate(code)` | Runs a Rythme program apart: `{ok output errors}`. It stops after a few million calls. |
+
+## Islands: 3D
+
+| Function | Effect |
+|---|---|
+| `scene3d(scene)` | 3D in the view of an island: a `<canvas>` drawn with WebGL 2. `{camera: {position look_at fov} lights: [{type: :directional position intensity shadow}] meshes: [{id geometry: {type: :box size} material: {color roughness metalness} position rotation scale body: {mass restitution friction velocity force}}] background gravity controls: :orbit paused}`. Meshes with a `body` fall, collide and are pushed (`push3d`). `on_frame: F` gives `F({time dt bodies})` before each repaint (or every `every` milliseconds), with the places of the bodies named by `report`; `on_pointer`, `on_key` and `on_collision` give what happens on the canvas. `class`, `id`, `style` and `label` go to the canvas. |
 
 ## Models and queries
 

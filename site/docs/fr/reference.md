@@ -161,7 +161,20 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `ws_open(url to_message)` | Ouvre le WebSocket de l'îlot (`"/chat/ada"`, ou une adresse `wss://` entière). Chaque événement arrive à `update` comme `to_message({type text code reason})`, où `type` vaut `:open`, `:message` ou `:close`. Une connexion qui tombe est rouverte, en attendant plus longtemps à chaque fois (1 s, 2 s, 4 s... jusqu'à 30 s). Un îlot a un socket : en ouvrir un autre ferme le premier. |
 | `ws_send(message)` | Envoie un message sur le socket de l'îlot : un texte tel quel, toute autre valeur en JSON. Ce qui est envoyé avant l'ouverture du socket part à son ouverture. |
 | `ws_close()` | Ferme le socket de l'îlot, pour de bon : il n'est pas rouvert. |
+| `query(key url to_message options)` | Des données partagées, gardées dans la page sous une clé : tous les îlots qui demandent `"tasks"` montrent les mêmes données, cherchées une seule fois. `to_message(Ok(valeur))` arrive tout de suite quand la page a déjà les données, puis à chaque fois qu'elles changent (cherchées à nouveau, `mutate`, `invalidate`, `set_query`) ; `to_message(Err(message))` quand la requête échoue. Des données déjà là sont cherchées à nouveau derrière, sauf si elles ont moins de `{stale: secondes}`. |
+| `mutate(method url body to_message options)` | Envoie un changement en JSON, comme `send_json` ; une fois réussi, les requêtes dont la clé commence par l'une de `{invalidates: ["tasks"]}` sont cherchées à nouveau, et tous les îlots qui les montrent reçoivent les données fraîches. |
+| `invalidate(keys)` | Cherche à nouveau les requêtes dont la clé commence par cette clé (ou l'une d'une liste) : `invalidate("tasks")` recharge `"tasks"`, `"tasks/7"`... |
+| `set_query(key value)` | Remplace tout de suite les données d'une requête, dans tous les îlots qui les montrent, sans requête : une mise à jour optimiste, avant `mutate`. |
+| `drop_query(key)` | L'îlot cesse de montrer les données d'une clé : il n'est plus prévenu quand elles changent, et la clé n'est plus cherchée à nouveau pour lui. Pour un îlot qui passe d'une clé à une autre (une page d'une liste, un filtre) : `[drop_query("tasks?page=1") query("tasks?page=2" url Loaded)]`. |
+| `watch(key to_message)` | Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur). |
+| `push3d(id impulse)` | Donne une poussée à un corps du `scene3d` de l'îlot : `push3d("ball" [0 5 0])` (une impulsion, en N·s : une masse de 1 kg part à 5 m/s). |
 | `evaluate(code)` | Exécute un programme Rythme à part : `{ok output errors}`. Il s'arrête après quelques millions d'appels. |
+
+## Îlots : 3D
+
+| Fonction | Effet |
+|---|---|
+| `scene3d(scene)` | De la 3D dans la vue d'un îlot : un `<canvas>` dessiné avec WebGL 2. `{camera: {position look_at fov} lights: [{type: :directional position intensity shadow}] meshes: [{id geometry: {type: :box size} material: {color roughness metalness} position rotation scale body: {mass restitution friction velocity force}}] background gravity controls: :orbit paused}`. Les maillages qui ont un `body` tombent, se heurtent et se poussent (`push3d`). `on_frame: F` donne `F({time dt bodies})` avant chaque image (ou toutes les `every` millisecondes), avec la place des corps nommés par `report` ; `on_pointer`, `on_key` et `on_collision` donnent ce qui se passe sur le canvas. `class`, `id`, `style` et `label` vont au canvas. |
 
 ## Modèles et requêtes
 

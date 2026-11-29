@@ -75,7 +75,9 @@ jobs:
           FACILE_TEST_NUAGE: http://127.0.0.1:18431
           FACILE_TEST_NUAGE_ADMIN: facile-admin-0123456789abcdef0123456789abcdef
       - name: The WebAssembly of the browser builds
-        run: cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm
+        run: |
+          cargo build -p facile-client --target wasm32-unknown-unknown --profile wasm
+          cargo build -p facile-scene --target wasm32-unknown-unknown --profile wasm-scene
       - name: The site and the examples pass the checker
         run: |
           cargo build --release -p facile

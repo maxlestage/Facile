@@ -54,6 +54,9 @@ test "the list asks for shared data, and a change says which data it makes stale
   loaded = tasks.component.update(sent.state tasks.Loaded(Ok([{id: 1 title: "Milk"}])))
   assert_eq(loaded.loads 1)
   assert_eq(tasks.component.update(loaded tasks.Refresh).effects[0].keys ["tasks"])
+  stopped = tasks.component.update(loaded tasks.Stop).effects[0]
+  assert_eq(stopped.effect :drop_query)
+  assert_eq(stopped.key "tasks")
 end
 
 test "the cart follows the value it saves"

@@ -89,8 +89,133 @@ end
 | `ws_open(url F)` | ouvre le WebSocket de l'îlot ; puis `F({type text code reason})` à chaque événement |
 | `ws_send(message)` | envoie un message sur ce socket : un texte tel quel, toute autre valeur en JSON |
 | `ws_close()` | le ferme pour de bon |
+| `query(cle url F options)` | des données partagées par les îlots de la page, sous une clé : `F(Ok(valeur))` tout de suite quand la page les a, puis à chaque fois qu'elles changent (voir [Partager des données](#partager-des-donnees-entre-les-ilots)) |
+| `mutate(:post url corps F options)` | envoie un changement comme `send_json`, puis cherche à nouveau les requêtes nommées par `{invalidates: [...]}` |
+| `invalidate(cles)` | cherche à nouveau les requêtes dont la clé commence par une clé (ou l'une d'une liste) |
+| `set_query(cle valeur)` | remplace tout de suite les données d'une requête, dans tous les îlots qui les montrent |
+| `drop_query(cle)` | l'îlot cesse de montrer les données d'une clé |
+| `watch(cle F)` | suit une valeur gardée par `save` : `F(Some(valeur))` ou `F(None)` maintenant, puis à chaque enregistrement (voir [Un état gardé dans le navigateur](#un-etat-garde-dans-le-navigateur)) |
+| `push3d(id impulsion)` | pousse un corps de la scène 3D de l'îlot (voir [La 3D dans un îlot](/docs/3d)) |
 
 Sur le serveur, au premier rendu, les effets sont ignorés : seul l'état compte.
+
+Une liste d'un seul effet qui prend un seul argument demande une virgule avant elle : `with_effects(etat, [navigate("/fini")])`. Sans la virgule, Rythme lit `etat [x]` comme l'élément `x` de `etat` ; `facile check` le signale (`with_effects` prend 2 arguments).
+
+## Partager des données entre les îlots
+
+Chaque îlot a son état. Quand deux îlots montrent les mêmes données (une liste et le nombre de ses lignes, un panier et son compteur), `query` leur en donne un seul exemplaire, gardé dans la page sous une **clé** : une seule requête pour tous les îlots qui demandent cette clé, et la même valeur partout.
+
+```rythme
+# client/taches.ry
+type Message = Chargees(resultat) | Saisie(texte) | Ajouter | Ajoutee(resultat)
+
+fn init(props) = with_effects({taches: [] saisie: "" erreur: ""} [query("taches" "/api/taches" Chargees)])
+
+fn update(etat message) = match message
+  Chargees(Ok(taches)) -> {..etat taches: taches erreur: ""}
+  Chargees(Err(e)) -> {..etat erreur: e}
+  Saisie(texte) -> {..etat saisie: texte}
+  Ajouter -> with_effects({..etat saisie: ""} [mutate(:post "/api/taches" {titre: etat.saisie} Ajoutee {invalidates: ["taches"]})])
+  Ajoutee(Ok(_)) -> etat
+  Ajoutee(Err(e)) -> {..etat erreur: e}
+end
+
+fn view(etat) = section([
+  form({on_submit: Ajouter} [
+    h("input" {name: "titre" value: etat.saisie on_input: Saisie})
+    button("Ajouter")
+  ])
+  p({class: "erreur"} etat.erreur)
+  ul(etat.taches.map(fn(tache) = li(tache.titre)))
+])
+
+component = {name: "taches" init update view}
+```
+
+```rythme
+# client/compte.ry : les mêmes données, sous la même clé, dans un autre îlot.
+type Message = Chargees(resultat)
+
+fn init(props) = with_effects({compte: "…"} [query("taches" "/api/taches" Chargees {stale: 30})])
+
+fn update(etat message) = match message
+  Chargees(Ok(taches)) -> {compte: "{taches.size}"}
+  Chargees(Err(_)) -> {compte: "?"}
+end
+
+fn view(etat) = span({class: "badge"} etat.compte)
+
+component = {name: "compte" init update view}
+```
+
+Les deux îlots sont dans la page ; le navigateur envoie **un seul** `GET /api/taches`, et tous deux reçoivent `Chargees(Ok(taches))`. Quand le formulaire ajoute une tâche, `mutate` l'envoie ; une fois que le serveur l'a acceptée, les requêtes dont la clé commence par `"taches"` sont cherchées à nouveau, et les deux îlots reçoivent la nouvelle liste. Rien à faire passer d'un îlot à l'autre.
+
+- **La fonction reste.** `Chargees` est appelée à chaque fois que les données de la clé changent : la première réponse, une nouvelle réponse après un changement, `set_query`. Une requête qui échoue donne `Chargees(Err(message))` à tous les îlots qui montrent la clé ; les données déjà là sont gardées.
+- **Le cache d'abord.** Un îlot qui demande une clé que la page a déjà (il s'est réveillé plus tard, ou un autre îlot a demandé avant lui) reçoit les données tout de suite, puis la page les cherche à nouveau derrière et prévient tout le monde. Avec `{stale: 30}`, des données de moins de 30 secondes suffisent : pas de requête.
+- **Les clés s'écrivent comme des chemins** : `"taches"`, `"taches/7"`, `"utilisateurs/7/articles"`. `invalidate("taches")` et `{invalidates: ["taches"]}` touchent toutes les clés qui commencent par `"taches"` : un préfixe nomme une famille. Seules les requêtes qu'un îlot montre encore sont cherchées à nouveau ; les autres le seront la prochaine fois qu'on les demandera.
+- **L'adresse va avec la clé** : une clé, une adresse. Deux listes filtrées autrement sont deux clés (`"taches?fait=true"`).
+- **Un îlot montre une clé jusqu'à ce qu'il dise le contraire.** Un îlot qui passe d'une clé à une autre (les pages d'une liste, un filtre) lâche la première, pour ne plus être prévenu à son sujet, ni la faire chercher à nouveau : `[drop_query("taches?page=1") query("taches?page=2" "/api/taches?page=2" Chargees)]`.
+
+| Effet | Pour |
+|---|---|
+| `query(cle url F)` | montrer des données partagées ; `{stale: secondes}` en quatrième argument les garde ce temps-là sans redemander |
+| `mutate(methode url corps F {invalidates: [cles]})` | envoyer un changement (`:post`, `:put`, `:patch`, `:delete`) ; `F(Ok(reponse))` ou `F(Err(message))`, puis les requêtes périmées sont cherchées à nouveau. Un changement qui échoue ne périme rien |
+| `invalidate(cles)` | chercher à nouveau maintenant : un bouton « Actualiser », un message d'un [socket](#vivre-sur-un-socket) qui dit que les données ont changé |
+| `set_query(cle valeur)` | mettre des données en place tout de suite partout, avant la réponse du serveur : une mise à jour optimiste, suivie du `mutate` qui la rend vraie |
+| `drop_query(cle)` | cesser de montrer une clé : cet îlot n'est plus prévenu quand ses données changent |
+
+```rythme
+  Actualiser -> with_effects(etat, [invalidate("taches")])
+  Ajouter -> with_effects({..etat saisie: ""} [
+    set_query("taches" etat.taches + [{id: 0 titre: etat.saisie}])
+    mutate(:post "/api/taches" {titre: etat.saisie} Ajoutee {invalidates: ["taches"]})
+  ])
+```
+
+Les données vivent dans la page : elles partent quand le visiteur la quitte. `fetch_json` et `send_json` restent ce qu'ils étaient, pour des données qu'un seul îlot lit.
+
+## Un état gardé dans le navigateur
+
+`save(cle valeur)` garde une valeur dans le navigateur (`localStorage`, en JSON) ; `load(cle F)` la lit une fois. `watch(cle F)` la **suit** : `F(Some(valeur))` ou `F(None)` maintenant, puis à chaque fois qu'un îlot de la page enregistre cette clé, et à chaque fois qu'un autre onglet du même site le fait. Un panier, un thème, un brouillon : un état partagé par plusieurs îlots, qui survit à la page.
+
+```rythme
+# client/panier.ry : le bouton d'une page produit.
+type Message = Panier(garde) | Ajouter
+
+fn init(props) = with_effects({articles: [] produit: props.produit} [watch("panier" Panier)])
+
+fn update(etat message) = match message
+  Panier(Some(articles)) -> {..etat articles: articles}
+  Panier(None) -> {..etat articles: []}
+  Ajouter -> with_effects(etat [save("panier" etat.articles + [etat.produit])])
+end
+
+fn view(etat) = button({on_click: Ajouter} "Ajouter au panier")
+
+component = {name: "panier" init update view}
+```
+
+```rythme
+# client/compteur_panier.ry : le nombre d'articles du panier, dans le menu.
+type Message = Panier(garde)
+
+fn init(props) = with_effects({compte: 0} [watch("panier" Panier)])
+
+fn update(etat message) = match message
+  Panier(Some(articles)) -> {compte: articles.size}
+  Panier(None) -> {compte: 0}
+end
+
+fn view(etat) = span({class: "badge"} "{etat.compte}")
+
+component = {name: "compteur_panier" init update view}
+```
+
+L'îlot qui enregistre ne change pas son propre état : `save` écrit, et `watch` prévient tous les îlots qui suivent la clé, celui-ci compris. La valeur reste dans le navigateur : le serveur ne la voit jamais, sauf si un îlot la lui envoie (`send_json`, `mutate`). Sur le serveur, au premier rendu, le panier est ce que dit `init` (vide ici) : une valeur gardée dans le navigateur n'est connue que là.
+
+## La 3D
+
+La vue d'un îlot peut contenir un `scene3d({camera lights meshes})` : une scène 3D décrite comme des données, dessinée dans un `<canvas>` avec WebGL 2, avec de la physique pour les maillages qui ont une masse. Elle a sa page : [La 3D dans un îlot](/docs/3d).
 
 ## Vivre sur un socket
 
@@ -135,4 +260,4 @@ Le côté serveur (`on_ws`, les salons, qui peut se connecter) est sur la page [
 
 Un composant s'exécute dans le même Rythme que le serveur : les mêmes fonctions de la bibliothèque, les vues, les effets, et `evaluate(code)` (qui lance un programme Rythme à part : c'est ainsi que fonctionne l'essai de la page d'accueil). Ce qui n'a de sens que sur le serveur (`db`, les routes) n'y est pas : `facile check` le signale avant de lancer quoi que ce soit.
 
-Un composant tient en un fichier. Le module WebAssembly pèse environ 1 Mo compressé : c'est l'interpréteur complet de Rythme, avec ses messages d'erreur en six langues, chargé une fois et gardé en cache.
+Un composant tient en un fichier. Le module WebAssembly pèse environ 1 Mo compressé : c'est l'interpréteur complet de Rythme, avec ses messages d'erreur en six langues, chargé une fois et gardé en cache. La 3D de `scene3d` est un second module (environ 0,7 Mo compressé), chargé seulement par les pages qui ont une scène.

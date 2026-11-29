@@ -49,7 +49,8 @@ chaque requête.
 | ♻️ **Le cache de la pureté** | Rythme est purement fonctionnel : une réponse qui ne lit que son chemin est gardée et redonnée en ~70 ns de CPU, sans rien configurer. Facile observe ce que lit le handler (en-têtes, base, horloge, fichiers) et ne garde que ce qui est sûr. |
 | 🧅 **Middlewares** | En Rythme (`fn(req next)`), ou natifs en Rust avec `mw` : WAF, robots, en-têtes de sécurité et CSP, CSRF, CORS, limite de débit, Basic/Bearer, clés d'idempotence, gzip, identifiants, journaux. Pour toute l'application, un groupe (`mount`) ou une seule route. |
 | 🗄️ **Un ORM qui gère tout** | Modèles, requêtes composables, validation, relations (`include`), agrégats, pagination, transactions (points de sauvegarde), SQL à la main, migrations automatiques et versionnées, données de départ, stockage clé-valeur (`kv`), API REST en une ligne. En mémoire (gardée dans un fichier si vous voulez), SQLite, PostgreSQL, MySQL/MariaDB, Redis, MongoDB ou Nuage DB (un dossier en développement, un serveur en production) : la base est une URL. |
-| 🏝️ **Front en WebAssembly** | Les composants s'écrivent en Rythme (`init`, `update`, `view`, effets) et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; seule la partie qui change est réécrite. |
+| 🏝️ **Front en WebAssembly** | Les composants s'écrivent en Rythme (`init`, `update`, `view`, effets) et tournent dans le navigateur. Le serveur envoie leur première vue en HTML ; seule la partie qui change est réécrite. Les îlots partagent leurs données (`query`, `mutate` : une requête et une valeur pour tous les îlots qui demandent la même clé) et un état gardé dans le navigateur (`save`, `watch`). |
+| 🧊 **De la 3D, avec de la physique** | `scene3d({camera lights meshes})` dans la vue d'un îlot : une scène décrite comme des données, dessinée avec WebGL 2 (lumières, ombres, textures) et animée par une physique des corps rigides (masses, gravité, forces, collisions), avec les moteurs d'[Active](https://github.com/maxlestage/Active). Son module n'est chargé que par les pages qui ont une scène. |
 | 🔌 **WebSocket** | `on_ws(app "/chat/:nom" chat)` : le handler reçoit chaque événement d'un socket et renvoie ce qu'il faut faire (`ws.send`, `ws.join`, `ws.broadcast`, `ws.close`). Les salons sont partagés entre les workers, une route ordinaire leur parle avec `ws.publish`, et un îlot vit sur un socket avec `ws_open`. La poignée de main passe par le bouclier, et seules vos propres pages peuvent se connecter. |
 | 🔎 **Pages et SEO** | `page({...})` écrit tout le `<head>` : titre, description, canonique, Open Graph, Twitter, JSON-LD, hreflang. `markdown()` rend la documentation, avec le code Rythme coloré. |
 | 📈 **Exploitation** | `health()`, `metrics()` (Prometheus) et `api_docs()` (OpenAPI 3.1 et Swagger UI, à partir de vos routes et de vos modèles) tiennent chacun en une ligne ; `pwa()` rend l'application installable et utilisable hors ligne ; les pages ont un thème intégré, des transitions et le préchargement, sous une Content-Security-Policy qui autorise exactement ce qu'elles écrivent. |
@@ -80,7 +81,7 @@ cd mon-app && facile dev
 | `facile nuage create` | crée la base de l'application sur un serveur Nuage DB |
 | `facile reference` | toutes les fonctions de Facile, en Markdown |
 
-La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [WebSocket](site/docs/fr/websocket.md), [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [la commande](site/docs/fr/cli.md), [générateurs](site/docs/fr/generators.md), [tests](site/docs/fr/testing.md), [référence](site/docs/fr/reference.md).
+La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le site, servi par Facile lui-même, aussi exporté sur [GitHub Pages](https://maxlestage.github.io/Facile/)) : [démarrer](site/docs/fr/start.md), [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [ORM](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md), [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [la 3D dans un îlot](site/docs/fr/3d.md), [WebSocket](site/docs/fr/websocket.md), [authentification](site/docs/fr/authentication.md), [panneau d'administration](site/docs/fr/admin.md), [sécurité](site/docs/fr/security.md), [exploitation](site/docs/fr/operations.md), [déploiement](site/docs/fr/deploy.md), [la commande](site/docs/fr/cli.md), [générateurs](site/docs/fr/generators.md), [tests](site/docs/fr/testing.md), [référence](site/docs/fr/reference.md).
 
 ## Performances
 
@@ -106,14 +107,16 @@ Contre actix-web et axum, l'écart est net : de +3 à +26 % face à actix-web, d
 |---|---|
 | [`crates/facile`](crates/facile) | le serveur et la commande `facile` : le moteur ([`server`](crates/facile/src/server/mod.rs), avec [WebSocket](crates/facile/src/server/ws.rs)), le runtime qui exécute les applications Rythme, les fonctions ajoutées à Rythme ([`host`](crates/facile/src/host)), les middlewares natifs, l'ORM ([`orm`](crates/facile/src/orm)) |
 | [`crates/facile-client`](crates/facile-client) | le côté navigateur : l'interpréteur Rythme et le runtime des composants, compilés en WebAssembly ([`facile.js`](crates/facile/assets/facile.js) applique les vues au DOM) |
-| [`crates/facile-core`](crates/facile-core) | ce que les deux partagent : vues, JSON, Markdown, composants, effets |
-| [`site`](site) | le site de Facile, écrit en Rythme : animations 3D en WebGL écrites à la main, documentation en Markdown |
+| [`crates/facile-core`](crates/facile-core) | ce que les deux partagent : vues, JSON, Markdown, composants, effets, la description d'une scène 3D |
+| [`crates/facile-scene`](crates/facile-scene) | la 3D des îlots : une scène et sa physique (celles d'[Active](https://github.com/maxlestage/Active)) gardées au pas d'une description, compilées dans un module WebAssembly à part, chargé seulement par les pages qui ont un `scene3d` |
+| [`site`](site) | le site de Facile, écrit en Rythme : animations 3D en WebGL écrites à la main, un `scene3d` avec de la physique, documentation en Markdown |
 | [`examples/taches`](examples/taches) | une liste de tâches : ORM, API REST, deux îlots |
 | [`bench`](bench) | le banc d'essai, les routes de celui de Vitesse écrites en Rythme |
 
 Chaque worker charge sa propre copie de l'application (les valeurs de Rythme appartiennent au
 thread qui les a créées) : aucune requête n'attend un autre thread. Le WebAssembly est construit
-par [`scripts/build-wasm.sh`](scripts/build-wasm.sh) et embarqué dans le binaire.
+par [`scripts/build-wasm.sh`](scripts/build-wasm.sh) et embarqué dans le binaire (le module 3D
+demande `wasm-bindgen-cli` à la version de `Cargo.lock` : `cargo install wasm-bindgen-cli --version 0.2.130 --locked`).
 
 ## Développer Facile
 
@@ -126,6 +129,8 @@ FACILE_TEST_NUAGE=http://localhost:8080 NUAGE_TOKEN=jeton-dev cargo test --test 
 scripts/build-wasm.sh                        # après un changement du côté navigateur
 node tests/browser/islands.cjs http://localhost:3300         # les îlots dans Chromium (Playwright)
 node tests/browser/chat.cjs http://localhost:3302            # deux pages qui discutent par un WebSocket (crates/facile/tests/apps/chat)
+node tests/browser/shared.cjs http://localhost:3303          # des îlots qui partagent leurs données (crates/facile/tests/apps/islands, tout juste lancée)
+node tests/browser/scene.cjs http://localhost:3303           # des scènes 3D : les pixels du canvas, un corps qui tombe (la même application)
 facile dev site                              # le site, http://localhost:3000
 ```
 

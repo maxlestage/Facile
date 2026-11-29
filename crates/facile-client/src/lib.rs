@@ -215,6 +215,14 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
             o.insert("invalidates".into(), to_json(field(e, "invalidates").unwrap_or(&Value::Unit)));
             o.insert("cb".into(), keep(field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
         }
+        "drop_query" => {
+            let key = field(e, "key").map(|m| m.display()).unwrap_or_default();
+            // The function of that key is forgotten: a late answer finds no one.
+            if let Some(old) = inst.followed.remove(&format!("query {key}")) {
+                inst.lasting.remove(&old);
+            }
+            o.insert("key".into(), Json::String(key));
+        }
         "invalidate" => {
             o.insert("keys".into(), to_json(field(e, "keys").unwrap_or(&Value::Unit)));
         }

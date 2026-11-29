@@ -58,7 +58,7 @@ fn shown(answer: &Json) -> String {
 }
 
 const TASKS: &str = r#"
-type Message = Loaded(result) | Kept(saved) | Again
+type Message = Loaded(result) | Kept(saved) | Again | Stop
 
 fn init(props) = with_effects({said: "waiting" kept: "?"} [
   query("tasks" "/api/tasks" Loaded {stale: 30})
@@ -71,9 +71,10 @@ fn update(state message) = match message
   Kept(Some(items)) -> {..state kept: "{items.size}"}
   Kept(None) -> {..state kept: "nothing"}
   Again -> with_effects(state [query("tasks" "/api/tasks?page=2" Loaded)])
+  Stop -> with_effects(state, [drop_query("tasks")])
 end
 
-fn view(state) = p({on_click: Again} "{state.said}, cart: {state.kept}")
+fn view(state) = p({on_click: Again on_dblclick: Stop} "{state.said}, cart: {state.kept}")
 
 component = {name: "tasks" init update view}
 "#;
@@ -105,6 +106,12 @@ fn shared_data_and_followed_values_keep_their_function() {
     assert_eq!(callback(id, 0, json!({ "ok": [] }))["error"], "no such callback");
     // The value followed still has its own.
     assert_eq!(shown(&callback(id, 1, json!({ "none": true }))), "0 task(s), cart: nothing");
+
+    // The island stops showing the key: its function is forgotten, an answer on its way finds no one.
+    let stop = event(id, again["vdom"]["e"]["dblclick"].as_u64().unwrap(), "", 0);
+    assert_eq!(stop["effects"][0], json!({ "effect": "drop_query", "key": "tasks" }));
+    assert_eq!(callback(id, 2, json!({ "ok": [] }))["error"], "no such callback");
+    assert_eq!(shown(&callback(id, 1, json!({ "some": [1] }))), "0 task(s), cart: 1");
 }
 
 const BUTTONS: &str = r#"

@@ -336,6 +336,8 @@ class Stage {
         requestAnimationFrame((t) => this.frame(t));
       })
       .catch((err) => {
+        // No WebGL 2, or a module that did not load: the canvas stays empty.
+        this.over = true;
         canvas.dataset.scene3d = "failed";
         console.error("Facile: scene3d:", err);
       });
@@ -408,7 +410,7 @@ class Stage {
   push(id, impulse) {
     const [x, y, z] = impulse.map(Number);
     if (this.scene) this.scene.push(id, x, y, z);
-    else this.pushes.push([id, x, y, z]);
+    else if (!this.over) this.pushes.push([id, x, y, z]);
   }
 
   // The canvas left the page: the module gives its memory and its WebGL context back.
@@ -612,6 +614,12 @@ class Island {
         const result = await request(effect.method, effect.url, effect.body);
         this.callback(effect.cb, result);
         if ("ok" in result) invalidate(effect.invalidates || []);
+        break;
+      }
+      case "drop_query": {
+        // This island no longer shows the key: it is not told, nor fetched for, any more.
+        const q = queries.get(effect.key);
+        if (q) for (const sub of [...q.subs]) if (sub.island === this) q.subs.delete(sub);
         break;
       }
       case "invalidate":

@@ -212,6 +212,11 @@ fn set_query(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(effect("set_query", vec![("key", Value::text(key)), ("value", a[1].clone())]))
 }
 
+fn drop_query(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let key = text_arg(a, 0, "drop_query", span)?;
+    Ok(effect("drop_query", vec![("key", Value::text(key))]))
+}
+
 fn watch(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let key = text_arg(a, 0, "watch", span)?;
     let to_msg = func_arg(a, 1, "watch", span)?;
@@ -292,6 +297,9 @@ pub static EFFECTS: &[Builtin] = &[
     host!("set_query", "set_query(key value)", 2, 2, set_query,
         "Replaces the data of a query at once, in every island that shows it, without a request: an optimistic update, before `mutate`.",
         "Remplace tout de suite les données d'une requête, dans tous les îlots qui les montrent, sans requête : une mise à jour optimiste, avant `mutate`."),
+    host!("drop_query", "drop_query(key)", 1, 1, drop_query,
+        "The island stops showing the data of a key: it is no longer told when it changes, and the key is not fetched again for it. For an island that goes from one key to another (a page of a list, a filter): `[drop_query(\"tasks?page=1\") query(\"tasks?page=2\" url Loaded)]`.",
+        "L'îlot cesse de montrer les données d'une clé : il n'est plus prévenu quand elles changent, et la clé n'est plus cherchée à nouveau pour lui. Pour un îlot qui passe d'une clé à une autre (une page d'une liste, un filtre) : `[drop_query(\"tasks?page=1\") query(\"tasks?page=2\" url Loaded)]`."),
     host!("watch", "watch(key to_message)", 2, 2, watch,
         "Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge).",
         "Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur)."),

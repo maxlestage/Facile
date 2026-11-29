@@ -1,7 +1,7 @@
 # The tasks, as shared data: every island that asks for "tasks" shows the
 # same list, fetched once. Adding one tells the page that "tasks" changed.
 
-type Message = Loaded(result) | Typed(text) | Add | Added(result) | Refresh | Guess
+type Message = Loaded(result) | Typed(text) | Add | Added(result) | Refresh | Guess | Stop
 
 fn init(props) = with_effects({tasks: [] draft: "" loads: 0 error: ""} [query("tasks" "/api/tasks" Loaded)])
 
@@ -14,6 +14,7 @@ fn update(state message) = match message
   Added(Err(e)) -> {..state error: e}
   Refresh -> with_effects(state, [invalidate("tasks")])
   Guess -> with_effects(state [set_query("tasks" state.tasks + [{id: 0 title: "(guessed)"}])])
+  Stop -> with_effects(state, [drop_query("tasks")])
 end
 
 fn view(state) = section({class: "tasks" "data-loads": state.loads} [
@@ -23,6 +24,7 @@ fn view(state) = section({class: "tasks" "data-loads": state.loads} [
   ])
   button({class: "refresh" on_click: Refresh} "Refresh")
   button({class: "guess" on_click: Guess} "Guess")
+  button({class: "stop" on_click: Stop} "Stop")
   p({class: "error"} state.error)
   ul(state.tasks.map(fn(task) = li(task.title)))
 ])

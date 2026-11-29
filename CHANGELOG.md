@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+Islands share their data, and draw in 3D, as Paquets' do with Active.
+
+- **Shared data**: `query(key url to_message options)` is an effect that
+  gives an island data kept in the page under a key. Every island that asks
+  for `"tasks"` shows the same data, fetched by one request:
+  `to_message(Ok(value))` comes at once when the page already has it, and
+  again each time it changes; `to_message(Err(message))` when the request
+  fails. Data already there is fetched again behind, unless it is younger
+  than `{stale: seconds}`. `mutate(method url body to_message {invalidates:
+  ["tasks"]})` sends a change like `send_json`; once it succeeded, the
+  queries whose key starts with one of those keys are fetched again and
+  every island that shows them gets the fresh data. `invalidate(keys)` does
+  that alone (a "Refresh" button), `set_query(key value)` puts data in
+  place at once everywhere (an optimistic update), and `drop_query(key)`
+  is for the island that goes from one key to another (the pages of a
+  list). `fetch_json` and `send_json` are what they were.
+- **A state kept in the browser, followed**: `watch(key to_message)` gives
+  `Some(value)` or `None` now, then again each time an island of the page,
+  or another tab, calls `save(key value)`: a cart and its badge, in two
+  islands.
+- **3D in an island**: `scene3d({camera lights meshes ...})` in a view is a
+  scene described as plain data: a camera (`position`, `look_at`, `fov`,
+  `:orthographic`), lights (`:ambient`, `:hemisphere`, `:directional`,
+  `:point`, `:spot`, with shadows), meshes (`:box`, `:sphere`, `:plane`,
+  `:cylinder`, `:cone`, `:torus`; a material with `color`, `roughness`,
+  `metalness`, `opacity`, an image as `map`; `position`, `rotation`,
+  `scale`). The server writes an empty `<canvas>`; the browser draws the
+  scene with WebGL 2 and, after each message, changes only what changed in
+  the description. A mesh with a `body` (`mass`, `restitution`, `friction`,
+  `velocity`, `force`, `:static`, `:kinematic`) falls, collides and is
+  pushed (`push3d(id impulse)`, an effect); `gravity` and `paused` are the
+  scene's. `on_frame: F` gives `{time dt bodies}` before each repaint (every
+  `every` milliseconds), with the place of the bodies named by `report`;
+  `on_collision`, `on_pointer` (with the mesh under the pointer) and
+  `on_key` give the rest; `controls: :orbit` lets the visitor turn around.
+  A mistake in a description is an error of the page that names the field.
+  The scene, the renderer and the physics are those of
+  [Active](https://github.com/maxlestage/Active), in a WebAssembly module of
+  its own (`crates/facile-scene`, about 0.7 MB compressed) that only the
+  pages with a scene load, under the Content-Security-Policy of
+  `mw.shield()` as it is; `pwa` keeps it for offline use when a component
+  draws a scene. The home page of the site has one.
+
 The command line, to do what Paquets' does: generators, tests written in
 Rythme, a doctor.
 

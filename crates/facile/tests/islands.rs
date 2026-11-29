@@ -267,7 +267,7 @@ fn the_tests_written_in_rythme_of_the_islands_pass_and_the_application_is_format
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("no problems found"), "{said}");
     // The names Facile adds hide nothing of Rythme (`update` is the components' own, known).
-    for name in ["query", "mutate", "invalidate", "set_query", "watch", "scene3d", "push3d"] {
+    for name in ["query", "mutate", "invalidate", "set_query", "drop_query", "watch", "scene3d", "push3d"] {
         assert!(!said.contains(&format!("`{name}` hides")), "{said}");
     }
 

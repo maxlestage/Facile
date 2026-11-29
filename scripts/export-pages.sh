@@ -1,7 +1,7 @@
 #!/bin/sh
 # Exports the site of Facile (site/) to static files, for GitHub Pages while no
-# server runs it: every page, the assets, the islands (facile.js, facile.wasm and
-# the components in Rythme), robots.txt, sitemap.xml and the manifest.
+# server runs it: every page, the assets, the islands (facile.js, facile.wasm, the
+# components in Rythme and the 3D module), robots.txt, sitemap.xml and the manifest.
 #
 #   scripts/export-pages.sh [OUT]        (by default dist/)
 #
@@ -38,6 +38,9 @@ extra="/_facile/facile.wasm /_facile/facile.css /_facile/icon.svg /robots.txt /s
 for f in "$ROOT"/site/client/*.ry; do
   extra="$extra /_facile/client/$(basename "$f")"
 done
+# The 3D module of the scene of the home page: its JavaScript, and the
+# WebAssembly it names (a name that changes with its content).
+extra="$extra /_facile/scene.js $(curl -fs "$host/_facile/scene.js" | sed -n 's/^export const wasmUrl = "\(.*\)";$/\1/p')"
 for f in $(cd "$ROOT/site/public" && find . -type f | sed 's|^\./||'); do
   extra="$extra /static/$f"
 done

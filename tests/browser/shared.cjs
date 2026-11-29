@@ -82,6 +82,17 @@ await home.waitForSelector(".later facile-island[data-live]", { state: "attached
 await home.waitForFunction(() => document.querySelector(".later .count").dataset.loads === "2", null, { timeout: 15000 });
 out.later = { more_gets: gets(home) - before, count: await text(home, ".later .count"), late_loads: await loads(home, ".late .count") };
 
+// An island that stops showing a key is no longer told: the others still are.
+await home.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+const told = await loads(home, ".tasks");
+await home.click(".tasks .stop");
+await home.click(".tasks .guess");
+await shows(home, "body > facile-island .count", `${n + 2}`);
+await home.click(".tasks .refresh");
+await shows(home, "body > facile-island .count", `${n + 1}`);
+await home.waitForTimeout(300);
+out.stopped = { more_gets: gets(home) - before, more_loads: (await loads(home, ".tasks")) - told, list: await titles(home) };
+
 // ----- a value kept in the browser, followed by every island and tab ----------------
 const cart = await open("/cart");
 await cart.waitForSelector("facile-island[data-component=basket][data-live]", { state: "attached", timeout: 15000 });
@@ -123,6 +134,7 @@ const ok =
   out.refreshed.gets === 3 && same(out.refreshed.list, [...had, "Ship it"]) &&
   out.late.more_gets === 0 && out.late.loads === 1 &&
   out.later.more_gets === 1 && out.later.count === `${n + 1}` && out.later.late_loads === 2 &&
+  out.stopped.more_gets === 2 && out.stopped.more_loads === 0 && same(out.stopped.list, [...had, "Ship it"]) &&
   same(out.cart.items, ["apple 1", "apple 2"]) && same(out.cart.followed, ["apple 1", "apple 2", "apple 3"]) && out.cart.emptied &&
   out.errors.length === 0;
 if (!ok) process.exit(1);
