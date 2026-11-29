@@ -24,6 +24,7 @@ sujets = [
   ["cli" "La commande facile" "The facile command"]
   ["generators" "Générateurs" "Generators"]
   ["testing" "Tests" "Testing"]
+  ["paquets" "Venir de Paquets" "Coming from Paquets"]
   ["reference" "Référence" "Reference"]
 ]
 

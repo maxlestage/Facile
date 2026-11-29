@@ -430,7 +430,7 @@ The whole documentation is in [`site/docs/en`](site/docs/en) (and on the site, s
 
 | | |
 |---|---|
-| Start | [getting started](site/docs/en/start.md) |
+| Start | [getting started](site/docs/en/start.md), [coming from Paquets](site/docs/en/paquets.md) |
 | The server | [routes](site/docs/en/routes.md), [requests and responses](site/docs/en/requests.md), [middlewares](site/docs/en/middlewares.md), [WebSocket](site/docs/en/websocket.md) |
 | Data | [ORM and databases](site/docs/en/orm.md), [Nuage DB](site/docs/en/nuage.md) |
 | Pages and the browser | [views and SEO](site/docs/en/views.md), [WebAssembly islands](site/docs/en/islands.md), [3D in an island](site/docs/en/3d.md) |

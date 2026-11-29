@@ -435,7 +435,7 @@ La documentation complète est dans [`site/docs/fr`](site/docs/fr) (et sur le si
 
 | | |
 |---|---|
-| Commencer | [démarrer](site/docs/fr/start.md) |
+| Commencer | [démarrer](site/docs/fr/start.md), [venir de Paquets](site/docs/fr/paquets.md) |
 | Le serveur | [routes](site/docs/fr/routes.md), [requêtes et réponses](site/docs/fr/requests.md), [middlewares](site/docs/fr/middlewares.md), [WebSocket](site/docs/fr/websocket.md) |
 | Les données | [ORM et bases de données](site/docs/fr/orm.md), [Nuage DB](site/docs/fr/nuage.md) |
 | Les pages et le navigateur | [vues et SEO](site/docs/fr/views.md), [îlots WebAssembly](site/docs/fr/islands.md), [la 3D dans un îlot](site/docs/fr/3d.md) |

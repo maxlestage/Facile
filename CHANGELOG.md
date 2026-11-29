@@ -252,6 +252,9 @@ starting, and the files of a new one.
   digits, `-` and `_`, starting with a letter (`My App` and `2fast` are
   refused, before anything is written).
 - `facile help` lists `facile reference`.
+- **A page for people who come from Paquets** (`/en/docs/paquets`): the
+  names of Paquets in Facile, then the differences that remain, one line
+  each.
 
 ## 0.2.0 — 2026-11-29
 
