@@ -48,6 +48,20 @@ Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {time
 
 Les règles de `field` : `required`, `unique`, `default`, `min` et `max` (valeur pour un nombre, longueur pour un texte), `email`, `one_of`, `index`. Un champ vide (`None`) vaut `None` à la lecture.
 
+**Plusieurs champs ensemble.** `unique` et `index` sur un champ ne parlent que de ce champ. Les options du modèle prennent des groupes de champs : deux lignes ne peuvent pas avoir les mêmes valeurs pour tous les champs d'un groupe `unique`, alors que chaque champ seul peut se répéter ; un groupe `index` est un seul index sur ses champs, pour les requêtes qui filtrent sur eux ensemble.
+
+```rythme
+adhesions = model("adhesions" {
+  membre: belongs_to("users")
+  equipe: belongs_to("equipes")
+  role: field(:text {default: "membre"})
+} {unique: [[:membre :equipe]] index: [[:equipe :role]]})
+```
+
+Une deuxième ligne avec le même membre et la même équipe reçoit `Err({status: 409 ... fields: {membre_id: "est déjà pris" equipe_id: "est déjà pris"}})`, sur chaque base (un index unique là où la base en a : SQLite, PostgreSQL, MySQL, Nuage DB, MongoDB ; tenu par Facile sur les autres). Un groupe est une liste de champs, nommés par eux-mêmes ou par leur relation (`:membre` pour `membre_id`) ; une ligne où l'un d'eux est vide n'est jamais prise. `db.update_where` ne change pas un champ d'un groupe `unique` : changez ces lignes une à une avec `db.update`.
+
+**Un autre nom de colonne.** `field(:text {column: "e_mail"})` garde le champ dans la colonne `e_mail` : pour une table qui existe déjà, ou un champ que vous renommez sans déplacer ses données. Les enregistrements, les requêtes, `resource` et le panneau d'administration emploient le nom du champ ; seuls `db.sql` et les migrations en SQL voient la colonne.
+
 **Les tables se créent seules** : au démarrage, `facile` crée les tables des modèles de `models(...)` et ajoute les colonnes qui leur manquent. Les noms de tables et de champs sont vérifiés (minuscules, chiffres, `_`) : ils ne peuvent pas servir d'injection SQL, et toutes les valeurs passent en paramètres.
 
 ## Requêtes
@@ -127,6 +141,35 @@ avec_taches = projets |> include(:taches) |> db.all      # chaque projet a la li
 ```
 
 `belongs_to("projets")` enregistre `projet_id` ; `has_many("taches" :projet)` lit les tâches dont `projet_id` est l'id du projet. `include` fait **une requête de plus**, pas une par ligne.
+
+### Les références restent vraies
+
+Un `belongs_to` est une clé étrangère que Facile tient lui-même, de la même façon sur chaque base : la ligne qu'il nomme doit exister, et la supprimer fait ce que dit `on_delete` aux lignes qui lui appartiennent.
+
+```rythme
+taches = model("taches" {
+  titre: :text
+  projet: belongs_to("projets")                              # :restrict, par défaut
+  liste: belongs_to("listes" {on_delete: :cascade})
+  responsable: belongs_to("users" {on_delete: :set_null})
+})
+```
+
+| `on_delete` | Supprimer la ligne désignée |
+|---|---|
+| `:restrict` (par défaut) | est refusé tant que des lignes lui appartiennent |
+| `:cascade` | supprime aussi les lignes qui lui appartiennent (et ce qui leur appartient, selon leurs propres règles) |
+| `:set_null` | les garde, avec une référence vide (pas avec `required: true` : dit quand le modèle est écrit) |
+| `:ignore` | ne vérifie rien, ni ici ni quand une ligne est écrite : la référence peut nommer une ligne qui n'existe pas |
+
+| Quand | Ce que vous recevez |
+|---|---|
+| une ligne est écrite avec une référence vers une ligne qui n'existe pas | `Err({status: 409 error: "..." fields: {projet_id: "ne renvoie à aucune ligne de `projets`"}})` de `db.insert`, `db.update`, `db.save`, `db.update_where` ; `409` de `resource` |
+| une ligne à laquelle d'autres appartiennent est supprimée (`:restrict`) | `Err({status: 409 error: "..."})` au lieu de `true` pour `db.delete`, au lieu du nombre pour `db.delete_where` ; `409` de `resource` ; rien n'est supprimé |
+
+La vérification et l'écriture, ou la suppression et ce qui part avec elle, se font dans une seule transaction (un point de sauvegarde dans la vôtre) : annulées ensemble. Les règles valent entre les modèles de l'application (ceux donnés à `models`, `resource` et `admin_panel`), et pour une référence dont la table a un modèle ; les lignes écrites avant, ou par `db.sql`, ne sont pas regardées.
+
+> Avant la version 0.2, un `belongs_to` ne vérifiait rien. Une application qui comptait là-dessus (des lignes qui renvoient à des lignes supprimées depuis, des parents supprimés avant leurs enfants) se charge toujours, et reçoit maintenant le `409` ci-dessus : donnez à ces références `{on_delete: :ignore}` pour garder l'ancien comportement, ou `:cascade` ou `:set_null` pour dire ce que fait une suppression.
 
 ## Écrire
 

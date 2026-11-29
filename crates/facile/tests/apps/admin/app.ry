@@ -25,7 +25,8 @@ tasks = model("admin_tasks" {
 # A table the panel does not manage, which a task may still refer to.
 places = model("admin_places" {name: :text})
 
-visits = model("admin_visits" {note: :text place: belongs_to("admin_places")})
+# The place is not checked: the panel is given ids of places it does not manage.
+visits = model("admin_visits" {note: :text place: belongs_to("admin_places" {on_delete: :ignore})})
 
 # What the tests need besides the panel: rows made and read by code.
 fn seed(req) = db.insert(tasks {title: req.query.title api_token: "tk-secret-{req.query.title}"})

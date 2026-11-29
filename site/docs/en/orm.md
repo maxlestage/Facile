@@ -48,6 +48,20 @@ Each table has an `id` (an integer made by the database) and, unless `model(... 
 
 The rules of `field`: `required`, `unique`, `default`, `min` and `max` (the value of a number, the length of a text), `email`, `one_of`, `index`. An empty field reads as `None`.
 
+**Several fields together.** `unique` and `index` on a field are about that field alone. The options of the model take groups of fields: no two rows may have the same values for all the fields of a `unique` group, while each field alone may repeat; an `index` group is one index over its fields, for the queries that filter on them together.
+
+```rythme
+memberships = model("memberships" {
+  user: belongs_to("users")
+  team: belongs_to("teams")
+  role: field(:text {default: "member"})
+} {unique: [[:user :team]] index: [[:team :role]]})
+```
+
+A second row with the same user and team gets `Err({status: 409 ... fields: {user_id: "is already taken" team_id: "is already taken"}})`, on every database (a unique index where the database has them: SQLite, PostgreSQL, MySQL, Nuage DB, MongoDB; kept by Facile on the others). A group is a list of fields, named by themselves or by their relation (`:user` for `user_id`); a row where one of them is empty is never taken. `db.update_where` does not change a field of a `unique` group: change those rows one by one with `db.update`.
+
+**Another column name.** `field(:text {column: "e_mail"})` keeps the field in the column `e_mail`: for a table that exists already, or a field you rename without moving its data. Records, queries, `resource` and the admin panel use the name of the field; only `db.sql` and migrations in SQL see the column.
+
 **Tables make themselves**: at startup, `facile` creates the tables of the models given to `models(...)` and adds the columns they lack. Table and field names are checked (lowercase, digits, `_`): they cannot carry SQL injection, and every value is sent as a parameter.
 
 ## Queries
@@ -127,6 +141,35 @@ with_tasks = projects |> include(:tasks) |> db.all       # each project has the 
 ```
 
 `belongs_to("projects")` stores `project_id`; `has_many("tasks" :project)` reads the tasks whose `project_id` is the project's id. `include` makes **one more query**, not one per row.
+
+### References stay true
+
+A `belongs_to` is a foreign key that Facile keeps itself, the same way on every database: the row it names must exist, and deleting that row does what `on_delete` says to the rows that belong to it.
+
+```rythme
+tasks = model("tasks" {
+  title: :text
+  project: belongs_to("projects")                            # :restrict, the default
+  list: belongs_to("lists" {on_delete: :cascade})
+  owner: belongs_to("users" {on_delete: :set_null})
+})
+```
+
+| `on_delete` | Deleting the row referred to |
+|---|---|
+| `:restrict` (the default) | is refused while rows belong to it |
+| `:cascade` | deletes the rows that belong to it too (and what belongs to them, by their own rules) |
+| `:set_null` | keeps them, with an empty reference (not with `required: true`: said when the model is written) |
+| `:ignore` | checks nothing, neither here nor when a row is written: the reference may name a row that does not exist |
+
+| When | What you get |
+|---|---|
+| a row is written with a reference to a row that does not exist | `Err({status: 409 error: "..." fields: {project_id: "refers to no row of `projects`"}})` from `db.insert`, `db.update`, `db.save`, `db.update_where`; `409` from `resource` |
+| a row others belong to is deleted (`:restrict`) | `Err({status: 409 error: "..."})` instead of `true` from `db.delete`, instead of the number from `db.delete_where`; `409` from `resource`; nothing is deleted |
+
+The check and the write, or the delete and what goes with it, run in one transaction (a savepoint inside yours): undone together. The rules apply between the models of the application (those given to `models`, `resource` and `admin_panel`), and to a reference whose table has a model; rows written before, or by `db.sql`, are not looked at.
+
+> Before version 0.2 a `belongs_to` checked nothing. An application that relied on it (rows that refer to rows deleted since, parents deleted before their children) keeps loading, and now gets the `409` above: give those references `{on_delete: :ignore}` to keep the old behaviour, or `:cascade` or `:set_null` to say what a delete does.
 
 ## Writing
 

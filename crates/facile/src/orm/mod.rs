@@ -86,6 +86,27 @@ impl Cell {
 /// A row, in the order of `Model::columns`.
 pub type Row = Vec<Cell>;
 
+/// What SQL written by hand did.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ran {
+    /// A statement that reads: the names of its columns, then its rows.
+    Rows(Vec<String>, Vec<Row>),
+    /// A statement that writes: how many rows it added, changed or removed.
+    Changed(i64),
+}
+
+/// A number added to another, as a column does it: an empty cell counts as 0.
+pub fn added(held: &Cell, by: &Cell) -> Cell {
+    match (held, by) {
+        (Cell::Null, by) => by.clone(),
+        (Cell::Int(a), Cell::Int(b)) => Cell::Int(a.wrapping_add(*b)),
+        (Cell::Int(a), Cell::Float(b)) => Cell::Float(*a as f64 + b),
+        (Cell::Float(a), Cell::Int(b)) => Cell::Float(a + *b as f64),
+        (Cell::Float(a), Cell::Float(b)) => Cell::Float(a + b),
+        (held, _) => held.clone(),
+    }
+}
+
 /// What a database does for the ORM. Each worker thread has its own.
 pub trait Backend {
     /// The name of the database, for messages and for `health`: `sqlite`, `postgres`...
@@ -108,6 +129,17 @@ pub trait Backend {
 
     /// Removes the rows of the query; how many.
     fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String>;
+
+    /// Changes the rows of the query: `cols` get `cells`, and each column of
+    /// `adds` gets its number added to what it holds (an empty one counts
+    /// as 0), in one step that no other write can come between. How many rows.
+    fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String>;
+
+    /// SQL written by hand, whatever it does: the rows of a statement that
+    /// reads, the number of rows a statement that writes changed.
+    fn run(&mut self, text: &str, params: Vec<Cell>) -> Result<Ran, String> {
+        self.raw(text, params).map(|(names, rows)| Ran::Rows(names, rows))
+    }
 
     /// SQL written by hand: the names of the columns, then the rows.
     fn raw(&mut self, _text: &str, _params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
@@ -283,34 +315,200 @@ pub fn migrate(models: &[rythme::value::Value]) -> Result<(), String> {
 
 /// Creates the table of one model, or adds the columns it lacks.
 pub fn migrate_model(m: &Model) -> Result<(), String> {
-    with_db(|db| db.migrate(m))
+    model::add_live(&m.table);
+    with_db(|db| db.migrate(stored(m)))
+}
+
+/// The model as the database holds it: itself, unless a field is kept
+/// under another column name.
+fn stored(m: &Model) -> &Model {
+    m.stored.as_deref().unwrap_or(m)
+}
+
+/// The columns of fields, as the database names them.
+fn columns_of(m: &Model, cols: &[String]) -> Vec<String> {
+    cols.iter().map(|c| m.column_of(c).to_string()).collect()
 }
 
 pub fn select(m: &Model, q: &Query) -> Result<Vec<Row>, String> {
-    with_db(|db| db.select(m, q))
+    match &m.stored {
+        None => with_db(|db| db.select(m, q)),
+        Some(s) => {
+            let q = q.renamed(m);
+            with_db(|db| db.select(s, &q))
+        }
+    }
 }
 
 /// `count`, `sum`, `avg`, `min` or `max` of a column (`*` for count).
 pub fn aggregate(m: &Model, q: &Query, func: &str, column: &str) -> Result<Cell, String> {
-    with_db(|db| db.aggregate(m, q, func, column))
+    match &m.stored {
+        None => with_db(|db| db.aggregate(m, q, func, column)),
+        Some(s) => {
+            let q = q.renamed(m);
+            with_db(|db| db.aggregate(s, &q, func, m.column_of(column)))
+        }
+    }
 }
 
 pub fn insert(m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
-    with_db(|db| db.insert(m, cols, cells))
+    match &m.stored {
+        None => with_db(|db| db.insert(m, cols, cells)),
+        Some(s) => {
+            let cols = columns_of(m, cols);
+            with_db(|db| db.insert(s, &cols, cells))
+        }
+    }
 }
 
 /// Changes the rows of the query; returns how many.
 pub fn update(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
-    with_db(|db| db.update(m, q, cols, cells))
+    match &m.stored {
+        None => with_db(|db| db.update(m, q, cols, cells)),
+        Some(s) => {
+            let (q, cols) = (q.renamed(m), columns_of(m, cols));
+            with_db(|db| db.update(s, &q, &cols, cells))
+        }
+    }
 }
 
+/// Changes the rows of the query, adding numbers to some of their columns
+/// in one step (see [`Backend::adjust`]); how many rows.
+pub fn adjust(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+    match &m.stored {
+        None => with_db(|db| db.adjust(m, q, cols, cells, adds)),
+        Some(s) => {
+            let (q, cols) = (q.renamed(m), columns_of(m, cols));
+            let adds: Vec<(String, Cell)> = adds.iter().map(|(c, by)| (m.column_of(c).to_string(), by.clone())).collect();
+            with_db(|db| db.adjust(s, &q, &cols, cells, &adds))
+        }
+    }
+}
+
+/// Removes the rows of the query, whatever refers to them.
+fn delete_rows(m: &Model, q: &Query) -> Result<i64, String> {
+    match &m.stored {
+        None => with_db(|db| db.delete(m, q)),
+        Some(s) => {
+            let q = q.renamed(m);
+            with_db(|db| db.delete(s, &q))
+        }
+    }
+}
+
+/// Why rows were not deleted.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refusal {
+    /// Rows of another table still belong to them (`on_delete: :restrict`): what to say.
+    Restricted(String),
+    /// What the database said.
+    Database(String),
+}
+
+impl Refusal {
+    pub fn message(self) -> String {
+        match self {
+            Refusal::Restricted(m) | Refusal::Database(m) => m,
+        }
+    }
+}
+
+/// Removes the rows of the query; how many. The rows of the application's
+/// other models that refer to them are dealt with first, as their
+/// `on_delete` says, in the same transaction: a row others still belong to
+/// is not deleted (`:restrict`), or they are deleted with it (`:cascade`),
+/// or they lose their reference (`:set_null`).
 pub fn delete(m: &Model, q: &Query) -> Result<i64, String> {
-    with_db(|db| db.delete(m, q))
+    delete_checked(m, q).map_err(Refusal::message)
+}
+
+/// [`delete`], telling a row that others still belong to from an error of the database.
+pub fn delete_checked(m: &Model, q: &Query) -> Result<i64, Refusal> {
+    let kids = model::children(&m.table);
+    if kids.is_empty() {
+        return delete_rows(m, q).map_err(Refusal::Database);
+    }
+    transaction(|| {
+        let done = delete_with(m, q, &kids, 0);
+        let keep = done.is_ok();
+        (done, keep)
+    })
+    .map_err(Refusal::Database)?
+}
+
+/// How many values a condition `IN (...)` is given at most: more go in several statements.
+const MANY: usize = 500;
+
+fn among(column: &str, values: &[Cell]) -> Query {
+    Query { filters: vec![query::Filter::One(query::Cond::among(column, query::Op::In, values.to_vec()))], ..Query::default() }
+}
+
+/// Deletes the rows of the query and deals with the rows that refer to
+/// them (see [`delete`]); inside a transaction.
+fn delete_with(m: &Model, q: &Query, kids: &[model::Child], depth: usize) -> Result<i64, Refusal> {
+    let db = Refusal::Database;
+    if depth > 64 {
+        return Err(db(tr("the references between the tables go round in circles", "les références entre les tables tournent en rond")));
+    }
+    let keys: Vec<Cell> = select(m, q).map_err(db)?.into_iter().filter_map(|r| r.into_iter().next()).collect();
+    if keys.is_empty() {
+        return Ok(0);
+    }
+    for kid in kids.iter().filter(|k| k.on_delete == model::OnDelete::Restrict) {
+        for chunk in keys.chunks(MANY) {
+            let mut held = among(&kid.field, chunk);
+            if kid.model.table == m.table {
+                // Rows of the same table that are deleted too do not hold anything back.
+                held.filters.push(query::Filter::One(query::Cond::among("id", query::Op::NotIn, keys.clone())));
+            }
+            if matches!(aggregate(&kid.model, &held, "count", "*").map_err(db)?, Cell::Int(n) if n > 0) {
+                return Err(Refusal::Restricted(tr(
+                    &format!(
+                        "rows of `{}` still belong to this row of `{}` (their `{}`): delete them first, or give the reference `on_delete: :cascade` or `on_delete: :set_null`",
+                        kid.model.table, m.table, kid.field
+                    ),
+                    &format!(
+                        "des lignes de `{}` appartiennent encore à cette ligne de `{}` (leur `{}`) : supprimez-les d'abord, ou donnez à la référence `on_delete: :cascade` ou `on_delete: :set_null`",
+                        kid.model.table, m.table, kid.field
+                    ),
+                )));
+            }
+        }
+    }
+    let mut deleted = 0;
+    for chunk in keys.chunks(MANY) {
+        deleted += delete_rows(m, &among("id", chunk)).map_err(db)?;
+    }
+    for kid in kids {
+        for chunk in keys.chunks(MANY) {
+            let theirs = among(&kid.field, chunk);
+            match kid.on_delete {
+                model::OnDelete::SetNull => {
+                    update(&kid.model, &theirs, std::slice::from_ref(&kid.field), vec![Cell::Null]).map_err(db)?;
+                }
+                model::OnDelete::Cascade => {
+                    let below = model::children(&kid.model.table);
+                    if below.is_empty() {
+                        delete_rows(&kid.model, &theirs).map_err(db)?;
+                    } else {
+                        delete_with(&kid.model, &theirs, &below, depth + 1)?;
+                    }
+                }
+                model::OnDelete::Restrict | model::OnDelete::Ignore => {}
+            }
+        }
+    }
+    Ok(deleted)
 }
 
 /// SQL written by hand: the names of the columns, then the rows.
 pub fn raw(text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
     with_db(|db| db.raw(text, params))
+}
+
+/// SQL written by hand, whatever it does: rows, or how many rows it changed.
+pub fn run(text: &str, params: Vec<Cell>) -> Result<Ran, String> {
+    with_db(|db| db.run(text, params))
 }
 
 /// Starts a transaction, or a savepoint inside the one that is open.

@@ -42,6 +42,7 @@ pub struct Texts {
     pub other_site: &'static str,
     pub not_found: &'static str,
     pub no_row: &'static str,
+    pub kept: &'static str,
     /// `3 row(s)`.
     pub rows: &'static str,
     /// `table tasks`.
@@ -83,6 +84,7 @@ static EN: Texts = Texts {
     other_site: "This form was sent from another site: go back and try again.",
     not_found: "Not found",
     no_row: "No row has this id.",
+    kept: "Not deleted",
     rows: "row(s)",
     table: "table",
     view: "View",
@@ -119,6 +121,7 @@ static FR: Texts = Texts {
     other_site: "Ce formulaire a été envoyé depuis un autre site : revenez en arrière et réessayez.",
     not_found: "Introuvable",
     no_row: "Aucune ligne n'a cet identifiant.",
+    kept: "Non supprimée",
     rows: "ligne(s)",
     table: "table",
     view: "Voir",
@@ -475,6 +478,24 @@ fn control(i: &Input) -> Value {
             el("input", attrs, vec![])
         }
         Kind::Date => el("input", base("date"), vec![]),
+        Kind::Time => {
+            let mut attrs = base("time");
+            attrs.push(("step", t("1")));
+            el("input", attrs, vec![])
+        }
+        Kind::Uuid => {
+            let mut attrs = base("text");
+            attrs.push(("placeholder", t("550e8400-e29b-41d4-a716-446655440000")));
+            attrs.push(("pattern", t("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")));
+            attrs.push(("spellcheck", t("false")));
+            el("input", attrs, vec![])
+        }
+        // Bytes, shown and typed as Base64.
+        Kind::Binary => el(
+            "textarea",
+            vec![("name", t(name)), ("id", t(name)), ("rows", t("4")), ("spellcheck", t("false")), ("required", required)],
+            vec![t(&i.text)],
+        ),
         Kind::DateTime => {
             let mut attrs = base("text");
             attrs.push(("placeholder", t("2026-10-19T08:30:00Z")));

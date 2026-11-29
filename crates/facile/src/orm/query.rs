@@ -260,6 +260,33 @@ impl Query {
     }
 }
 
+impl Filter {
+    /// The filter with its fields named by their columns.
+    fn renamed(&self, m: &Model) -> Filter {
+        match self {
+            Filter::One(c) => Filter::One(Cond { column: m.column_of(&c.column).to_string(), ..c.clone() }),
+            Filter::Any(fs) => Filter::Any(fs.iter().map(|f| f.renamed(m)).collect()),
+            Filter::All(fs) => Filter::All(fs.iter().map(|f| f.renamed(m)).collect()),
+            Filter::Not(f) => Filter::Not(Box::new(f.renamed(m))),
+        }
+    }
+}
+
+impl Query {
+    /// The query as the database reads it, when fields of the model are
+    /// kept under other column names.
+    pub fn renamed(&self, m: &Model) -> Query {
+        Query {
+            filters: self.filters.iter().map(|f| f.renamed(m)).collect(),
+            order: self.order.iter().map(|(c, desc)| (m.column_of(c).to_string(), *desc)).collect(),
+            limit: self.limit,
+            offset: self.offset,
+            includes: self.includes.clone(),
+            pick: self.pick.clone(),
+        }
+    }
+}
+
 /// A value of Rythme as a cell of the database, for a column of this kind.
 pub fn cell_of(v: &Value) -> Cell {
     match v {

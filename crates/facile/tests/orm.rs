@@ -61,6 +61,11 @@ fn scenario(url: &str) {
     with_app(url, |rt| {
         let (status, body) = get(rt, "/scenario");
         assert_eq!((status, body.as_str()), (200, "ok"), "{body}");
+        // What a database must do the same as the others, one part at a time.
+        for part in ["/references", "/ensemble"] {
+            let (status, body) = get(rt, part);
+            assert_eq!((status, body.as_str()), (200, "ok"), "{part}: {body}");
+        }
         // The REST API of `resource`.
         let (s, b) = send(rt, "POST", "/api/taches", r#"{"titre": "Par l'API", "priorite": 2}"#);
         assert_eq!(s, 201, "{b}");
@@ -97,6 +102,9 @@ fn sqlite() {
     with_app(&format!("sqlite://{}", file.display()), |rt| {
         let (s, b) = get(rt, "/sql");
         assert!(s == 200 && b.contains("\"n\":"), "{s} {b}");
+        // A field kept under another name is a column of that name.
+        let (s, b) = get(rt, "/colonnes");
+        assert_eq!((s, b.as_str()), (200, r#"[{"fonction":"membre","e_mail":"bob@exemple.fr","annee":2024}]"#));
     });
     let _ = std::fs::remove_file(&file);
 }
@@ -171,7 +179,13 @@ fn nuage_branch(url: &str) {
     use facile::orm::Backend;
     global();
     let token = std::env::var("NUAGE_TOKEN").ok();
-    let m = Model { table: "zz_branche".into(), fields: vec![field("nom", Kind::Text, false)], has_many: vec![], timestamps: false };
+    let m = Model {
+        table: "zz_branche".into(),
+        fields: vec![field("nom", Kind::Text, false)],
+        has_many: vec![],
+        timestamps: false,
+        ..Default::default()
+    };
     let cols = vec!["nom".to_string()];
     let mut main = facile::orm::connect(url).expect("the server");
     main.raw("DROP TABLE IF EXISTS zz_branche", vec![]).unwrap();
@@ -202,7 +216,13 @@ fn nuage_branch(url: &str) {
 fn nuage_sql_in_a_transaction(url: &str) {
     global();
     let mut db = facile::orm::connect(url).expect("the server");
-    let m = Model { table: "zz_noms".into(), fields: vec![field("nom", Kind::Text, false)], has_many: vec![], timestamps: false };
+    let m = Model {
+        table: "zz_noms".into(),
+        fields: vec![field("nom", Kind::Text, false)],
+        has_many: vec![],
+        timestamps: false,
+        ..Default::default()
+    };
     db.raw("DROP TABLE IF EXISTS zz_noms", vec![]).unwrap();
     db.migrate(&m).unwrap();
     db.begin(0).unwrap();
@@ -212,7 +232,13 @@ fn nuage_sql_in_a_transaction(url: &str) {
     assert_eq!(names, ["numero", "grand"]);
     assert_eq!(rows.iter().map(|r| r[1].as_text()).collect::<Vec<_>>(), ["ADA"]);
     // A model whose table is made inside the transaction.
-    let n = Model { table: "zz_dedans".into(), fields: vec![field("a", Kind::Int, false)], has_many: vec![], timestamps: false };
+    let n = Model {
+        table: "zz_dedans".into(),
+        fields: vec![field("a", Kind::Int, false)],
+        has_many: vec![],
+        timestamps: false,
+        ..Default::default()
+    };
     db.migrate(&n).unwrap();
     db.insert(&n, &["a".to_string()], vec![Cell::Int(7)]).unwrap();
     assert_eq!(db.aggregate(&n, &Query::default(), "sum", "a").unwrap(), Cell::Int(7));
@@ -583,6 +609,7 @@ fn field(name: &str, kind: Kind, unique: bool) -> Field {
         email: false,
         one_of: Vec::new(),
         refers: None,
+        ..Default::default()
     }
 }
 
@@ -599,6 +626,7 @@ fn evolves(url: &str, table: &str, sql: bool) {
         fields: vec![field("nom", Kind::Text, false), field("code", Kind::Text, false)],
         has_many: vec![],
         timestamps: false,
+        ..Default::default()
     };
     db.migrate(&v1).unwrap();
     let cols = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
@@ -617,6 +645,7 @@ fn evolves(url: &str, table: &str, sql: bool) {
         ],
         has_many: vec![],
         timestamps: true,
+        ..Default::default()
     };
     db.migrate(&v2).unwrap();
     // Twice: what is there is left alone.

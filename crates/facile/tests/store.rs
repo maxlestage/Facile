@@ -303,6 +303,7 @@ fn field(name: &str, kind: Kind) -> Field {
         email: false,
         one_of: Vec::new(),
         refers: None,
+        ..Default::default()
     }
 }
 
@@ -318,13 +319,21 @@ fn fresh(url: &str) {
                 fields: vec![field("titre", Kind::Text), field("slug", Kind::Text), field("vues", Kind::Int)],
                 has_many: vec![],
                 timestamps: true,
+                ..Default::default()
             },
-            Model { table: "mig_traces".into(), fields: vec![field("quoi", Kind::Text)], has_many: vec![], timestamps: false },
+            Model {
+                table: "mig_traces".into(),
+                fields: vec![field("quoi", Kind::Text)],
+                has_many: vec![],
+                timestamps: false,
+                ..Default::default()
+            },
             Model {
                 table: facile::migrations::TABLE.into(),
                 fields: vec![field("version", Kind::Int), field("name", Kind::Text), field("applied_at", Kind::DateTime)],
                 has_many: vec![],
                 timestamps: false,
+                ..Default::default()
             },
         ];
         for m in &tables {

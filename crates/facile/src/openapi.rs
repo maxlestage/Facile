@@ -88,6 +88,9 @@ fn kind_schema(kind: Kind) -> Map<String, Json> {
         Kind::Bool => json!({"type": "boolean"}),
         Kind::Date => json!({"type": "string", "format": "date"}),
         Kind::DateTime => json!({"type": "string", "format": "date-time"}),
+        Kind::Time => json!({"type": "string", "format": "time"}),
+        Kind::Uuid => json!({"type": "string", "format": "uuid"}),
+        Kind::Binary => json!({"type": "string", "contentEncoding": "base64"}),
         // Any value.
         Kind::Json => json!({}),
     };

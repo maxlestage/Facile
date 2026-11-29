@@ -891,8 +891,15 @@ pub fn delete(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let Some(index) = o.model() else { return Ok(o.not_found()) };
     let Some(id) = id_of(a) else { return Ok(o.not_found()) };
     let m = &o.panel.models[index].model;
-    if orm::delete(m, &Query::eq("id", Cell::Int(id))).map_err(database(span))? == 0 {
-        return Ok(o.not_found());
+    match orm::delete_checked(m, &Query::eq("id", Cell::Int(id))) {
+        Ok(0) => return Ok(o.not_found()),
+        Ok(_) => {}
+        // Rows of another model still belong to it: said, and nothing is deleted.
+        Err(orm::Refusal::Restricted(why)) => {
+            let texts = pages::texts(&o.panel.lang);
+            return done(page(409, pages::message(&o.panel, &o.viewer, texts.kept, &why)));
+        }
+        Err(orm::Refusal::Database(e)) => return Err(database(span)(e)),
     }
     done(see_other(&format!("{}?notice=deleted", o.panel.base(index))))
 }
@@ -955,6 +962,7 @@ mod tests {
                     email: false,
                     one_of: vec![],
                     refers: None,
+                    ..Default::default()
                 },
                 Field {
                     name: "done".into(),
@@ -968,6 +976,7 @@ mod tests {
                     email: false,
                     one_of: vec![],
                     refers: None,
+                    ..Default::default()
                 },
                 Field {
                     name: "api_token".into(),
@@ -981,10 +990,12 @@ mod tests {
                     email: false,
                     one_of: vec![],
                     refers: None,
+                    ..Default::default()
                 },
             ],
             has_many: vec![],
             timestamps: true,
+            ..Default::default()
         };
         let columns = columns(&m);
         assert_eq!(columns.iter().map(|c| c.name).collect::<Vec<_>>(), ["id", "title", "done", "created_at", "updated_at"]);

@@ -24,9 +24,9 @@ use rythme::source::Span;
 use rythme::symbol::Sym;
 use rythme::value::{List, Record, Shape, Value};
 
-use super::model::{model_named, model_of, valid_name, Field, Kind, Model};
+use super::model::{model_named, model_of, valid_name, Field, Kind, Model, OnDelete, KINDS};
 use super::query::{cell_of, Cond, Filter, Op, Query, OPERATORS};
-use super::Cell;
+use super::{Cell, Refusal};
 
 // ----- models -----------------------------------------------------------
 
@@ -40,11 +40,109 @@ fn bad_kind(f: &str, span: Span) -> Box<rythme::diagnostic::Diagnostic> {
     error(
         f,
         tr(
-            "a field is a kind (:text, :int, :float, :bool, :date, :datetime, :json), `field(kind options)`, `belongs_to(\"table\")` or `has_many(\"table\" \"field\")`",
-            "un champ est une sorte (:text, :int, :float, :bool, :date, :datetime, :json), `field(sorte options)`, `belongs_to(\"table\")` ou `has_many(\"table\" \"champ\")`",
+            &format!("a field is a kind ({KINDS}), `field(kind options)`, `belongs_to(\"table\")` or `has_many(\"table\" \"field\")`"),
+            &format!(
+                "un champ est une sorte ({KINDS}), `field(sorte options)`, `belongs_to(\"table\")` ou `has_many(\"table\" \"champ\")`"
+            ),
         ),
         span,
     )
+}
+
+/// The names a model keeps for itself.
+fn reserved(name: &str) -> bool {
+    matches!(name, "id" | "created_at" | "updated_at")
+}
+
+/// The groups of fields of `{unique: [[:user :team]]}` or `{index: [...]}`:
+/// one group (`[:user :team]`) or several, each field named by itself or
+/// by its relation (`:user` for `user_id`).
+fn groups(option: &str, v: &Value, fields: &[Value], span: Span) -> Fallible<Value> {
+    let wrong = || {
+        error(
+            "model",
+            tr(
+                &format!("`{option}` is a list of fields, or a list of such lists: `{{{option}: [[:user :team]]}}`"),
+                &format!("`{option}` est une liste de champs, ou une liste de telles listes : `{{{option}: [[:user :team]]}}`"),
+            ),
+            span,
+        )
+    };
+    let Value::List(l) = v else { return Err(wrong()) };
+    let lists: Vec<Value> = if l.iter().all(|x| matches!(x, Value::List(_))) { l.iter().cloned().collect() } else { vec![v.clone()] };
+    let mut out = Vec::new();
+    for g in &lists {
+        let Value::List(names) = g else { return Err(wrong()) };
+        let mut group = Vec::new();
+        for n in names.iter() {
+            let n = name_of(n).ok_or_else(wrong)?;
+            // A field, or the relation of a `belongs_to`.
+            let found = fields.iter().find_map(|f| {
+                if field(f, "has_many").is_some() {
+                    return None;
+                }
+                let name = field(f, "name").map(|x| x.display()).unwrap_or_default();
+                let relation = field(f, "relation").map(|x| x.display());
+                (name == n || relation.as_deref() == Some(n.as_str())).then_some(name)
+            });
+            let Some(name) = found else {
+                return Err(error(
+                    "model",
+                    tr(
+                        &format!("`{option}` names `{n}`, which is not a field of the model"),
+                        &format!("`{option}` nomme `{n}`, qui n'est pas un champ du modèle"),
+                    ),
+                    span,
+                ));
+            };
+            if !group.contains(&name) {
+                group.push(name);
+            }
+        }
+        if group.is_empty() {
+            return Err(wrong());
+        }
+        out.push(Value::list(group.iter().map(|n| Value::text(n)).collect()));
+    }
+    Ok(Value::list(out))
+}
+
+/// What the options of a field or of a relation may not say; told when the model is written.
+fn check_options(k: &str, f: &Value, span: Span) -> Fallible<()> {
+    let said = |en: String, fr: String| Err(error("model", tr(&en, &fr), span));
+    if let Some(c) = field(f, "column") {
+        let c = c.display();
+        if !valid_name(&c) || reserved(&c) {
+            return said(
+                format!(
+                    "`{k}`: `column` is the name of its column: lowercase letters, digits and `_`, and not id, created_at or updated_at"
+                ),
+                format!("`{k}` : `column` est le nom de sa colonne : minuscules, chiffres et `_`, et pas id, created_at ni updated_at"),
+            );
+        }
+    }
+    if matches!(field(f, "fulltext"), Some(Value::Bool(true))) && field(f, "kind").and_then(name_of).as_deref() != Some("text") {
+        return said(format!("`{k}`: `fulltext` is for a :text field"), format!("`{k}` : `fulltext` est pour un champ :text"));
+    }
+    if let Some(o) = field(f, "on_delete") {
+        let name = name_of(o).unwrap_or_default();
+        let Some(on) = OnDelete::parse(&name) else {
+            return said(
+                format!("`{k}`: `on_delete` is :restrict (the default), :cascade, :set_null or :ignore"),
+                format!("`{k}` : `on_delete` vaut :restrict (par défaut), :cascade, :set_null ou :ignore"),
+            );
+        };
+        if field(f, "belongs_to").is_none() {
+            return said(format!("`{k}`: `on_delete` is for a `belongs_to`"), format!("`{k}` : `on_delete` est pour un `belongs_to`"));
+        }
+        if on == OnDelete::SetNull && matches!(field(f, "required"), Some(Value::Bool(true))) {
+            return said(
+                format!("`{k}`: `on_delete: :set_null` empties the reference, which `required: true` forbids: take :cascade or :restrict, or leave the reference optional"),
+                format!("`{k}` : `on_delete: :set_null` vide la référence, ce que `required: true` interdit : prenez :cascade ou :restrict, ou laissez la référence facultative"),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn model(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -59,7 +157,7 @@ fn model(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let fields = record_arg(a, 1, "model", span)?;
     let mut out = Vec::new();
     for (k, v) in fields.iter() {
-        if !valid_name(k) || matches!(&**k, "id" | "created_at" | "updated_at") {
+        if !valid_name(k) || reserved(k) {
             return Err(error(
                 "model",
                 tr(
@@ -87,18 +185,62 @@ fn model(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
             Value::Record(r) if r.get("kind").is_some() => util::with_field(r, "name", Value::text(k)),
             _ => return Err(bad_kind("model", span)),
         };
+        check_options(k, &f, span)?;
         out.push(f);
+    }
+    // Two fields cannot share a column.
+    let mut columns: Vec<String> = Vec::new();
+    for f in out.iter().filter(|f| field(f, "has_many").is_none()) {
+        let name = field(f, "name").map(|n| n.display()).unwrap_or_default();
+        let column = field(f, "column").map(|c| c.display()).unwrap_or(name);
+        if columns.contains(&column) {
+            return Err(error(
+                "model",
+                tr(
+                    &format!("two fields are kept in the column `{column}`"),
+                    &format!("deux champs sont gardés dans la colonne `{column}`"),
+                ),
+                span,
+            ));
+        }
+        columns.push(column);
     }
     let opts = match a.get(2) {
         Some(Value::Record(r)) => Some(r.clone()),
         _ => None,
     };
-    let timestamps = !matches!(opts.as_ref().and_then(|o| o.get("timestamps").cloned()), Some(Value::Bool(false)));
+    let option = |k: &str| opts.as_ref().and_then(|o| o.get(k).cloned());
+    let timestamps = !matches!(option("timestamps"), Some(Value::Bool(false)));
+    let key = match option("id") {
+        None => "int".to_string(),
+        Some(v) => match name_of(&v).and_then(|k| Kind::parse(&k)) {
+            Some(k @ (Kind::Int | Kind::Text | Kind::Uuid)) => k.name().to_string(),
+            _ => return Err(error(
+                "model",
+                tr(
+                    "`id` is :int (a number the database makes, the default), :uuid (made by Facile) or :text (a text you give)",
+                    "`id` vaut :int (un nombre que fait la base, par défaut), :uuid (fait par Facile) ou :text (un texte que vous donnez)",
+                ),
+                span,
+            )),
+        },
+    };
+    let uniques = match option("unique") {
+        Some(v) => groups("unique", &v, &out, span)?,
+        None => Value::list(Vec::new()),
+    };
+    let indexes = match option("index") {
+        Some(v) => groups("index", &v, &out, span)?,
+        None => Value::list(Vec::new()),
+    };
     let mut fields = vec![
         ("facile", util::sym("model")),
         ("table", Value::text(table)),
         ("fields", Value::list(out)),
         ("timestamps", Value::Bool(timestamps)),
+        ("key", util::sym(&key)),
+        ("uniques", uniques),
+        ("indexes", indexes),
     ];
     for l in QUERY_LISTS {
         fields.push((l, Value::list(Vec::new())));
@@ -144,6 +286,28 @@ fn belongs_to(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 
 fn has_many(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let t = text_arg(a, 0, "has_many", span)?;
+    // `has_many("etiquettes" {through: "articles_etiquettes"})`: through the rows of a table between the two.
+    if let Some(Value::Record(o)) = a.get(1) {
+        let Some(through) = o.get("through").map(|x| x.display()).filter(|x| valid_name(x)) else {
+            return Err(error(
+                "has_many",
+                tr(
+                    "give the field of the other table that refers to this one (`has_many(\"tasks\" :project)`), or the table between the two: `has_many(\"tags\" {through: \"post_tags\"})`",
+                    "donnez le champ de l'autre table qui renvoie à celle-ci (`has_many(\"taches\" :projet)`), ou la table entre les deux : `has_many(\"etiquettes\" {through: \"articles_etiquettes\"})`",
+                ),
+                span,
+            ));
+        };
+        let mut fields = vec![("has_many", Value::text(t)), ("foreign", Value::text("")), ("through", Value::text(&through))];
+        let named = |k: &str| o.get(k).and_then(name_of).map(|f| if f.ends_with("_id") { f } else { format!("{f}_id") });
+        if let Some(f) = named("from") {
+            fields.push(("from", Value::text(&f)));
+        }
+        if let Some(f) = named("to") {
+            fields.push(("to", Value::text(&f)));
+        }
+        return Ok(util::record(fields));
+    }
     let f = name_arg(a, 1, "has_many", span)?;
     let foreign = if f.ends_with("_id") { f } else { format!("{f}_id") };
     Ok(util::record(vec![("has_many", Value::text(t)), ("foreign", Value::text(&foreign))]))
@@ -641,11 +805,21 @@ fn prepare(m: &Model, input: &Record, partial: bool, current_id: Option<i64>) ->
             Ok(c) => {
                 if f.unique && unique_taken(m, f, &c, current_id) {
                     errors.push((f.name.clone(), taken()));
+                } else if f.checked() && refers_to_nothing(f, &c) {
+                    errors.push((f.name.clone(), no_parent(f)));
                 }
                 cols.push(f.name.clone());
                 cells.push(c);
             }
             Err(e) => errors.push((f.name.clone(), e)),
+        }
+    }
+    for group in &m.uniques {
+        if !group.iter().any(|g| cols.contains(g)) || group.iter().any(|g| errors.iter().any(|(k, _)| k == g)) {
+            continue;
+        }
+        if group_taken(m, group, &cols, &cells, current_id) {
+            errors.extend(group.iter().filter(|g| cols.contains(g)).map(|g| (g.clone(), taken())));
         }
     }
     if !errors.is_empty() {
@@ -731,16 +905,84 @@ fn unique_taken(m: &Model, f: &Field, c: &Cell, current: Option<i64>) -> bool {
     matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
 }
 
+/// Whether another row already has the values this one gets for a group
+/// of fields that is unique together. The fields of the group that are not
+/// being written are read from the row; an empty one is never taken.
+fn group_taken(m: &Model, group: &[String], cols: &[String], cells: &[Cell], current: Option<i64>) -> bool {
+    let mut row: Option<Vec<Cell>> = None;
+    let mut filters = Vec::with_capacity(group.len() + 1);
+    for g in group {
+        let value = match cols.iter().position(|c| c == g) {
+            Some(i) => cells[i].clone(),
+            None => {
+                let Some(id) = current else { return false };
+                if row.is_none() {
+                    row = super::select(m, &by_id(id)).ok().and_then(|rows| rows.into_iter().next());
+                }
+                match (&row, m.position(g)) {
+                    (Some(r), Some(i)) => r.get(i).cloned().unwrap_or(Cell::Null),
+                    _ => return false,
+                }
+            }
+        };
+        if matches!(value, Cell::Null) {
+            return false;
+        }
+        filters.push(Filter::One(Cond::new(g, Op::Eq, value)));
+    }
+    if let Some(id) = current {
+        filters.push(Filter::One(Cond::new("id", Op::Ne, Cell::Int(id))));
+    }
+    let q = Query { filters, ..Query::default() };
+    matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
+}
+
 /// What is said of a unique field whose value another row has.
 fn taken() -> String {
     tr("is already taken", "est déjà pris")
 }
 
+/// Whether a reference names a row that does not exist. Only asked when
+/// the model of the table referred to is defined.
+fn refers_to_nothing(f: &Field, c: &Cell) -> bool {
+    let Some(parent) = f.refers.as_ref().and_then(|(table, _)| model_named(table)) else { return false };
+    !matches!(super::aggregate(&parent, &Query::eq("id", c.clone()), "count", "*"), Ok(Cell::Int(n)) if n > 0)
+}
+
+const NO_PARENT: (&str, &str) = ("refers to no row of", "ne renvoie à aucune ligne de");
+
+/// What is said of a reference to a row that does not exist.
+fn no_parent(f: &Field) -> String {
+    let table = f.refers.as_ref().map(|(t, _)| t.as_str()).unwrap_or_default();
+    format!("{} `{table}`", tr(NO_PARENT.0, NO_PARENT.1))
+}
+
+/// Whether what is wrong with a field is a conflict with other rows (409)
+/// and not a value the rules refuse (422).
+fn conflicts(message: &str) -> bool {
+    message == taken() || message.starts_with(&tr(NO_PARENT.0, NO_PARENT.1))
+}
+
+/// Runs a write of a model in one transaction with what it looks at
+/// first in other tables (the rows its references name): kept unless it
+/// gives `Err`. A model without such references is written as it is.
+fn together(it: &mut Interp, m: &Model, mut write: impl FnMut(&mut Interp) -> Value) -> Result<Value, String> {
+    if !m.refers_checked() {
+        return Ok(write(it));
+    }
+    super::transaction(|| {
+        let out = write(it);
+        let keep = variant_name(&out).as_deref() != Some("Err");
+        (out, keep)
+    })
+}
+
 /// `Err({status: 422 error: "..." fields: {titre: "est obligatoire"}})`.
-/// When all that is wrong is a unique value already taken, the status is
-/// 409: the record is valid, it conflicts with a row.
+/// When all that is wrong is a unique value already taken, or a reference
+/// to a row that does not exist, the status is 409: the record is valid,
+/// it conflicts with the rows.
 fn invalid(it: &Interp, errors: Vec<(String, String)>) -> Value {
-    let status = if errors.iter().all(|(_, e)| *e == taken()) { 409 } else { 422 };
+    let status = if errors.iter().all(|(_, e)| conflicts(e)) { 409 } else { 422 };
     let mut fields = Record::new();
     for (k, v) in &errors {
         fields.set(Rc::from(k.as_str()), Value::text(v));
@@ -750,7 +992,7 @@ fn invalid(it: &Interp, errors: Vec<(String, String)>) -> Value {
 }
 
 fn db_error(it: &Interp, msg: String) -> Value {
-    let status = if msg.contains("unique") { 409 } else { 500 };
+    let status = if msg.contains("unique") || msg.contains(&tr(NO_PARENT.0, NO_PARENT.1)) { 409 } else { 500 };
     it.err(util::record(vec![("status", Value::Int(status)), ("error", Value::text(&msg))]))
 }
 
@@ -889,19 +1131,31 @@ fn db_insert(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 }
 
 fn insert_one(it: &mut Interp, m: &Model, input: &Record, span: Span) -> Fallible<Value> {
-    match prepare(m, input, false, None) {
-        Err(errors) => Ok(invalid(it, errors)),
+    together(it, m, |it| match prepare(m, input, false, None) {
+        Err(errors) => invalid(it, errors),
         Ok((cols, cells)) => match super::insert(m, &cols, cells) {
             Ok(row) => {
                 let v = row_value(it, m, &row);
-                Ok(it.ok(v))
+                it.ok(v)
             }
-            Err(e) => {
-                let _ = span;
-                Ok(db_error(it, e))
-            }
+            Err(e) => db_error(it, e),
         },
+    })
+    .map_err(|e| error("db.insert", e, span))
+}
+
+/// A write of Facile's own code (the admin panel), in one transaction
+/// with what it looks at in other tables.
+fn together_checked<R>(m: &Model, mut write: impl FnMut() -> Result<R, Refused>) -> Result<R, Refused> {
+    if !m.refers_checked() {
+        return write();
     }
+    super::transaction(|| {
+        let out = write();
+        let keep = out.is_ok();
+        (out, keep)
+    })
+    .map_err(Refused::Database)?
 }
 
 /// Why a row was not written, for the code of Facile that writes rows
@@ -919,8 +1173,10 @@ pub(crate) enum Refused {
 /// fields, then added. The row, in the order of `Model::columns`.
 pub(crate) fn insert_checked(m: &Model, input: &Record) -> Result<super::Row, Refused> {
     mark_impure();
-    let (cols, cells) = prepare(m, input, false, None).map_err(Refused::Invalid)?;
-    super::insert(m, &cols, cells).map_err(Refused::Database)
+    together_checked(m, || {
+        let (cols, cells) = prepare(m, input, false, None).map_err(Refused::Invalid)?;
+        super::insert(m, &cols, cells).map_err(Refused::Database)
+    })
 }
 
 /// What the rules of the fields say of a record, without writing it: of
@@ -933,12 +1189,14 @@ pub(crate) fn rule_errors(m: &Model, input: &Record, id: Option<i64>) -> Vec<(St
 /// What `db.update` does with the fields given for the row of an id.
 pub(crate) fn update_checked(m: &Model, id: i64, input: &Record) -> Result<(), Refused> {
     mark_impure();
-    let (cols, cells) = prepare(m, input, true, Some(id)).map_err(Refused::Invalid)?;
-    match super::update(m, &by_id(id), &cols, cells) {
-        Ok(0) => Err(Refused::Missing),
-        Ok(_) => Ok(()),
-        Err(e) => Err(Refused::Database(e)),
-    }
+    together_checked(m, || {
+        let (cols, cells) = prepare(m, input, true, Some(id)).map_err(Refused::Invalid)?;
+        match super::update(m, &by_id(id), &cols, cells) {
+            Ok(0) => Err(Refused::Missing),
+            Ok(_) => Ok(()),
+            Err(e) => Err(Refused::Database(e)),
+        }
+    })
 }
 
 fn db_insert_all(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -979,7 +1237,11 @@ fn id_arg(a: &[Value], i: usize, f: &str, span: Span) -> Fallible<i64> {
     }
 }
 
-fn update_one(it: &mut Interp, m: &Model, id: i64, input: &Record, partial: bool) -> Value {
+fn update_one(it: &mut Interp, m: &Model, id: i64, input: &Record, partial: bool, span: Span) -> Fallible<Value> {
+    together(it, m, |it| update_row(it, m, id, input, partial)).map_err(|e| error("db.update", e, span))
+}
+
+fn update_row(it: &mut Interp, m: &Model, id: i64, input: &Record, partial: bool) -> Value {
     match prepare(m, input, partial, Some(id)) {
         Err(errors) => invalid(it, errors),
         Ok((cols, cells)) => match super::update(m, &by_id(id), &cols, cells) {
@@ -1004,7 +1266,7 @@ fn db_update(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let m = model_arg(a, "db.update", span)?;
     let id = id_arg(a, 1, "db.update", span)?;
     let input = record_arg(a, 2, "db.update", span)?;
-    Ok(update_one(it, &m, id, input, true))
+    update_one(it, &m, id, input, true, span)
 }
 
 /// `db.save(taches tache)`: inserts a record without id, updates one with an id.
@@ -1016,7 +1278,7 @@ fn db_save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         Some(id) => {
             let rest = input.without("id");
             let rest = rest.without("created_at").without("updated_at");
-            Ok(update_one(it, &m, id, &rest, true))
+            update_one(it, &m, id, &rest, true, span)
         }
         None => insert_one(it, &m, input, span),
     }
@@ -1037,30 +1299,55 @@ fn db_update_where(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> 
             span,
         ));
     }
-    match prepare(&m, input, true, None) {
-        Err(errors) => Ok(invalid(it, errors)),
-        Ok((cols, cells)) => match super::update(&m, &q, &cols, cells) {
-            Ok(n) => Ok(it.ok(Value::Int(n))),
-            Err(e) => Ok(db_error(it, e)),
-        },
+    let given = |name: &String| {
+        let relation = m.field(name).and_then(|f| f.refers.as_ref()).map(|(_, r)| r.as_str());
+        input.get(name).is_some() || relation.is_some_and(|r| input.get(r).is_some())
+    };
+    if let Some(group) = m.uniques.iter().find(|g| g.iter().any(given)) {
+        return Err(error(
+            "db.update_where",
+            tr(
+                &format!("the fields {} are unique together: change their rows one by one, with `db.update`", group.join(", ")),
+                &format!("les champs {} sont uniques ensemble : changez leurs lignes une à une, avec `db.update`", group.join(", ")),
+            ),
+            span,
+        ));
     }
+    together(it, &m, |it| match prepare(&m, input, true, None) {
+        Err(errors) => invalid(it, errors),
+        Ok((cols, cells)) => match super::update(&m, &q, &cols, cells) {
+            Ok(n) => it.ok(Value::Int(n)),
+            Err(e) => db_error(it, e),
+        },
+    })
+    .map_err(|e| error("db.update_where", e, span))
 }
 
 fn db_delete(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.delete", span)?;
     let id = id_arg(a, 1, "db.delete", span)?;
-    let _ = it;
-    let n = super::delete(&m, &by_id(id)).map_err(|e| error("db.delete", e, span))?;
-    Ok(Value::Bool(n > 0))
+    match super::delete_checked(&m, &by_id(id)) {
+        Ok(n) => Ok(Value::Bool(n > 0)),
+        Err(Refusal::Restricted(why)) => Ok(restricted(it, why)),
+        Err(Refusal::Database(e)) => Err(error("db.delete", e, span)),
+    }
 }
 
-fn db_delete_where(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+/// `Err({status: 409 error: "..."})`: rows of another table still belong to the rows to delete.
+fn restricted(it: &Interp, why: String) -> Value {
+    it.err(util::record(vec![("status", Value::Int(409)), ("error", Value::text(&why))]))
+}
+
+fn db_delete_where(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let m = model_arg(a, "db.delete_where", span)?;
     let q = Query::from_value(&a[0], &m).map_err(|e| error("db.delete_where", e, span))?;
-    let n = super::delete(&m, &q).map_err(|e| error("db.delete_where", e, span))?;
-    Ok(Value::Int(n))
+    match super::delete_checked(&m, &q) {
+        Ok(n) => Ok(Value::Int(n)),
+        Err(Refusal::Restricted(why)) => Ok(restricted(it, why)),
+        Err(Refusal::Database(e)) => Err(error("db.delete_where", e, span)),
+    }
 }
 
 /// `db.paginate(q page per_page)`: `{items page per_page total pages}`.
@@ -1161,17 +1448,17 @@ fn db_validate(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 
 pub static ORM: &[Builtin] = &[
     host!("model", "model(table fields options)", 2, 3, model,
-        "A model: a table and its fields. `model(\"tasks\" {title: :text done: field(:bool {default: false})})`. Options: `{timestamps: false}`. A model is also the query of all its rows.",
-        "Un modèle : une table et ses champs. `model(\"taches\" {titre: :text fait: field(:bool {default: false})})`. Options : `{timestamps: false}`. Un modèle est aussi la requête de toutes ses lignes."),
+        "A model: a table and its fields. `model(\"taches\" {titre: :text fait: field(:bool {default: false})})`. Options: `{timestamps: false}`, `{id: :uuid}` or `{id: :text}` (the kind of `id`, an integer made by the database without it), `{unique: [[:user :team]]}` and `{index: [[:team :role]]}` (fields unique, or indexed, together). A model is also the query of all its rows.",
+        "Un modèle : une table et ses champs. `model(\"taches\" {titre: :text fait: field(:bool {default: false})})`. Options : `{timestamps: false}`, `{id: :uuid}` ou `{id: :text}` (la sorte de `id`, un entier fait par la base sans cela), `{unique: [[:membre :equipe]]}` et `{index: [[:equipe :role]]}` (des champs uniques, ou indexés, ensemble). Un modèle est aussi la requête de toutes ses lignes."),
     host!("field", "field(kind options)", 1, 2, field_fn,
-        "A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: \"x\" index: true})`.",
-        "Un champ avec des règles : `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: \"x\" index: true})`."),
+        "A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: \"x\" index: true})`. Kinds: :text, :int, :float, :bool, :date, :datetime, :time, :json, :uuid, :binary. `column: \"e_mail\"` keeps it under another column name; `fulltext: true` prepares a text for `:matches`.",
+        "Un champ avec des règles : `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: \"x\" index: true})`. Sortes : :text, :int, :float, :bool, :date, :datetime, :time, :json, :uuid, :binary. `column: \"e_mail\"` le garde sous un autre nom de colonne ; `fulltext: true` prépare un texte pour `:matches`."),
     host!("belongs_to", "belongs_to(table options)", 1, 2, belongs_to,
-        "A relation to a row of another table: `project: belongs_to(\"projects\")` stores `project_id`; `include(q :project)` adds the row.",
-        "Une relation vers une ligne d'une autre table : `projet: belongs_to(\"projets\")` enregistre `projet_id` ; `include(q :projet)` ajoute la ligne."),
+        "A relation to a row of another table: `projet: belongs_to(\"projets\")` stores `projet_id`; `include(q :projet)` adds the row. The row must exist (409 otherwise), and `on_delete` says what deleting it does: `:restrict` (the default: refused while rows belong to it), `:cascade`, `:set_null`, or `:ignore` (nothing is checked).",
+        "Une relation vers une ligne d'une autre table : `projet: belongs_to(\"projets\")` enregistre `projet_id` ; `include(q :projet)` ajoute la ligne. La ligne doit exister (409 sinon), et `on_delete` dit ce que fait sa suppression : `:restrict` (par défaut : refusée tant que des lignes lui appartiennent), `:cascade`, `:set_null`, ou `:ignore` (rien n'est vérifié)."),
     host!("has_many", "has_many(table field)", 2, 2, has_many,
-        "The rows of another table that refer to this one: `tasks: has_many(\"tasks\" :project)`; `include(q :tasks)` adds them.",
-        "Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many(\"taches\" :projet)` ; `include(q :taches)` les ajoute."),
+        "The rows of another table that refer to this one: `taches: has_many(\"taches\" :projet)`; `include(q :taches)` adds them. Through a table between the two (many to many): `etiquettes: has_many(\"etiquettes\" {through: \"articles_etiquettes\"})`.",
+        "Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many(\"taches\" :projet)` ; `include(q :taches)` les ajoute. À travers une table entre les deux (plusieurs à plusieurs) : `etiquettes: has_many(\"etiquettes\" {through: \"articles_etiquettes\"})`."),
     host!("where", "where(query field operator value)", 3, 4, where_fn,
         "Keeps the rows where the field has the value (`where(q :done false)`), or compares it: `where(q :price \"<\" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`.",
         "Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix \"<\" 10)`, `:contains`, `:starts_with`, `:ends_with` (sans la casse), `:like` et `:ilike` (`%` un texte quelconque, `_` un caractère), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`."),
@@ -1314,15 +1601,23 @@ pub static DB: &[Builtin] = &[
         "Changes every row of a query: `Ok(number of rows)`.",
         "Change toutes les lignes d'une requête : `Ok(nombre de lignes)`."
     ),
-    host!("delete", "db.delete(model id)", 2, 2, db_delete, "Deletes a row: whether it existed.", "Supprime une ligne : si elle existait."),
+    host!(
+        "delete",
+        "db.delete(model id)",
+        2,
+        2,
+        db_delete,
+        "Deletes a row: whether it existed. The rows that belong to it follow their `on_delete`; when one of them holds it back (`:restrict`), `Err({status: 409 error})` and nothing is deleted.",
+        "Supprime une ligne : si elle existait. Les lignes qui lui appartiennent suivent leur `on_delete` ; quand l'une d'elles la retient (`:restrict`), `Err({status: 409 error})` et rien n'est supprimé."
+    ),
     host!(
         "delete_where",
         "db.delete_where(query)",
         1,
         1,
         db_delete_where,
-        "Deletes the rows of a query: how many.",
-        "Supprime les lignes d'une requête : combien."
+        "Deletes the rows of a query: how many (or `Err({status: 409 error})`, and nothing deleted, when rows of another model hold one back).",
+        "Supprime les lignes d'une requête : combien (ou `Err({status: 409 error})`, et rien de supprimé, quand des lignes d'un autre modèle en retiennent une)."
     ),
     host!(
         "paginate",

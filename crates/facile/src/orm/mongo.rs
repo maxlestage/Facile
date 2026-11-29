@@ -248,8 +248,17 @@ pub fn document(m: &Model, id: i64, cols: &[String], cells: &[Cell]) -> Json {
 
 /// What changes rows: the fields given a value are set, the ones emptied are removed.
 pub fn changes(m: &Model, cols: &[String], cells: &[Cell]) -> Json {
+    adjustments(m, cols, cells, &[])
+}
+
+/// [`changes`], with numbers added to fields by MongoDB itself (`$inc`: a
+/// field the document lacks counts as 0).
+pub fn adjustments(m: &Model, cols: &[String], cells: &[Cell], adds: &[(String, Cell)]) -> Json {
     let (mut set, mut unset) = (Map::new(), Map::new());
     for (c, v) in cols.iter().zip(cells) {
+        if adds.iter().any(|(a, _)| a == c) {
+            continue;
+        }
         match v {
             Cell::Null => unset.insert(c.clone(), json!("")),
             v => set.insert(c.clone(), stored(v, m.kind_of(c))),
@@ -261,6 +270,9 @@ pub fn changes(m: &Model, cols: &[String], cells: &[Cell]) -> Json {
     }
     if !unset.is_empty() {
         o.insert("$unset".into(), Json::Object(unset));
+    }
+    if !adds.is_empty() {
+        o.insert("$inc".into(), Json::Object(adds.iter().map(|(c, by)| (c.clone(), cell_json(by))).collect()));
     }
     Json::Object(o)
 }
@@ -511,6 +523,24 @@ mod driver {
                 let index = IndexModel::builder().keys(doc! {f.name.clone(): 1}).options(options).build();
                 coll.create_index(index).run().map_err(err)?;
             }
+            // The groups of fields indexed, or unique, together.
+            let groups = m.uniques.iter().map(|g| (g, true)).chain(m.indexes.iter().map(|g| (g, false)));
+            for (group, unique) in groups {
+                let mut keys = Document::new();
+                let mut present = Document::new();
+                for c in group {
+                    keys.insert(c.clone(), 1);
+                    present.insert(c.clone(), doc! {"$exists": true});
+                }
+                let mut options = IndexOptions::default();
+                options.name = Some(format!("{}_{}_{}", m.table, group.join("_"), if unique { "unique" } else { "index" }));
+                if unique {
+                    options.unique = Some(true);
+                    // Only among the rows that have every field of the group.
+                    options.partial_filter_expression = Some(present);
+                }
+                coll.create_index(IndexModel::builder().keys(keys).options(options).build()).run().map_err(err)?;
+            }
             Ok(())
         }
 
@@ -582,10 +612,14 @@ mod driver {
         }
 
         fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+            self.adjust(m, q, cols, cells, &[])
+        }
+
+        fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
             let filter = self.target(m, q)?;
             self.remember(&m.table, &filter)?;
             let coll = self.collection(&m.table);
-            let action = coll.update_many(filter, document_of(&changes(m, cols, &cells)));
+            let action = coll.update_many(filter, document_of(&adjustments(m, cols, &cells, adds)));
             let done = match &mut self.session {
                 Some(s) => action.session(s).run(),
                 None => action.run(),
@@ -681,6 +715,7 @@ mod tests {
             email: false,
             one_of: Vec::new(),
             refers: refers.map(|(t, r)| (t.to_string(), r.to_string())),
+            ..Default::default()
         };
         Model {
             table: "taches".into(),
@@ -693,6 +728,7 @@ mod tests {
             ],
             has_many: vec![],
             timestamps: true,
+            ..Default::default()
         }
     }
 

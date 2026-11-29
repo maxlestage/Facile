@@ -232,8 +232,14 @@ impl Table {
 
     /// Changes the rows of the query; their ids.
     pub fn update(&mut self, q: &Query, cols: &[String], cells: &[Cell]) -> Vec<i64> {
+        self.adjust(q, cols, cells, &[])
+    }
+
+    /// Changes the rows of the query, adding numbers to some of their columns; their ids.
+    pub fn adjust(&mut self, q: &Query, cols: &[String], cells: &[Cell], adds: &[(String, Cell)]) -> Vec<i64> {
         let ids = self.ids(q);
         let at: Vec<usize> = cols.iter().map(|c| self.position_or_add(c)).collect();
+        let added: Vec<usize> = adds.iter().map(|(c, _)| self.position_or_add(c)).collect();
         let width = self.columns.len();
         for id in &ids {
             if let Some(r) = self.rows.get_mut(id) {
@@ -241,7 +247,12 @@ impl Table {
                     r.resize(width, Cell::Null);
                 }
                 for (i, v) in at.iter().zip(cells.iter()) {
-                    r[*i] = v.clone();
+                    if !added.contains(i) {
+                        r[*i] = v.clone();
+                    }
+                }
+                for (i, (_, by)) in added.iter().zip(adds) {
+                    r[*i] = super::added(&r[*i], by);
                 }
             }
         }
@@ -392,9 +403,14 @@ impl Backend for Memory {
     }
 
     fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+        self.adjust(m, q, cols, cells, &[])
+    }
+
+    fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+        // Under the lock of the tables from the read to the write: no other worker comes between.
         let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let t = s.tables.get_mut(&m.table).ok_or_else(|| missing(m))?;
-        let ids = t.update(q, cols, &cells);
+        let ids = t.adjust(q, cols, &cells, adds);
         if s.journal.is_some() && !ids.is_empty() {
             let t = &s.tables[&m.table];
             let lines = ids.iter().map(|id| file::put_line(&m.table, t, *id)).collect();
@@ -504,8 +520,15 @@ mod tests {
             email: false,
             one_of: Vec::new(),
             refers: None,
+            ..Default::default()
         };
-        Model { table: table.into(), fields: fields.iter().map(field).collect(), has_many: Vec::new(), timestamps: false }
+        Model {
+            table: table.into(),
+            fields: fields.iter().map(field).collect(),
+            has_many: Vec::new(),
+            timestamps: false,
+            ..Default::default()
+        }
     }
 
     #[test]

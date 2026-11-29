@@ -187,10 +187,10 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 
 | Fonction | Effet |
 |---|---|
-| `model(table fields options)` | Un modèle : une table et ses champs. `model("taches" {titre: :text fait: field(:bool {default: false})})`. Options : `{timestamps: false}`. Un modèle est aussi la requête de toutes ses lignes. |
-| `field(kind options)` | Un champ avec des règles : `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. |
-| `belongs_to(table options)` | Une relation vers une ligne d'une autre table : `projet: belongs_to("projets")` enregistre `projet_id` ; `include(q :projet)` ajoute la ligne. |
-| `has_many(table field)` | Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many("taches" :projet)` ; `include(q :taches)` les ajoute. |
+| `model(table fields options)` | Un modèle : une table et ses champs. `model("taches" {titre: :text fait: field(:bool {default: false})})`. Options : `{timestamps: false}`, `{id: :uuid}` ou `{id: :text}` (la sorte de `id`, un entier fait par la base sans cela), `{unique: [[:membre :equipe]]}` et `{index: [[:equipe :role]]}` (des champs uniques, ou indexés, ensemble). Un modèle est aussi la requête de toutes ses lignes. |
+| `field(kind options)` | Un champ avec des règles : `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. Sortes : :text, :int, :float, :bool, :date, :datetime, :time, :json, :uuid, :binary. `column: "e_mail"` le garde sous un autre nom de colonne ; `fulltext: true` prépare un texte pour `:matches`. |
+| `belongs_to(table options)` | Une relation vers une ligne d'une autre table : `projet: belongs_to("projets")` enregistre `projet_id` ; `include(q :projet)` ajoute la ligne. La ligne doit exister (409 sinon), et `on_delete` dit ce que fait sa suppression : `:restrict` (par défaut : refusée tant que des lignes lui appartiennent), `:cascade`, `:set_null`, ou `:ignore` (rien n'est vérifié). |
+| `has_many(table field)` | Les lignes d'une autre table qui renvoient à celle-ci : `taches: has_many("taches" :projet)` ; `include(q :taches)` les ajoute. À travers une table entre les deux (plusieurs à plusieurs) : `etiquettes: has_many("etiquettes" {through: "articles_etiquettes"})`. |
 | `where(query field operator value)` | Garde les lignes où le champ a la valeur (`where(q :fait false)`), ou le compare : `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (sans la casse), `:like` et `:ilike` (`%` un texte quelconque, `_` un caractère), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
 | `where_not(query field operator value)` | Garde les lignes pour lesquelles la condition est fausse : `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])`. Avec une liste de conditions, les lignes qui ne les remplissent pas toutes. Une ligne dont le champ est vide n'est pas gardée (comme en SQL) : ajoutez `where_any` avec `:is_null` pour la garder. |
 | `where_any(query conditions)` | Garde les lignes qui remplissent l'une des conditions : `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. Une condition peut être une liste de conditions à remplir toutes (`[[:a 1] [:b 2]]`), ou le contraire d'une condition (`[:not [:a 1]]`). |
@@ -220,8 +220,8 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `db.update(model id changes)` | Change les champs donnés d'une ligne : `Ok(enregistrement)`, `Err(:not_found)` ou `Err({status: 422 ...})` (409 pour une valeur unique déjà prise). |
 | `db.save(model record)` | Insère un enregistrement sans id, met à jour un enregistrement qui en a un. |
 | `db.update_where(query changes)` | Change toutes les lignes d'une requête : `Ok(nombre de lignes)`. |
-| `db.delete(model id)` | Supprime une ligne : si elle existait. |
-| `db.delete_where(query)` | Supprime les lignes d'une requête : combien. |
+| `db.delete(model id)` | Supprime une ligne : si elle existait. Les lignes qui lui appartiennent suivent leur `on_delete` ; quand l'une d'elles la retient (`:restrict`), `Err({status: 409 error})` et rien n'est supprimé. |
+| `db.delete_where(query)` | Supprime les lignes d'une requête : combien (ou `Err({status: 409 error})`, et rien de supprimé, quand des lignes d'un autre modèle en retiennent une). |
 | `db.paginate(query page per_page)` | Une page de lignes : `{items page per_page total pages}` (20 par page sauf indication). |
 | `db.transaction(function)` | Exécute la fonction dans une transaction : gardée si elle renvoie autre chose que `Err(...)`, annulée sinon. Quand la base signale un conflit avec une autre transaction (un interblocage, un échec de sérialisation), la fonction est exécutée de nouveau, cinq fois en tout. |
 | `db.sql(sql parameters)` | Du SQL écrit à la main (SQLite, PostgreSQL, MySQL, Nuage DB), avec `?` pour les paramètres : `Ok(enregistrements)` ou `Err(message)`. |

@@ -209,6 +209,10 @@ fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         "delete" => match id_value(&id) {
             Some(id) => {
                 let done = call(it, "delete", vec![model, id], span)?;
+                // Rows of another model still belong to it: 409, with what to do.
+                if variant_name(&done).as_deref() == Some("Err") {
+                    return Ok(done);
+                }
                 Ok(if matches!(done, Value::Bool(true)) { respond::response_value(204, Vec::new(), "") } else { not_found() })
             }
             None => Ok(not_found()),

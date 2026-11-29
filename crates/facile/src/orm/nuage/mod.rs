@@ -29,7 +29,7 @@ use facile_core::util::tr;
 
 use super::model::{Kind, Model};
 use super::query::{Dialect, Query, Sql};
-use super::sql::{add_columns, aggregate_sql, create_table, delete_sql, indexes, insert_sql, message, select_sql, update_sql};
+use super::sql::{add_columns, adjust_sql, aggregate_sql, create_table, delete_sql, indexes, insert_sql, message, select_sql, update_sql};
 use super::{Backend, Cell, Row};
 
 const D: Dialect = Dialect::Nuage;
@@ -347,8 +347,19 @@ impl Backend for Nuage {
         Ok(self.run(update_sql(m, q, cols, cells, D), false)?.affected)
     }
 
+    fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+        Ok(self.run(adjust_sql(m, q, cols, cells, adds, D), false)?.affected)
+    }
+
     fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
         Ok(self.run(delete_sql(m, q, D), false)?.affected)
+    }
+
+    fn run(&mut self, text: &str, params: Vec<Cell>) -> Result<super::Ran, String> {
+        if gives_rows(text) {
+            return self.raw(text, params).map(|(names, rows)| super::Ran::Rows(names, rows));
+        }
+        self.try_run(text, params, false).map(|a| super::Ran::Changed(a.affected)).map_err(|f| self.fail(f))
     }
 
     fn raw(&mut self, text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {

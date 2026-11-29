@@ -10,12 +10,22 @@ use super::model::{Field, Kind, Model};
 use super::query::{quote_of, write_order_limit, write_where, Dialect, Query, Sql};
 use super::Cell;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-use super::{Backend, Row};
+use super::{Backend, Ran, Row};
 
 /// The longest text MySQL lets a unique or indexed column hold when the field says no `max`.
 const MYSQL_KEY_TEXT: usize = 255;
 
-fn column_type(kind: Kind, field: Option<&Field>, d: Dialect) -> String {
+/// Whether a field is part of an index, alone or with others.
+fn keyed(m: &Model, f: &Field) -> bool {
+    f.unique || f.index || m.uniques.iter().chain(&m.indexes).any(|g| g.contains(&f.name))
+}
+
+/// The type of the column of a field of the model.
+fn type_of(m: &Model, f: &Field, d: Dialect) -> String {
+    column_type(f.kind, Some(f), keyed(m, f), d)
+}
+
+fn column_type(kind: Kind, field: Option<&Field>, keyed: bool, d: Dialect) -> String {
     match (kind, d) {
         (Kind::Int, Dialect::Sqlite) => "INTEGER".into(),
         (Kind::Int, _) => "BIGINT".into(),
@@ -27,11 +37,11 @@ fn column_type(kind: Kind, field: Option<&Field>, d: Dialect) -> String {
         // MySQL cannot index a TEXT column whole: a text that is unique or
         // indexed is a VARCHAR there, as long as the field's `max` (255 without one).
         (Kind::Text, Dialect::Mysql) => match field {
-            Some(f) if f.unique || f.index => format!("VARCHAR({})", mysql_key_length(f)),
+            Some(f) if keyed => format!("VARCHAR({})", mysql_key_length(f)),
             _ => "LONGTEXT".into(),
         },
-        (Kind::Json, Dialect::Mysql) => "LONGTEXT".into(),
-        (Kind::Date | Kind::DateTime, Dialect::Mysql) => "VARCHAR(40)".into(),
+        (Kind::Json | Kind::Binary, Dialect::Mysql) => "LONGTEXT".into(),
+        (Kind::Date | Kind::DateTime | Kind::Time | Kind::Uuid, Dialect::Mysql) => "VARCHAR(40)".into(),
         _ => "TEXT".into(),
     }
 }
@@ -57,10 +67,10 @@ pub(super) fn create_table(m: &Model, d: Dialect) -> String {
         Dialect::Mysql => "`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY".to_string(),
     }];
     for f in &m.fields {
-        cols.push(format!("{} {}", name(&f.name, d), column_type(f.kind, Some(f), d)));
+        cols.push(format!("{} {}", name(&f.name, d), type_of(m, f, d)));
     }
     if m.timestamps {
-        let ty = column_type(Kind::DateTime, None, d);
+        let ty = column_type(Kind::DateTime, None, false, d);
         cols.push(format!("{} {ty}", name("created_at", d)));
         cols.push(format!("{} {ty}", name("updated_at", d)));
     }
@@ -85,23 +95,54 @@ fn index_name(m: &Model, f: &Field, d: Dialect) -> String {
     full
 }
 
+/// The name of the index of several columns: `adhesions_membre_id_equipe_id_unique`.
+/// A name longer than every database allows is shortened, and still its own.
+fn group_index_name(m: &Model, columns: &[String], unique: bool) -> String {
+    let suffix = if unique { "unique" } else { "index" };
+    let full = format!("{}_{}_{suffix}", m.table, columns.join("_"));
+    if full.len() > 63 {
+        let mut c = flate2::Crc::new();
+        c.update(full.as_bytes());
+        return format!("{:.22}_{:.22}_{:08x}_{suffix}", m.table, columns.join("_"), c.sum());
+    }
+    full
+}
+
+/// The indexes of several columns (`{unique: [[:a :b]] index: [[:c :d]]}`):
+/// their names, whether they are unique, and their columns.
+pub(super) fn group_indexes(m: &Model) -> Vec<(String, bool, &[String])> {
+    let uniques = m.uniques.iter().map(|g| (group_index_name(m, g, true), true, g.as_slice()));
+    let indexes = m.indexes.iter().map(|g| (group_index_name(m, g, false), false, g.as_slice()));
+    uniques.chain(indexes).collect()
+}
+
+/// A column in an index. A JSON column is a LONGTEXT in MySQL: its index
+/// covers the beginning of the text.
+fn indexed(m: &Model, column: &str, d: Dialect) -> String {
+    if d == Dialect::Mysql && matches!(m.kind_of(column), Some(Kind::Json | Kind::Binary)) {
+        format!("{}({MYSQL_KEY_TEXT})", name(column, d))
+    } else {
+        name(column, d)
+    }
+}
+
 /// The indexes of the model: their names, and the statements that make them.
 pub(super) fn indexes(m: &Model, d: Dialect) -> Vec<(String, String)> {
     let mut out = Vec::new();
+    // SQLite and PostgreSQL only make the index when it is not there; for MySQL, the caller looks first.
+    let guard = if d == Dialect::Mysql { "" } else { "IF NOT EXISTS " };
+    let mut push = |index: String, unique: bool, columns: Vec<String>| {
+        let unique = if unique { "UNIQUE " } else { "" };
+        let statement = format!("CREATE {unique}INDEX {guard}{} ON {} ({})", name(&index, d), name(&m.table, d), columns.join(", "));
+        out.push((index, statement));
+    };
     for f in &m.fields {
-        if !(f.unique || f.index) {
-            continue;
+        if f.unique || f.index {
+            push(index_name(m, f, d), f.unique, vec![indexed(m, &f.name, d)]);
         }
-        let index = index_name(m, f, d);
-        let unique = if f.unique { "UNIQUE " } else { "" };
-        // SQLite and PostgreSQL only make the index when it is not there; for MySQL, the caller looks first.
-        let guard = if d == Dialect::Mysql { "" } else { "IF NOT EXISTS " };
-        // A JSON column is a LONGTEXT in MySQL: its index covers the beginning of the text.
-        let length = if d == Dialect::Mysql && f.kind == Kind::Json { format!("({MYSQL_KEY_TEXT})") } else { String::new() };
-        out.push((
-            index.clone(),
-            format!("CREATE {unique}INDEX {guard}{} ON {} ({}{length})", name(&index, d), name(&m.table, d), name(&f.name, d)),
-        ));
+    }
+    for (index, unique, columns) in group_indexes(m) {
+        push(index, unique, columns.iter().map(|c| indexed(m, c, d)).collect());
     }
     out
 }
@@ -112,13 +153,13 @@ pub(super) fn add_columns(m: &Model, existing: &[String], d: Dialect) -> Vec<Str
     let table = name(&m.table, d);
     for f in &m.fields {
         if !existing.iter().any(|c| c == &f.name) {
-            out.push(format!("ALTER TABLE {table} ADD COLUMN {} {}", name(&f.name, d), column_type(f.kind, Some(f), d)));
+            out.push(format!("ALTER TABLE {table} ADD COLUMN {} {}", name(&f.name, d), type_of(m, f, d)));
         }
     }
     if m.timestamps {
         for c in ["created_at", "updated_at"] {
             if !existing.iter().any(|x| x == c) {
-                out.push(format!("ALTER TABLE {table} ADD COLUMN {} {}", name(c, d), column_type(Kind::DateTime, None, d)));
+                out.push(format!("ALTER TABLE {table} ADD COLUMN {} {}", name(c, d), column_type(Kind::DateTime, None, false, d)));
             }
         }
     }
@@ -214,13 +255,29 @@ pub(super) fn insert_sql(m: &Model, cols: &[String], cells: Vec<Cell>, d: Dialec
 }
 
 pub(super) fn update_sql(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, d: Dialect) -> Sql {
+    adjust_sql(m, q, cols, cells, &[], d)
+}
+
+/// `UPDATE ... SET a = ?, n = COALESCE(n, 0) + ?`: values given to columns,
+/// and numbers added to others by the database itself.
+pub(super) fn adjust_sql(m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)], d: Dialect) -> Sql {
     let mut sql = Sql::new(d);
     sql.push("UPDATE ").ident(&m.table).push(" SET ");
-    for (i, (c, v)) in cols.iter().zip(cells).enumerate() {
-        if i > 0 {
+    let mut first = true;
+    for (c, v) in cols.iter().zip(cells) {
+        if adds.iter().any(|(a, _)| a == c) {
+            continue;
+        }
+        if !std::mem::take(&mut first) {
             sql.push(", ");
         }
         sql.ident(c).push(" = ").param(v);
+    }
+    for (c, by) in adds {
+        if !std::mem::take(&mut first) {
+            sql.push(", ");
+        }
+        sql.ident(c).push(" = COALESCE(").ident(c).push(", 0) + ").param(by.clone());
     }
     write_filtered(&mut sql, m, q);
     sql
@@ -424,8 +481,21 @@ mod lite {
             self.execute(&update_sql(m, q, cols, cells, Dialect::Sqlite))
         }
 
+        fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+            self.execute(&adjust_sql(m, q, cols, cells, adds, Dialect::Sqlite))
+        }
+
         fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
             self.execute(&delete_sql(m, q, Dialect::Sqlite))
+        }
+
+        fn run(&mut self, text: &str, params: Vec<Cell>) -> Result<Ran, String> {
+            let reads = self.0.prepare(text).map_err(err)?.column_count() > 0;
+            if reads {
+                return self.raw(text, params).map(|(names, rows)| Ran::Rows(names, rows));
+            }
+            let mut st = self.0.prepare(text).map_err(err)?;
+            st.execute(params_from_iter(params.iter())).map(|n| Ran::Changed(n as i64)).map_err(err)
         }
 
         fn raw(&mut self, text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
@@ -628,8 +698,22 @@ mod pg {
             self.execute(&update_sql(m, q, cols, cells, Dialect::Postgres))
         }
 
+        fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+            self.execute(&adjust_sql(m, q, cols, cells, adds, Dialect::Postgres))
+        }
+
         fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
             self.execute(&delete_sql(m, q, Dialect::Postgres))
+        }
+
+        fn run(&mut self, text: &str, ps: Vec<Cell>) -> Result<Ran, String> {
+            let st = self.0.prepare(text).map_err(err)?;
+            if !st.columns().is_empty() {
+                let names = st.columns().iter().map(|c| c.name().to_string()).collect();
+                let rs = self.0.query(&st, &params(&ps)).map_err(err)?;
+                return Ok(Ran::Rows(names, rs.iter().map(|r| (0..r.len()).map(|i| read(r, i)).collect()).collect()));
+            }
+            self.0.execute(&st, &params(&ps)).map(|n| Ran::Changed(n as i64)).map_err(err)
         }
 
         fn raw(&mut self, text: &str, ps: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
@@ -885,16 +969,16 @@ mod my {
                 }
                 // A text column made before it was unique or indexed is a
                 // LONGTEXT: it becomes a VARCHAR, which an index can cover.
-                let column = m.fields.iter().find(|f| index_name(m, f, d) == index);
-                if let Some(f) = column.filter(|f| f.kind == Kind::Text) {
+                let group = group_indexes(m).into_iter().find(|(n, _, _)| *n == index).map(|(_, _, columns)| columns);
+                let covered = m.fields.iter().filter(|f| match group {
+                    Some(columns) => columns.contains(&f.name),
+                    None => index_name(m, f, d) == index,
+                });
+                for f in covered.filter(|f| f.kind == Kind::Text) {
                     let is_text = columns.iter().any(|r| r[0].as_text() == f.name && r[1].as_text().to_lowercase().ends_with("text"));
-                    if is_text {
-                        statements.push(format!(
-                            "ALTER TABLE {} MODIFY {} {}",
-                            name(&m.table, d),
-                            name(&f.name, d),
-                            column_type(f.kind, Some(f), d)
-                        ));
+                    let modify = format!("ALTER TABLE {} MODIFY {} {}", name(&m.table, d), name(&f.name, d), type_of(m, f, d));
+                    if is_text && !statements.contains(&modify) {
+                        statements.push(modify);
                     }
                 }
                 statements.push(statement);
@@ -938,9 +1022,19 @@ mod my {
             Ok(self.run(&sql.text, &sql.params, None)?.affected)
         }
 
+        fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
+            let sql = adjust_sql(m, q, cols, cells, adds, Dialect::Mysql);
+            Ok(self.run(&sql.text, &sql.params, None)?.affected)
+        }
+
         fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
             let sql = delete_sql(m, q, Dialect::Mysql);
             Ok(self.run(&sql.text, &sql.params, None)?.affected)
+        }
+
+        fn run(&mut self, text: &str, params: Vec<Cell>) -> Result<Ran, String> {
+            let a = Mysql::run(self, text, &params, None)?;
+            Ok(if a.names.is_empty() { Ran::Changed(a.affected) } else { Ran::Rows(a.names, a.rows) })
         }
 
         fn raw(&mut self, text: &str, params: Vec<Cell>) -> Result<(Vec<String>, Vec<Row>), String> {
@@ -1009,7 +1103,7 @@ mod tests {
     use crate::orm::query::{Cond, Filter, Op};
 
     fn model() -> Model {
-        Model { table: "taches".into(), fields: vec![], has_many: vec![], timestamps: false }
+        Model { table: "taches".into(), fields: vec![], has_many: vec![], timestamps: false, ..Default::default() }
     }
 
     #[test]
@@ -1026,12 +1120,14 @@ mod tests {
             email: false,
             one_of: vec![],
             refers: None,
+            ..Default::default()
         };
         let m = Model {
             table: "taches".into(),
             fields: vec![text("titre", Kind::Text), text("poids", Kind::Float), text("echeance", Kind::Date)],
             has_many: vec![],
             timestamps: false,
+            ..Default::default()
         };
         let q = Query {
             order: vec![("titre".into(), false), ("poids".into(), true), ("echeance".into(), true), ("id".into(), false)],
@@ -1098,6 +1194,7 @@ mod tests {
             email: false,
             one_of: Vec::new(),
             refers: None,
+            ..Default::default()
         };
         let m = Model {
             table: "gens".into(),
@@ -1108,6 +1205,7 @@ mod tests {
             ],
             has_many: vec![],
             timestamps: true,
+            ..Default::default()
         };
         assert_eq!(
             create_table(&m, Dialect::Mysql),

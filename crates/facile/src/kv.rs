@@ -279,12 +279,14 @@ fn model() -> Model {
         email: false,
         one_of: Vec::new(),
         refers: None,
+        ..Default::default()
     };
     Model {
         table: TABLE.to_string(),
         fields: vec![field("name", Kind::Text, true), field("value", Kind::Text, false), field("expires_at", Kind::Int, false)],
         has_many: Vec::new(),
         timestamps: false,
+        ..Default::default()
     }
 }
 

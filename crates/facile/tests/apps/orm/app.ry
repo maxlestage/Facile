@@ -178,6 +178,131 @@ fn scenario(req) = db.transaction do
   Ok("ok")
 end
 
+# References between models: the row referred to must exist, and deleting
+# it does what `on_delete` says to the rows that belong to it.
+auteurs = model("auteurs" {nom: field(:text {required: true})})
+livres = model("livres" {titre: :text auteur: belongs_to("auteurs")})
+chapitres = model("chapitres" {titre: :text livre: belongs_to("livres" {on_delete: :cascade})})
+remarques = model("remarques" {texte: :text livre: belongs_to("livres" {on_delete: :set_null})})
+signets = model("signets" {page: :int livre: belongs_to("livres" {on_delete: :ignore})})
+
+fn refused(r) = match r
+  Err(e) -> e
+  other -> fail("expected Err, got {other}")
+end
+
+fn references(req)
+  db.delete_where(signets)
+  db.delete_where(remarques)
+  db.delete_where(chapitres)
+  db.delete_where(livres)
+  db.delete_where(auteurs)
+
+  ada = ok(db.insert(auteurs {nom: "Ada"}))
+  livre = ok(db.insert(livres {titre: "Notes" auteur: ada}))
+
+  # A reference to a row that does not exist is refused: 409, on the field.
+  orphelin = refused(db.insert(livres {titre: "Orphelin" auteur_id: 999999}))
+  assert_eq(orphelin.status 409)
+  assert(has(orphelin.fields "auteur_id") "the field of the reference")
+  assert_eq(refused(db.update(livres livre.id {auteur_id: 999999})).status 409)
+  assert_eq(db.count(livres) 1)
+  # Without a reference, nothing to check.
+  seul = ok(db.insert(livres {titre: "Anonyme"}))
+  assert_eq(seul.auteur_id None)
+
+  # :restrict (the default): a row others belong to is not deleted.
+  assert_eq(refused(db.delete(auteurs ada.id)).status 409)
+  assert_eq(refused(db.delete_where(auteurs)).status 409)
+  assert_eq(db.count(auteurs) 1)
+
+  ok(db.insert_all(chapitres [{titre: "Un" livre: livre} {titre: "Deux" livre: livre} {titre: "Ailleurs" livre: seul}]))
+  remarque = ok(db.insert(remarques {texte: "À relire" livre: livre}))
+  signet = ok(db.insert(signets {page: 12 livre: livre}))
+  # :ignore checks nothing, as before.
+  ok(db.insert(signets {page: 1 livre_id: 424242}))
+
+  # Undone with the transaction around it: the rows that went with it are back.
+  r = db.transaction do
+    assert(db.delete(livres livre.id) "deleted")
+    assert_eq(db.count(chapitres) 1)
+    Err(:annule)
+  end
+  assert_eq(r Err(:annule))
+  assert_eq(db.count(chapitres) 3)
+
+  # :cascade deletes them, :set_null empties their reference, :ignore leaves them.
+  assert(db.delete(livres livre.id) "deleted")
+  assert_eq(chapitres |> db.all |> map(fn(c) = c.titre), ["Ailleurs"])
+  assert_eq(db.find(remarques remarque.id) |> map(fn(r) = r.livre_id) Some(None))
+  assert_eq(db.find(signets signet.id) |> map(fn(s) = s.livre_id) Some(livre.id))
+  assert(not db.delete(livres livre.id) "already deleted")
+
+  # Nothing belongs to Ada any more.
+  assert(db.delete(auteurs ada.id) "deleted")
+  assert_eq(db.delete_where(livres) 1)
+  assert_eq(db.count(chapitres) 0)
+  "ok"
+end
+
+# Fields that are unique, or indexed, together, and fields kept under
+# another column name.
+adhesions = model("adhesions" {
+  membre: belongs_to("auteurs" {on_delete: :cascade})
+  equipe: field(:text {required: true})
+  role: field(:text {default: "membre" column: "fonction"})
+  courriel: field(:text {column: "e_mail" unique: true})
+  depuis: field(:int {column: "annee"})
+} {unique: [[:membre :equipe]] index: [[:equipe :role]]})
+
+fn ensemble(req)
+  db.delete_where(adhesions)
+  db.delete_where(livres)
+  db.delete_where(auteurs)
+  ada = ok(db.insert(auteurs {nom: "Ada"}))
+  bob = ok(db.insert(auteurs {nom: "Bob"}))
+
+  a = ok(db.insert(adhesions {membre: ada equipe: "rouge" courriel: "ada@exemple.fr" depuis: 2020}))
+  ok(db.insert(adhesions {membre: ada equipe: "bleue" role: "chef" depuis: 2022}))
+  b = ok(db.insert(adhesions {membre: bob equipe: "rouge" courriel: "bob@exemple.fr" depuis: 2024}))
+  # The pair is taken; each value alone may repeat.
+  paire = refused(db.insert(adhesions {membre: ada equipe: "rouge"}))
+  assert_eq(paire.status 409)
+  assert(has(paire.fields "membre_id") and has(paire.fields "equipe") "both fields of the pair")
+  # A change that would make the pair of another row: refused, whichever field moves.
+  assert_eq(refused(db.update(adhesions b.id {membre: ada})).status 409)
+  assert_eq(refused(db.update(adhesions b.id {equipe: "bleue" membre: ada})).status 409)
+  # The same row keeps its pair, and may take a free one.
+  ok(db.update(adhesions a.id {equipe: "rouge" role: "chef"}))
+  ok(db.update(adhesions b.id {equipe: "verte"}))
+  # Without one of the two, nothing is taken.
+  ok(db.insert(adhesions {equipe: "rouge"}))
+  ok(db.insert(adhesions {equipe: "rouge"}))
+  assert_eq(db.count(adhesions) 5)
+
+  # Fields kept under other column names: read, filtered, sorted, counted and changed by their own names.
+  assert_eq([a.role a.courriel a.depuis] ["membre" "ada@exemple.fr" 2020])
+  assert_eq(adhesions |> where(:role "chef") |> order_by(:depuis :desc) |> db.all |> map(fn(x) = x.depuis) [2022 2020])
+  assert_eq(adhesions |> where(:courriel :ends_with "exemple.fr") |> db.count 2)
+  assert_eq(adhesions |> where_any([[:depuis ">" 2023] [:role "chef"]]) |> db.count 3)
+  assert_eq(db.sum(adhesions :depuis) Some(6066))
+  assert_eq(db.max(adhesions |> where(:role "membre") :depuis) Some(2024))
+  assert_eq(adhesions |> pick([:role]) |> where(:id a.id) |> db.all [{role: "chef"}])
+  assert_eq(refused(db.insert(adhesions {equipe: "jaune" courriel: "ada@exemple.fr"})).status 409)
+  assert_eq(ok(db.update_where(adhesions |> where(:depuis "<" 2023) {depuis: 2000})) 2)
+  assert_eq(adhesions |> where(:depuis 2000) |> db.count 2)
+  assert_eq(db.delete_where(adhesions |> where(:role "membre") |> where(:depuis None)) 2)
+  assert_eq(get(db.count_by(adhesions :role) "chef") Some(2))
+
+  # The rows of a member go with it (the reference is kept under its own name too).
+  assert(db.delete(auteurs ada.id) "deleted")
+  assert_eq(adhesions |> db.all |> map(fn(x) = x.equipe), ["verte"])
+  "ok"
+end
+
+# The columns are what the model says: `db.sql` reads them by their names.
+fn colonnes(req) = db.sql("SELECT fonction, e_mail, annee FROM adhesions ORDER BY id")
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -224,8 +349,11 @@ fn refus(req) = match req.query.cas
 end
 
 app("ORM")
-  |> models([projets taches comptes])
+  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions])
   |> on_get("/scenario" scenario)
+  |> on_get("/references" references)
+  |> on_get("/ensemble" ensemble)
+  |> on_get("/colonnes" colonnes)
   |> on_get("/sql" brut)
   |> on_get("/croise" croise)
   |> on_get("/lent" lent)

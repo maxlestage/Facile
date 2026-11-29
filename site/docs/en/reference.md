@@ -187,13 +187,13 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 
 | Function | Effect |
 |---|---|
-| `model(table fields options)` | A model: a table and its fields. `model("tasks" {title: :text done: field(:bool {default: false})})`. Options: `{timestamps: false}`. A model is also the query of all its rows. |
-| `field(kind options)` | A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. |
-| `belongs_to(table options)` | A relation to a row of another table: `project: belongs_to("projects")` stores `project_id`; `include(q :project)` adds the row. |
-| `has_many(table field)` | The rows of another table that refer to this one: `tasks: has_many("tasks" :project)`; `include(q :tasks)` adds them. |
-| `where(query field operator value)` | Keeps the rows where the field has the value (`where(q :done false)`), or compares it: `where(q :price "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
-| `where_not(query field operator value)` | Keeps the rows for which the condition is false: `where_not(q :status "closed")`, `where_not(q :price :between [10 20])`. With a list of conditions, the rows that do not meet them all. A row whose field is empty is not kept (as in SQL): add `where_any` with `:is_null` to keep it. |
-| `where_any(query conditions)` | Keeps the rows that meet one of the conditions: `where_any(q [[:city "Paris"] [:city "Lyon"]])`. A condition can be a list of conditions that must all hold (`[[:a 1] [:b 2]]`), or the opposite of one (`[:not [:a 1]]`). |
+| `model(table fields options)` | A model: a table and its fields. `model("taches" {titre: :text fait: field(:bool {default: false})})`. Options: `{timestamps: false}`, `{id: :uuid}` or `{id: :text}` (the kind of `id`, an integer made by the database without it), `{unique: [[:user :team]]}` and `{index: [[:team :role]]}` (fields unique, or indexed, together). A model is also the query of all its rows. |
+| `field(kind options)` | A field with rules: `field(:text {required: true min: 3 max: 120 unique: true email: true one_of: [...] default: "x" index: true})`. Kinds: :text, :int, :float, :bool, :date, :datetime, :time, :json, :uuid, :binary. `column: "e_mail"` keeps it under another column name; `fulltext: true` prepares a text for `:matches`. |
+| `belongs_to(table options)` | A relation to a row of another table: `projet: belongs_to("projets")` stores `projet_id`; `include(q :projet)` adds the row. The row must exist (409 otherwise), and `on_delete` says what deleting it does: `:restrict` (the default: refused while rows belong to it), `:cascade`, `:set_null`, or `:ignore` (nothing is checked). |
+| `has_many(table field)` | The rows of another table that refer to this one: `taches: has_many("taches" :projet)`; `include(q :taches)` adds them. Through a table between the two (many to many): `etiquettes: has_many("etiquettes" {through: "articles_etiquettes"})`. |
+| `where(query field operator value)` | Keeps the rows where the field has the value (`where(q :fait false)`), or compares it: `where(q :prix "<" 10)`, `:contains`, `:starts_with`, `:ends_with` (case ignored), `:like` and `:ilike` (`%` any text, `_` one character), `:in`, `:not_in`, `:between [10 20]`, `:is_null`, `:not_null`. |
+| `where_not(query field operator value)` | Keeps the rows for which the condition is false: `where_not(q :statut "fermee")`, `where_not(q :prix :between [10 20])`. With a list of conditions, the rows that do not meet them all. A row whose field is empty is not kept (as in SQL): add `where_any` with `:is_null` to keep it. |
+| `where_any(query conditions)` | Keeps the rows that meet one of the conditions: `where_any(q [[:ville "Paris"] [:ville "Lyon"]])`. A condition can be a list of conditions that must all hold (`[[:a 1] [:b 2]]`), or the opposite of one (`[:not [:a 1]]`). |
 | `search(query fields text)` | The rows where one of the fields contains the text (case ignored). |
 | `order_by(query field direction)` | Sorts the rows by a field, :asc (the default) or :desc; several calls sort by several fields. |
 | `limit(query n)` | At most n rows. |
@@ -220,8 +220,8 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `db.update(model id changes)` | Changes the fields given of a row: `Ok(record)`, `Err(:not_found)` or `Err({status: 422 ...})` (409 for a unique value already taken). |
 | `db.save(model record)` | Inserts a record without id, updates a record with one. |
 | `db.update_where(query changes)` | Changes every row of a query: `Ok(number of rows)`. |
-| `db.delete(model id)` | Deletes a row: whether it existed. |
-| `db.delete_where(query)` | Deletes the rows of a query: how many. |
+| `db.delete(model id)` | Deletes a row: whether it existed. The rows that belong to it follow their `on_delete`; when one of them holds it back (`:restrict`), `Err({status: 409 error})` and nothing is deleted. |
+| `db.delete_where(query)` | Deletes the rows of a query: how many (or `Err({status: 409 error})`, and nothing deleted, when rows of another model hold one back). |
 | `db.paginate(query page per_page)` | A page of rows: `{items page per_page total pages}` (20 per page unless given). |
 | `db.transaction(function)` | Runs the function in a transaction: kept if it returns anything but `Err(...)`, undone otherwise. When the database reports a conflict with another transaction (a deadlock, a serialization failure), the function runs again, five times in all. |
 | `db.sql(sql parameters)` | SQL written by hand (SQLite, PostgreSQL, MySQL, Nuage DB), with `?` for the parameters: `Ok(records)` or `Err(message)`. |

@@ -473,22 +473,38 @@ fn table_of<'a>(m: &Model, rows: impl IntoIterator<Item = &'a str>) -> Table {
     t
 }
 
-/// The unique fields of a model that have a value in this row: their names and the values, as text.
+/// What must be unique in a model: each unique field, and each group of
+/// fields that is unique together (named `a+b`).
+fn unique_names(m: &Model) -> Vec<(String, Vec<&str>)> {
+    let single = m.fields.iter().filter(|f| f.unique).map(|f| (f.name.clone(), vec![f.name.as_str()]));
+    let groups = m.uniques.iter().map(|g| (g.join("+"), g.iter().map(String::as_str).collect()));
+    single.chain(groups).collect()
+}
+
+/// What separates the values of a group that is unique together.
+const TOGETHER: &str = "\u{1f}";
+
+/// The unique fields (and groups of fields) of a model that have a value
+/// in this row: their names and the values, as text.
 fn uniques(m: &Model, row: &[Cell]) -> Vec<(String, String)> {
-    m.fields
-        .iter()
-        .filter(|f| f.unique)
-        .filter_map(|f| {
-            let i = m.column_names().position(|c| c == f.name)?;
-            match row.get(i) {
-                Some(Cell::Null) | None => None,
-                Some(c) => Some((f.name.clone(), c.as_text())),
+    unique_names(m)
+        .into_iter()
+        .filter_map(|(name, columns)| {
+            let mut values = Vec::with_capacity(columns.len());
+            for c in columns {
+                match row.get(m.position(c)?) {
+                    // An empty field is never taken, alone or in a group.
+                    Some(Cell::Null) | None => return None,
+                    Some(c) => values.push(c.as_text()),
+                }
             }
+            Some((name, values.join(TOGETHER)))
         })
         .collect()
 }
 
 fn taken(value: &str) -> String {
+    let value = &value.replace(TOGETHER, ", ");
     tr(
         &format!("a value that must be unique is already taken (`{value}`)"),
         &format!("une valeur qui doit être unique est déjà prise (`{value}`)"),
@@ -657,13 +673,13 @@ impl Redis {
 
     /// Changes or removes the rows of a query, outside a transaction: read,
     /// then written by a script that checks they are still as they were read.
-    fn rewrite(&mut self, m: &Model, q: &Query, change: Option<(&[String], &[Cell])>) -> Result<i64, String> {
+    fn rewrite(&mut self, m: &Model, q: &Query, change: Option<(&[String], &[Cell], &[(String, Cell)])>) -> Result<i64, String> {
         for _ in 0..RETRIES {
             let texts = self.fetch(m, q)?;
             let mut table = table_of(m, texts.iter().map(String::as_str));
             let original: HashMap<i64, &str> = texts.iter().filter_map(|t| decode(m, t).map(|(id, _)| (id, t.as_str()))).collect();
             let ids = match change {
-                Some((cols, cells)) => table.update(q, cols, cells),
+                Some((cols, cells, adds)) => table.adjust(q, cols, cells, adds),
                 None => table.ids(q),
             };
             if ids.is_empty() {
@@ -750,8 +766,8 @@ impl Backend for Redis {
     fn migrate(&mut self, m: &Model) -> Result<(), String> {
         self.conn.call(&[b"SADD", format!("{}:tables", self.prefix).as_bytes(), m.table.as_bytes()])?.ok()?;
         // A field that became unique after rows were written: its values are noted now.
-        for f in m.fields.iter().filter(|f| f.unique) {
-            let key = self.unique_key(&m.table, &f.name);
+        for (name, _) in unique_names(m) {
+            let key = self.unique_key(&m.table, &name);
             if self.conn.call(&[b"EXISTS", key.as_bytes()])?.ok()? != Reply::Int(0) {
                 continue;
             }
@@ -759,7 +775,7 @@ impl Backend for Redis {
             let table = table_of(m, rows.iter().map(String::as_str));
             for row in table.select(m, &Query::default()) {
                 let Some(Cell::Int(id)) = row.first() else { continue };
-                if let Some((_, value)) = uniques(m, &row).into_iter().find(|(c, _)| *c == f.name) {
+                if let Some((_, value)) = uniques(m, &row).into_iter().find(|(c, _)| *c == name) {
                     self.conn.call(&[b"HSETNX", key.as_bytes(), value.as_bytes(), id.to_string().as_bytes()])?.ok()?;
                 }
             }
@@ -814,15 +830,23 @@ impl Backend for Redis {
     }
 
     fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
+        self.adjust(m, q, cols, cells, &[])
+    }
+
+    /// The rows are read, changed here, and written by a script that first
+    /// checks they are still as they were read (or, in a transaction, that
+    /// their table has not changed): a number is added to what the row
+    /// holds when it is written, never to an older value.
+    fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
         if self.held.is_some() {
             let h = self.hold(m)?;
             let ids = h.table.ids(q);
             check_unique(h, cols, &cells, &ids)?;
-            h.table.update(q, cols, &cells);
+            h.table.adjust(q, cols, &cells, adds);
             h.changed.extend(ids.iter().copied());
             return Ok(ids.len() as i64);
         }
-        self.rewrite(m, q, Some((cols, &cells)))
+        self.rewrite(m, q, Some((cols, &cells, adds)))
     }
 
     fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
@@ -1033,6 +1057,7 @@ mod tests {
             email: false,
             one_of: Vec::new(),
             refers: None,
+            ..Default::default()
         };
         Model {
             table: "gens".into(),
@@ -1045,6 +1070,7 @@ mod tests {
             ],
             has_many: vec![],
             timestamps: false,
+            ..Default::default()
         }
     }
 

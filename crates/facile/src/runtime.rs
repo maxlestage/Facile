@@ -726,6 +726,9 @@ impl Runtime {
     /// tests of `facile test` open one per test, and start on it every
     /// application the test asks.
     pub fn start_opened(&mut self, first: bool) -> Result<(), String> {
+        // The models of this application: the references between them are kept true.
+        let tables = self.models.iter().filter_map(|m| field(m, "table").map(|t| t.display())).collect();
+        crate::orm::model::set_live(tables);
         if first {
             self.migrate()?;
         }
