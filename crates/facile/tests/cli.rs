@@ -393,7 +393,7 @@ fn a_new_application_is_checked_tested_and_formatted() {
 #[test]
 fn the_checker_does_not_warn_about_what_facile_gives() {
     let dir = folder("check-quiet");
-    let component = "fn init(props) = {n: 0}\n\nfn update(state message) = {..state n: state.n + 1}\n\nfn view(state) = button({on_click: :more} [state.n])\n\ncomponent = {name: \"counter\" init update view}\n";
+    let component = "fn init(props) = {n: 0}\n\nfn update(state message) = {..state n: state.n + 1}\n\nfn view(state) = button({on_click: :more} state.n)\n\ncomponent = {name: \"counter\" init update view}\n";
     let app = "use client/counter\n\n\
         counts = update({apples: 3} \"pears\" 1 fn(n) = n + 1)\n\n\
         fn who(req) = \"You are {req.ip()}: {req.body()}, {req.cookie(\"sid\")}, {req.header(\"accept\")}, {req.session()}, {req.user()}\"\n\n\
