@@ -186,7 +186,8 @@ The database: what the models and the queries of an application can now say.
   are compiled when the application loads (a mistake stops `facile check`
   with the file and the line), `facile dev` starts again when one changes,
   and a page made from a template is kept by the cache of pure responses
-  only when its values were.
+  only when its values were. minijinja is compiled in by default, as the
+  feature `templates` (about 1.4 MB of the binary).
 
 ## 0.2.0 — 2026-11-29
 

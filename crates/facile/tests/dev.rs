@@ -152,7 +152,7 @@ fn facile_dev_starts_the_server_again_when_a_file_changes() {
 
 /// The templates of `templates/` are compiled when the server starts:
 /// `facile dev` starts it again when one changes, or when one is added.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "templates"))]
 #[test]
 fn facile_dev_reloads_the_templates_when_they_change() {
     use std::os::unix::process::CommandExt;

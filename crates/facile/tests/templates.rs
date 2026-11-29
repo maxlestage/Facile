@@ -4,6 +4,8 @@
 //! uses them; what a page made from a template read decides whether it is
 //! kept; and the mistakes, told with the file and the line.
 
+#![cfg(feature = "templates")]
+
 mod support;
 
 use support::*;
