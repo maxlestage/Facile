@@ -298,6 +298,7 @@ Also:
 
 ## In production
 
+- **Over the server's own HTTPS** (`settings(app {tls: ...})`, see [Deploying](/en/docs/deploy#https-without-a-proxy)), sockets open with `wss://` on the same port, as they are. A browser that speaks HTTP/2 with the server opens a WebSocket on a second connection, in HTTP/1.1, by itself.
 - **Heroku** supports WebSocket (use `wss://` with your application's HTTPS address). Its router closes a connection that stays silent for 55 seconds: the pings of every 30 seconds keep it open, with nothing to write.
 - **Behind Nginx**, the proxy must pass the upgrade, and the `Host` header for the origin check: `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host;`. Caddy does it by itself.
 - **Restarts**: when the server stops (a deployment, `SIGTERM`), every socket gets its `:close` event and is closed with the code `1001`. Islands connect again by themselves; make your own scripts do the same, which they need anyway for network drops.

@@ -11,7 +11,7 @@ Facile is safe by default where it can be, and gives the rest in one line: `midd
 - **No path traversal**: `assets` and `send_file` refuse `..`.
 - **Slow clients** block nothing: a request must arrive whole within 30 seconds, an idle connection closes after 75.
 - **WebSockets for your own pages**: a handshake goes through the shield and the middlewares like any request, and a page of another site cannot open a socket with your visitors' cookies (the `Origin` is checked; see [WebSocket](/en/docs/websocket)). Messages have a largest size, silent sockets are closed.
-- **Safe cookies**: `HttpOnly`, `SameSite=Lax`, and `Secure` in production. Sessions and logins are signed: a cookie that was changed is ignored.
+- **Safe cookies**: `HttpOnly`, `SameSite=Lax`, and `Secure` in production and whenever the server speaks HTTPS itself. Sessions and logins are signed: a cookie that was changed is ignored.
 - **Quiet errors** in production: the details stay in the logs.
 
 ## `mw.shield()`
@@ -64,6 +64,17 @@ shield: rate_limit refused GET / (429) from 203.0.113.9
 | `mw.shield({preset: :api})` | JSON APIs used with tokens, not cookies | no CSRF check; JSON bodies only (`415`), of 1 MiB at most; a Content-Security-Policy that allows nothing; `Cache-Control: no-store`; `Referrer-Policy: no-referrer`; `X-Frame-Options: DENY` |
 
 The options change a preset too: `mw.shield({preset: :strict without: [:https] rate_limit: 60})`.
+
+## HTTPS
+
+Behind Heroku's router, a proxy or a CDN, HTTPS is theirs: in production cookies are `Secure`, the shield sends HSTS (`Strict-Transport-Security`, one year), and `mw.https()` (part of the strict shield) redirects the requests the proxy says came in plain HTTP (`X-Forwarded-Proto: http`).
+
+Without a proxy, the server speaks HTTPS itself, with TLS 1.2 and 1.3 and HTTP/2: `settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem" redirect: 80}})`, or `TLS_CERT` and `TLS_KEY` (see [Deploying](/en/docs/deploy#https-without-a-proxy)). Then:
+
+- cookies are `Secure` whatever the mode, and a request that came over the server's HTTPS is never redirected, whatever a client writes in `X-Forwarded-Proto`;
+- the plain port of `redirect` answers nothing but a redirect to HTTPS (`308`) and the challenge files of a certificate tool: no route of the application is reachable in plain HTTP;
+- the private key is read from its file by the server and never leaves it; a certificate or a key that cannot be used stops the server at startup;
+- HTTP/2 has the limits a server needs (streams, header sizes, floods of resets, pings and settings): see [Deploying](/en/docs/deploy#http2).
 
 ## The client's address behind a proxy
 
@@ -148,7 +159,7 @@ app("Site")
 |---|---|
 | Passwords | hashed with Argon2id (OWASP's parameters); an address without an account takes as long to refuse as a wrong password |
 | Guessing | 5 failures per account and address (logins, reset requests, two-factor codes), then `429` with `Retry-After` for 15 minutes, counted by all the workers together |
-| Sessions and logins | cookies signed with HMAC-SHA256 and `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` in production; a change of password ends every login |
+| Sessions and logins | cookies signed with HMAC-SHA256 and `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` in production and over the server's own HTTPS; a change of password ends every login |
 | Reset links | signed, one hour, one use; the page answers the same whether the address has an account or not |
 | Two-factor codes | TOTP (RFC 6238), with any authenticator app; the secret is encrypted in the database (XChaCha20-Poly1305), for the row of its user |
 | Forms | those sent by another site are refused, as `mw.csrf` does, with or without the shield; `?next=` only takes a path of the site |

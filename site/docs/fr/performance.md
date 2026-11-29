@@ -32,6 +32,26 @@ Mesuré le 3 novembre 2026, dans la même session que le tableau précédent, su
 
 Sans pipeline, tous ces serveurs butent sur le même plancher : environ 5 µs de travail du noyau par requête (lire, écrire, la boucle locale). Le cache des réponses pures ne change donc presque rien au débit des requêtes isolées — il se voit dès que ce plancher est partagé : en pipeline, **2,0 millions de requêtes par seconde avec le cache, 1,3 million sans**. Dans le processus, une réponse gardée coûte environ **73 ns** de CPU, contre environ 1 µs quand le handler Rythme s'exécute.
 
+## HTTPS et HTTP/2
+
+Le serveur parle HTTPS et HTTP/2 lui-même quand on lui donne un certificat (voir [Déployer](/docs/deploy#https-sans-proxy)). La même machine et la même méthode que plus haut, `GET /`, le serveur sur 2 cœurs ; à titre indicatif (mesuré le 29 novembre 2026, pendant que la machine faisait autre chose) :
+
+| Scénario | Requêtes par seconde |
+|---|--:|
+| HTTP/1.1, en clair, 128 connexions (wrk) | 316 000 |
+| HTTP/1.1 sur TLS, 128 connexions (wrk) | 226 000 |
+| HTTP/1.1, en clair, pipeline ×16 | 3 000 000 |
+| HTTP/2, 32 connexions, 16 requêtes à la fois sur chacune | 1 460 000 |
+| HTTP/2, 16 connexions, 100 requêtes à la fois sur chacune | 2 600 000 |
+| HTTPS, une nouvelle connexion pour chaque requête (une poignée de main TLS 1.3 entière, ECDSA P-256) | 3 200 |
+
+- **Le HTTP en clair coûte ce qu'il coûtait.** Une connexion d'un serveur sans certificat ne porte aucune session TLS : ses octets sont lus sur le socket et y sont écrits comme avant. Mesurées à tour de rôle contre la version précédente sur les six scénarios du premier tableau, les différences vont dans les deux sens et restent dans le bruit de la machine.
+- **TLS est conduit par la même boucle d'événements** (rustls, une session par connexion, ni thread ni runtime à lui) : une requête HTTPS coûte le chiffrement de ses octets, environ 30 % du débit des requêtes isolées ici, le chiffrement du client compris.
+- **HTTP/2 est écrit pour ce moteur** : pas de tâche par flux, pas de verrou, et rien d'alloué pour une requête qui arrive en une trame une fois que les tables de la connexion connaissent ses en-têtes. Un handler s'exécute dès que sa requête est arrivée, et sa réponse part dans la même écriture que les autres du tour, comme le pipeline en HTTP/1.1 ; les champs d'en-tête qui se répètent d'une réponse à l'autre voyagent en un octet chacun (HPACK).
+- **Ce sont les poignées de main qui coûtent** : gardez les connexions ouvertes (le serveur les garde 75 secondes), et un client qui revient reprend sa session (tickets TLS, les mêmes sur chaque worker).
+
+Les nombres de HTTP/2 viennent d'un client écrit pour la mesure (`http_2_throughput` dans `crates/facile/tests/https.rs`, un thread par connexion) : `H2_BENCH=3443 H2_BENCH_CERT=cert.pem cargo test --release --test https -- --ignored http_2_throughput --nocapture`.
+
 ## La méthode
 
 - Machine virtuelle de 4 vCPU ; le serveur est épinglé sur 2 cœurs (`taskset -c 0,1`), wrk sur les 2 autres ; 128 connexions keep-alive ; 4 à 5 secondes par mesure.

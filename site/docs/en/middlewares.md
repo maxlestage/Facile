@@ -61,7 +61,7 @@ The middlewares of `mw` are written in Rust and run in the engine, before the ca
 | `mw.request_id()` | an `X-Request-Id` on every response |
 | `mw.timing()` | a `Server-Timing` header |
 | `mw.logger()` | a line per request: method, path, status, duration |
-| `mw.https()` | redirects `http://` to `https://` behind a proxy |
+| `mw.https()` | redirects `http://` to `https://` behind a proxy (a server that speaks HTTPS itself redirects from its plain port: `{tls: {... redirect: 80}}`) |
 | `mw.headers({...})`, `mw.cache_control("...")` | headers on every response |
 
 ```rythme

@@ -24,7 +24,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `not_found(app handler)` | Le handler des chemins sans route (une page 404). |
 | `on_error(app handler)` | Le handler appelé avec la requête et le message d'erreur quand un handler échoue. |
 | `on_start(app function)` | Une fonction appelée une fois au démarrage du serveur (pour remplir une base, par exemple). |
-| `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: "..."}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes). |
+| `settings(app settings)` | Des réglages : `{port: 8080}` (`PORT` et `--port` l'emportent), `{workers: 4}`, `{quiet: true}` (ni ligne de démarrage, ni journal des requêtes), `{client_ip: :heroku}` (où lire l'adresse du client : :direct, :forwarded, :heroku, :cloudflare, :fly ou le nom d'un en-tête), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (le thème intégré sur chaque page), `{secret: "..."}` (la clé qui signe les sessions, à la place d'`APP_KEY` ; `{previous_secret: [...]}` pour les clés qu'elle remplace), `{session_ttl: 86400}` (la durée d'une session, en secondes), `{tls: {cert: "cert.pem" key: "key.pem"}}` (HTTPS et HTTP/2 servis par le serveur lui-même, à partir de deux fichiers PEM ; `TLS_CERT` et `TLS_KEY` l'emportent ; en option `http2: false`, `redirect: 80` pour un port qui renvoie le HTTP en clair vers HTTPS, `challenges: "/var/www/acme"` pour les fichiers d'un outil de certificats). |
 | `database(app url)` | La base de données : `memory://`, `memory://app.facile` (gardée dans un fichier), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB : `nuage(app "data")`). `DATABASE_URL` l'emporte s'il est défini. |
 | `admin_panel(app options)` | Un panneau d'administration pour les modèles, fait à partir de leurs champs : `GET /admin` (chaque modèle avec son nombre de lignes), `/admin/<table>` (les lignes, avec `?q=` qui cherche dans les textes, `?sort=<champ>&dir=desc`, `?<champ booléen>=true`, `?page=`), `/admin/<table>/new`, `/admin/<table>/:id` et `/admin/<table>/:id/delete`. Les formulaires suivent les sortes et les règles des champs, et sont vérifiés comme le fait `db.insert` ; les champs nommés `password`, `secret` ou `token` ne sont jamais montrés. Qui entre : avec `auth.accounts`, les administrateurs ; sans, seulement cette machine hors production ; ou `allow`. Options : `{models: [taches projets auth.users] path: "/admin" title: "Admin" per_page: 25 allow: fn(req) = ...}`. |
 
@@ -60,7 +60,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `status(response code)` | La réponse avec un autre statut : `"Introuvable" \|> status(404)`. |
 | `redirect(url code)` | Une redirection : 303 See Other (après un formulaire) sauf si donné : 301 (déplacé pour de bon), 302, 307 et 308 (la méthode et le corps sont gardés). |
 | `with_header(response name value)` | La réponse avec un en-tête. |
-| `with_cookie(response name value options)` | La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime. |
+| `with_cookie(response name value options)` | La réponse avec un cookie (HttpOnly, SameSite=Lax, Secure en production et sur le HTTPS du serveur). Options : `{max_age path same_site http_only secure}` ; `{max_age: 0}` le supprime. |
 | `send_file(path options)` | Le contenu d'un fichier, avec son type. `{download: "facture.pdf"}` demande au navigateur de l'enregistrer sous ce nom. |
 | `no_content()` | Une réponse vide (204). |
 | `problem(status detail)` | Une erreur JSON : `problem(422 "le titre manque")` donne `{"error": "le titre manque"}`. |
@@ -105,7 +105,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `mw.body_limit(bytes)` | Refuse les corps plus grands que cela (413). |
 | `mw.headers(headers)` | Des en-têtes ajoutés à chaque réponse : `mw.headers({"x-powered-by": "Facile"})`. |
 | `mw.cache_control(value)` | Un en-tête `Cache-Control` sur chaque réponse. |
-| `mw.https()` | Derrière un proxy (Heroku), redirige `http://` vers `https://`. |
+| `mw.https()` | Derrière un proxy (Heroku), redirige `http://` vers `https://` en production. Un serveur qui parle HTTPS lui-même (`settings(app {tls: ...})`) redirige depuis son port en clair : `{tls: {... redirect: 80}}`. |
 | `mw.waf()` | Un pare-feu applicatif : refuse les injections SQL, le XSS, la remontée de dossiers, Log4Shell et les injections de commandes dans les chemins et les requêtes (403). |
 | `mw.block_bots()` | Refuse les robots d'attaque et les chemins qu'ils sondent (`/.env`, `/wp-admin`...). |
 | `mw.csrf()` | Refuse les requêtes POST, PUT, PATCH et DELETE envoyées par un autre site (Origin et Sec-Fetch-Site vérifiés). |

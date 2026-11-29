@@ -78,7 +78,7 @@ json(produits)
   |> with_cookie("vu" "oui" {max_age: 86400 same_site: "lax"})
 ```
 
-`with_cookie` pose `HttpOnly` et `SameSite=Lax` par défaut, et `Secure` en production ; `with_cookie(res "session" "" {max_age: 0})` supprime un cookie. Un en-tête ne peut pas contenir de retour à la ligne : Facile le refuse.
+`with_cookie` pose `HttpOnly` et `SameSite=Lax` par défaut, et `Secure` en production et sur le HTTPS du serveur ; `with_cookie(res "session" "" {max_age: 0})` supprime un cookie. Un en-tête ne peut pas contenir de retour à la ligne : Facile le refuse.
 
 | Réponse | S'écrit |
 |---|---|

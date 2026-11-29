@@ -1343,7 +1343,10 @@ mod tests {
         assert_eq!(choose_tls(None, None, Some(&setting)), Ok(Some(setting.clone())));
         // The two variables name the files; what the application says of the rest is kept.
         let chosen = choose_tls(Some(" /etc/tls/cert.pem "), Some("/etc/tls/key.pem"), None).unwrap().unwrap();
-        assert_eq!((chosen.cert.as_str(), chosen.key.as_str(), chosen.http2, chosen.redirect), ("/etc/tls/cert.pem", "/etc/tls/key.pem", true, None));
+        assert_eq!(
+            (chosen.cert.as_str(), chosen.key.as_str(), chosen.http2, chosen.redirect),
+            ("/etc/tls/cert.pem", "/etc/tls/key.pem", true, None)
+        );
         let chosen = choose_tls(Some("b.pem"), Some("b-key.pem"), Some(&setting)).unwrap().unwrap();
         assert_eq!((chosen.cert.as_str(), chosen.key.as_str(), chosen.http2, chosen.redirect), ("b.pem", "b-key.pem", false, Some(80)));
         // One without the other is a mistake, said before the server listens.

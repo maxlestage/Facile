@@ -32,6 +32,26 @@ Measured on November 3, 2026, in the same session as the table above, on a slowe
 
 Without pipelining, all these servers hit the same floor: about 5 µs of kernel work per request (reading, writing, the loopback). The cache of pure responses hardly changes the throughput of lone requests — it shows as soon as that floor is shared: pipelined, **2.0 million requests per second with the cache, 1.3 million without**. In the process, a kept response costs about **73 ns** of CPU, against about 1 µs when the Rythme handler runs.
 
+## HTTPS and HTTP/2
+
+The server speaks HTTPS and HTTP/2 itself when it is given a certificate (see [Deploying](/en/docs/deploy#https-without-a-proxy)). The same machine and method as above, `GET /`, the server on 2 cores; for information (measured on November 29, 2026, while the machine was doing other work):
+
+| Scenario | Requests per second |
+|---|--:|
+| HTTP/1.1, plain, 128 connections (wrk) | 316,000 |
+| HTTP/1.1 over TLS, 128 connections (wrk) | 226,000 |
+| HTTP/1.1, plain, pipelined ×16 | 3,000,000 |
+| HTTP/2, 32 connections, 16 requests at once on each | 1,460,000 |
+| HTTP/2, 16 connections, 100 requests at once on each | 2,600,000 |
+| HTTPS, a new connection for each request (a whole TLS 1.3 handshake, ECDSA P-256) | 3,200 |
+
+- **Plain HTTP costs what it cost before.** A connection of a server without a certificate holds no TLS session: its bytes are read from the socket and written to it as before. Measured in turn against the previous version on the six scenarios of the first table, the differences go both ways and stay within the noise of the machine.
+- **TLS is driven by the same event loop** (rustls, one session per connection, no thread and no runtime of its own): an HTTPS request costs the encryption of its bytes, about 30% of the throughput of lone requests here, the client's own encryption included.
+- **HTTP/2 is written for this engine**: no task per stream, no lock, and nothing allocated for a request that arrives in one frame once the tables of the connection know its headers. A handler runs as soon as its request has arrived, and its response leaves in the same write as the others of the turn, like pipelined HTTP/1.1; the header fields that repeat from one response to the next travel as one byte each (HPACK).
+- **Handshakes are the expensive part**: keep connections open (the server keeps them 75 seconds), and a client that comes back resumes its session (TLS tickets, the same on every worker).
+
+The HTTP/2 numbers come from a client written for the measure (`http_2_throughput` in `crates/facile/tests/https.rs`, a thread per connection): `H2_BENCH=3443 H2_BENCH_CERT=cert.pem cargo test --release --test https -- --ignored http_2_throughput --nocapture`.
+
 ## The method
 
 - A 4 vCPU virtual machine; the server pinned on 2 cores (`taskset -c 0,1`), wrk on the other 2; 128 keep-alive connections; 4 to 5 seconds per run.

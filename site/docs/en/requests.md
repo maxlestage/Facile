@@ -78,7 +78,7 @@ json(products)
   |> with_cookie("seen" "yes" {max_age: 86400 same_site: "lax"})
 ```
 
-`with_cookie` sets `HttpOnly` and `SameSite=Lax` by default, and `Secure` in production; `with_cookie(res "session" "" {max_age: 0})` deletes a cookie. A header cannot hold a line break: Facile refuses it.
+`with_cookie` sets `HttpOnly` and `SameSite=Lax` by default, and `Secure` in production and over the server's own HTTPS; `with_cookie(res "session" "" {max_age: 0})` deletes a cookie. A header cannot hold a line break: Facile refuses it.
 
 | Response | Written |
 |---|---|

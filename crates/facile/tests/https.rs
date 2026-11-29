@@ -574,7 +574,11 @@ fn settings_that_are_not_a_certificate_say_what_to_write() {
         ("tls-redirect", "{cert: \"c\" key: \"k\" redirect: 0}", "`redirect` is the port that answers plain HTTP"),
         ("tls-redirect-text", "{cert: \"c\" key: \"k\" redirect: \"80\"}", "`{redirect: 80}`"),
         ("tls-challenges", "{cert: \"c\" key: \"k\" challenges: true}", "`challenges` is the folder a certificate tool writes in"),
-        ("tls-unknown", "{cert: \"c\" key: \"k\" certificate: \"c\"}", "`tls` has no `certificate`: it takes `cert`, `key`, `http2`, `redirect` and `challenges`"),
+        (
+            "tls-unknown",
+            "{cert: \"c\" key: \"k\" certificate: \"c\"}",
+            "`tls` has no `certificate`: it takes `cert`, `key`, `http2`, `redirect` and `challenges`",
+        ),
     ] {
         let said = support::load_error(name, &[("app.ry", &app(tls))]);
         assert!(said.contains(expected), "{name}: {said}");
@@ -666,4 +670,70 @@ fn a_handshake_that_does_not_end_is_given_up() {
     // Ten seconds, counted by a clock that looks once a second.
     assert!(waited > Duration::from_secs(8) && waited < Duration::from_secs(14), "{waited:?}");
     assert_eq!(https(server.port, &cert, "GET", "/", &[], "").body, "bonjour");
+}
+
+/// Not a test: measures HTTP/2 against a server started elsewhere, for the
+/// numbers of the documentation.
+///
+/// ```sh
+/// TLS_CERT=cert.pem TLS_KEY=key.pem facile serve bench/app.ry --port 8443 --workers 2 &
+/// H2_BENCH=8443 H2_BENCH_CERT=cert.pem cargo test --release --test https -- --ignored http_2_throughput --nocapture
+/// ```
+///
+/// `H2_BENCH_CONNECTIONS` connections (32), each on its thread, send
+/// `H2_BENCH_STREAMS` requests at once (16) and wait for their responses,
+/// for `H2_BENCH_SECONDS` seconds (4).
+#[test]
+#[ignore]
+fn http_2_throughput() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    let Ok(port) = std::env::var("H2_BENCH") else { return };
+    let port: u16 = port.parse().expect("H2_BENCH is a port");
+    let number = |name: &str, default: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let (connections, streams, seconds) =
+        (number("H2_BENCH_CONNECTIONS", 32), number("H2_BENCH_STREAMS", 16), number("H2_BENCH_SECONDS", 4));
+    let path = std::env::var("H2_BENCH_PATH").unwrap_or_else(|_| "/".to_string());
+    let pem = std::env::var("H2_BENCH_CERT").expect("H2_BENCH_CERT is the server's certificate");
+    use rustls::pki_types::pem::PemObject;
+    let der = rustls::pki_types::CertificateDer::from_pem_file(&pem).expect("a certificate").to_vec();
+    let done = Arc::new(AtomicU64::new(0));
+    let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+    let threads: Vec<_> = (0..connections)
+        .map(|_| {
+            let (done, der, path) = (done.clone(), der.clone(), path.clone());
+            std::thread::spawn(move || {
+                let cert = Certificate { cert: Default::default(), key: Default::default(), der };
+                let mut h2 = H2::connect(port, &cert);
+                // The connection's window, opened once for the whole run.
+                h2.send(WINDOW_UPDATE, 0, 0, &(0x7fff_ffffu32 - 65535).to_be_bytes());
+                let fields = block(&[(":method", "GET"), (":scheme", "https"), (":path", &path), (":authority", "localhost")]);
+                let mut stream = 1u32;
+                while std::time::Instant::now() < deadline {
+                    let mut batch = Vec::new();
+                    for _ in 0..streams {
+                        batch.extend_from_slice(&[0, 0, fields.len() as u8, HEADERS, END_HEADERS | END_STREAM]);
+                        batch.extend_from_slice(&stream.to_be_bytes());
+                        batch.extend_from_slice(&fields);
+                        stream += 2;
+                    }
+                    h2.stream.write_all(&batch).unwrap();
+                    let mut ended = 0;
+                    while ended < streams {
+                        let frame = h2.next().expect("a response");
+                        assert_ne!(frame.kind, GOAWAY);
+                        if matches!(frame.kind, HEADERS | DATA) && frame.flags & END_STREAM != 0 {
+                            ended += 1;
+                        }
+                    }
+                    done.fetch_add(streams, Ordering::Relaxed);
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    let total = done.load(Ordering::Relaxed);
+    println!("HTTP/2 {path}: {} requests/s ({connections} connections, {streams} streams each, {seconds} s)", total / seconds);
 }

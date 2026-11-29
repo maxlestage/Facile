@@ -11,7 +11,7 @@ Facile est sûr par défaut là où il le peut, et donne le reste en une ligne :
 - **Pas de remontée de dossiers** : `assets` et `send_file` refusent `..`.
 - **Des clients lents** n'immobilisent rien : une requête doit arriver entière en 30 secondes, une connexion inactive se ferme après 75.
 - **Des WebSockets pour vos propres pages** : une poignée de main passe par le bouclier et les middlewares comme toute requête, et une page d'un autre site ne peut pas ouvrir de socket avec les cookies de vos visiteurs (l'`Origin` est vérifiée ; voir [WebSocket](/docs/websocket)). Les messages ont une taille maximale, les sockets silencieux sont fermés.
-- **Des cookies sûrs** : `HttpOnly`, `SameSite=Lax`, et `Secure` en production. Les sessions et les connexions sont signées : un cookie modifié est ignoré.
+- **Des cookies sûrs** : `HttpOnly`, `SameSite=Lax`, et `Secure` en production et dès que le serveur parle HTTPS lui-même. Les sessions et les connexions sont signées : un cookie modifié est ignoré.
 - **Des erreurs discrètes** en production : le détail reste dans les journaux.
 
 ## `mw.shield()`
@@ -64,6 +64,17 @@ shield: rate_limit refused GET / (429) from 203.0.113.9
 | `mw.shield({preset: :api})` | les API JSON utilisées avec des jetons, pas des cookies | pas de vérification CSRF ; des corps JSON seulement (`415`), de 1 Mio au plus ; une Content-Security-Policy qui ne permet rien ; `Cache-Control: no-store` ; `Referrer-Policy: no-referrer` ; `X-Frame-Options: DENY` |
 
 Les options règlent aussi un préréglage : `mw.shield({preset: :strict without: [:https] rate_limit: 60})`.
+
+## HTTPS
+
+Derrière le routeur de Heroku, un proxy ou un CDN, HTTPS est leur affaire : en production les cookies sont `Secure`, le bouclier envoie HSTS (`Strict-Transport-Security`, un an), et `mw.https()` (qui fait partie du bouclier strict) redirige les requêtes dont le proxy dit qu'elles sont arrivées en HTTP en clair (`X-Forwarded-Proto: http`).
+
+Sans proxy, le serveur parle HTTPS lui-même, avec TLS 1.2 et 1.3 et HTTP/2 : `settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem" redirect: 80}})`, ou `TLS_CERT` et `TLS_KEY` (voir [Déployer](/docs/deploy#https-sans-proxy)). Alors :
+
+- les cookies sont `Secure` quel que soit le mode, et une requête arrivée par le HTTPS du serveur n'est jamais redirigée, quoi qu'un client écrive dans `X-Forwarded-Proto` ;
+- le port en clair de `redirect` ne répond rien d'autre qu'une redirection vers HTTPS (`308`) et les fichiers de défi d'un outil de certificats : aucune route de l'application n'est joignable en HTTP en clair ;
+- la clé privée est lue dans son fichier par le serveur et n'en sort jamais ; un certificat ou une clé inutilisable arrête le serveur au démarrage ;
+- HTTP/2 a les limites dont un serveur a besoin (flux, taille des en-têtes, rafales d'abandons, de pings et de réglages) : voir [Déployer](/docs/deploy#http2).
 
 ## L'adresse du client derrière un proxy
 
@@ -148,7 +159,7 @@ app("Site")
 |---|---|
 | Les mots de passe | hachés avec Argon2id (les paramètres de l'OWASP) ; une adresse sans compte met autant de temps à être refusée qu'un mauvais mot de passe |
 | Les essais | 5 échecs par compte et par adresse (connexions, demandes de réinitialisation, codes à deux facteurs), puis `429` avec `Retry-After` pendant 15 minutes, comptés par tous les workers ensemble |
-| Les sessions et les connexions | des cookies signés avec HMAC-SHA256 et `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` en production ; changer de mot de passe met fin à toutes les connexions |
+| Les sessions et les connexions | des cookies signés avec HMAC-SHA256 et `APP_KEY`, `HttpOnly`, `SameSite=Lax`, `Secure` en production et sur le HTTPS du serveur ; changer de mot de passe met fin à toutes les connexions |
 | Les liens de réinitialisation | signés, une heure, un seul usage ; la page répond de la même façon que l'adresse ait un compte ou non |
 | Les codes à deux facteurs | TOTP (RFC 6238), avec toute application d'authentification ; le secret est chiffré dans la base (XChaCha20-Poly1305), pour la ligne de son utilisateur |
 | Les formulaires | ceux qu'envoie un autre site sont refusés, comme le fait `mw.csrf`, avec ou sans le bouclier ; `?next=` ne prend qu'un chemin du site |

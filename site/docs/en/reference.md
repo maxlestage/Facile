@@ -24,7 +24,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `not_found(app handler)` | The handler for paths without a route (a 404 page). |
 | `on_error(app handler)` | The handler called with the request and the error message when a handler fails. |
 | `on_start(app function)` | A function called once when the server starts (to fill a database, say). |
-| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page), `{secret: "..."}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds). |
+| `settings(app settings)` | Settings: `{port: 8080}` (`PORT` and `--port` win), `{workers: 4}`, `{quiet: true}` (no startup line, no request log), `{client_ip: :heroku}` (where the client's address is read: :direct, :forwarded, :heroku, :cloudflare, :fly or a header's name), `{cache: false}`, `{body_limit: 1000000}`, `{lang: "fr"}`, `{theme: true}` (the built-in theme on every page), `{secret: "..."}` (the key that signs sessions, in place of `APP_KEY`; `{previous_secret: [...]}` for the keys it replaces), `{session_ttl: 86400}` (how long a session lasts, in seconds), `{tls: {cert: "cert.pem" key: "key.pem"}}` (HTTPS and HTTP/2 served by the server itself, from two PEM files; `TLS_CERT` and `TLS_KEY` win; optional `http2: false`, `redirect: 80` for a port that sends plain HTTP to HTTPS, `challenges: "/var/www/acme"` for the files of a certificate tool). |
 | `database(app url)` | The database: `memory://`, `memory://app.facile` (kept in a file), `sqlite://app.db`, `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...` (Nuage DB: `nuage(app "data")`). `DATABASE_URL` wins when it is set. |
 | `admin_panel(app options)` | An admin panel for the models, made from their fields: `GET /admin` (every model with its number of rows), `/admin/<table>` (the rows, with `?q=` searching the texts, `?sort=<field>&dir=desc`, `?<bool field>=true`, `?page=`), `/admin/<table>/new`, `/admin/<table>/:id` and `/admin/<table>/:id/delete`. Forms follow the kinds and the rules of the fields, and are checked as `db.insert` does; fields named `password`, `secret` or `token` are never shown. Who gets in: with `auth.accounts`, the administrators; without, only this machine outside production; or `allow`. Options: `{models: [tasks projects auth.users] path: "/admin" title: "Admin" per_page: 25 allow: fn(req) = ...}`. |
 
@@ -60,7 +60,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `status(response code)` | The response with another status: `"Introuvable" \|> status(404)`. |
 | `redirect(url code)` | A redirection: 303 See Other (after a form) unless given: 301 (moved for good), 302, 307 and 308 (the method and the body are kept). |
 | `with_header(response name value)` | The response with a header. |
-| `with_cookie(response name value options)` | The response with a cookie (HttpOnly, SameSite=Lax, Secure in production). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it. |
+| `with_cookie(response name value options)` | The response with a cookie (HttpOnly, SameSite=Lax, Secure in production and over the server's own HTTPS). Options: `{max_age path same_site http_only secure}`; `{max_age: 0}` deletes it. |
 | `send_file(path options)` | The content of a file, with its media type. `{download: "invoice.pdf"}` asks the browser to save it under that name. |
 | `no_content()` | An empty response (204). |
 | `problem(status detail)` | A JSON error: `problem(422 "le titre manque")` gives `{"error": "le titre manque"}`. |
@@ -105,7 +105,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `mw.body_limit(bytes)` | Refuses bodies larger than this (413). |
 | `mw.headers(headers)` | Headers added to every response: `mw.headers({"x-powered-by": "Facile"})`. |
 | `mw.cache_control(value)` | A `Cache-Control` header on every response. |
-| `mw.https()` | Behind a proxy (Heroku), redirects `http://` to `https://`. |
+| `mw.https()` | Behind a proxy (Heroku), redirects `http://` to `https://` in production. A server that speaks HTTPS itself (`settings(app {tls: ...})`) redirects from its plain port: `{tls: {... redirect: 80}}`. |
 | `mw.waf()` | A web application firewall: refuses SQL injections, XSS, path traversal, Log4Shell and command injections in paths and queries (403). |
 | `mw.block_bots()` | Refuses attack robots and the paths they probe (`/.env`, `/wp-admin`...). |
 | `mw.csrf()` | Refuses POST, PUT, PATCH and DELETE requests sent by another site (Origin and Sec-Fetch-Site checked). |

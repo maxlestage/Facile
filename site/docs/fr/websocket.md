@@ -298,6 +298,7 @@ Et aussi :
 
 ## En production
 
+- **Sur le HTTPS du serveur** (`settings(app {tls: ...})`, voir [Déployer](/docs/deploy#https-sans-proxy)), les sockets s'ouvrent en `wss://` sur le même port, tels quels. Un navigateur qui parle HTTP/2 avec le serveur ouvre de lui-même un WebSocket sur une seconde connexion, en HTTP/1.1.
 - **Heroku** accepte WebSocket (utilisez `wss://` avec l'adresse HTTPS de votre application). Son routeur ferme une connexion silencieuse pendant 55 secondes : les pings de toutes les 30 secondes la gardent ouverte, sans rien écrire.
 - **Derrière Nginx**, le proxy doit transmettre le changement de protocole, et l'en-tête `Host` pour la vérification de l'origine : `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host;`. Caddy le fait de lui-même.
 - **Redémarrages** : quand le serveur s'arrête (un déploiement, `SIGTERM`), chaque socket reçoit son événement `:close` et est fermé avec le code `1001`. Les îlots se reconnectent d'eux-mêmes ; faites-le faire à vos propres scripts, qui en ont besoin de toute façon pour les coupures du réseau.

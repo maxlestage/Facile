@@ -1,6 +1,6 @@
 # Deploying
 
-`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL` (or `NUAGE_URL`), and stops cleanly on `SIGTERM`. Its startup line ends with the database it runs on. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
+`facile serve` is the production server: it reads `PORT`, starts one worker per core (`WEB_CONCURRENCY` to choose how many), reads `DATABASE_URL` (or `NUAGE_URL`), speaks HTTPS and HTTP/2 itself when it is given a certificate ([HTTPS without a proxy](#https-without-a-proxy)), and stops cleanly on `SIGTERM`. Its startup line ends with the database it runs on. The port is `--port`, else `PORT`, else `settings(app {port: ...})`, else 3000.
 
 ```sh
 facile serve my-app --port 8080 --workers 4
@@ -45,6 +45,113 @@ heroku stack:set heroku-24
 web: exec bin/facile serve site
 ```
 
+## HTTPS without a proxy
+
+On Heroku and behind most proxies and CDNs, HTTPS is handled in front of the application, which keeps speaking plain HTTP: nothing to do. On your own machine, the server speaks HTTPS itself. Give it a certificate and its private key, two PEM files:
+
+```rythme
+app("Shop")
+  |> on_get("/" home)
+  |> settings({
+    port: 443
+    tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" redirect: 80}
+  })
+```
+
+or leave the application as it is and name the two files in the environment, which wins over the settings:
+
+```sh
+TLS_CERT=/etc/facile/fullchain.pem TLS_KEY=/etc/facile/privkey.pem facile serve my-app --port 443
+```
+
+```text
+Facile · Shop · https://localhost:443 · HTTP/2 · 4 workers · production · sqlite
+```
+
+Routes, middlewares, handlers, the cache of pure responses, compression and metrics stay the same. What changes:
+
+- Every connection on the port starts with a TLS handshake (TLS 1.2 and 1.3, with [rustls](https://github.com/rustls/rustls): no OpenSSL to install), which a client has 10 seconds to finish. The port only speaks TLS: a plain `http://` request to it gets no answer. `{redirect: 80}` opens a second port for those.
+- HTTP/1.1, WebSocket (`wss://`) and HTTP/2 are served on the same port. Each client takes the one it speaks: browsers take HTTP/2.
+- Cookies are `Secure`, in development too. `mw.https()` and the strict shield leave alone a request that came over the server's own HTTPS, whatever its headers say; HSTS is sent in production, as before.
+
+| In `tls` | What it does |
+|---|---|
+| `cert` | the PEM file of the certificate, followed by the certificates that signed it (Let's Encrypt's `fullchain.pem`) |
+| `key` | the PEM file of its private key (`privkey.pem`): RSA, ECDSA P-256 or P-384, or Ed25519 |
+| `http2` | `false` to speak HTTP/1.1 only (HTTP/2 is offered when it is not given) |
+| `redirect` | a port that answers plain HTTP by sending to the same address over HTTPS (`308`): `80` |
+| `challenges` | with `redirect`: a folder whose `.well-known/acme-challenge/` files that port serves, for the tool that gets your certificates |
+
+The paths are read from the application's folder. `TLS_CERT` and `TLS_KEY` replace `cert` and `key`; the other settings stay.
+
+### Certificates
+
+A certificate that cannot be used stops the server before it listens, and says what to give:
+
+```text
+facile: the private key `/etc/facile/privkey.pem` is not the key of the certificate `/etc/facile/fullchain.pem`: give the two files made together, the certificate first in its file
+```
+
+**Let's Encrypt.** [certbot](https://certbot.eff.org) gets free certificates. The server holds port 80 for the redirect: let certbot write its challenge in a folder, which the plain port serves.
+
+```rythme
+settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" redirect: 80 challenges: "/var/www/acme"}})
+```
+
+```sh
+sudo certbot certonly --webroot -w /var/www/acme -d example.com -d www.example.com
+```
+
+For the very first certificate, start the server on port 80 without `tls`, with `assets(app "/.well-known/acme-challenge" "/var/www/acme/.well-known/acme-challenge")`, or use certbot's `--standalone` before the server starts.
+
+**Renewals.** Let's Encrypt renews a certificate every two months or so. The files are read when the server starts, and again when it gets `SIGHUP`, without closing a connection: the connections that start afterwards are shown the new certificate. Files that cannot be used leave the one in service, and say why.
+
+```sh
+certbot renew --deploy-hook "cp -L /etc/letsencrypt/live/example.com/*.pem /etc/facile/ && chown app /etc/facile/*.pem && pkill -HUP -x facile"
+```
+
+Let's Encrypt's keys are readable by root only: the hook above copies them where the user of the service can read them.
+
+**Ports below 1024** need a right: run in a container (`docker run -p 443:8443 -p 80:8080 ...`), give it to the program (`sudo setcap cap_net_bind_service=+ep $(which facile)`), or let systemd do it (`AmbientCapabilities=CAP_NET_BIND_SERVICE`).
+
+**In development**, [mkcert](https://github.com/FiloSottile/mkcert) makes a certificate your own machine trusts (`mkcert localhost` writes `localhost.pem` and `localhost-key.pem`), and `openssl` one that browsers warn about:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+  -keyout my-app/key.pem -out my-app/cert.pem -subj /CN=localhost -addext subjectAltName=DNS:localhost
+TLS_CERT=cert.pem TLS_KEY=key.pem facile dev my-app
+```
+
+### HTTP/2
+
+A client that offers HTTP/2 during the TLS handshake (ALPN `h2`) gets it; the others stay in HTTP/1.1, on the same port. HTTP/2 is only spoken over TLS, as browsers do. Many requests then travel at once on one connection, each on its stream, with their headers compressed (HPACK): the fields that repeat from one response to the next, the security headers of the shield first, cost one byte each after the first response.
+
+A handler sees the same request as in HTTP/1.1: `req.header("host")` is the address the client asked for, and the cookies a browser sends in several fields are one `cookie` header. To see which protocol a client got: `curl -sI --http2 https://example.com | head -1`.
+
+What protects the server, with nothing to set:
+
+| Limit | Value |
+|---|---|
+| Streams open at once on a connection | 100; the next ones are refused (`REFUSED_STREAM`: the client sends them again) |
+| Header fields of a request | 16 KiB, 100 fields: `431` beyond |
+| Body of a request | `body_limit` (8 MiB): `413` beyond. The bodies arriving on one connection share a budget of `body_limit` + 1 MiB (flow control): a client cannot make the server keep a hundred large bodies at once |
+| Responses a client does not read | past 4 MiB waiting on a connection, its next requests wait in turn |
+| A request that does not arrive whole | given up after 30 seconds (its stream alone is reset) |
+| Requests opened and given up at once ("rapid reset"), floods of `PING`, `SETTINGS`, empty or `CONTINUATION` frames | counted: past a threshold no browser comes near (200 resets in 10 seconds), the client is told `ENHANCE_YOUR_CALM` and the connection ends |
+| A connection without a request | closed after 75 seconds, with a `GOAWAY` |
+
+When the server stops (`SIGTERM`), each HTTP/2 client is told which requests were handled (`GOAWAY`: it may send the others again elsewhere), the responses being sent are finished, within 10 seconds, and TLS says goodbye.
+
+**WebSocket** routes work over the server's HTTPS as they are (`wss://`). A WebSocket is opened in HTTP/1.1: a browser that speaks HTTP/2 with the server opens a second connection for it, by itself. (WebSocket inside HTTP/2, RFC 8441, is not offered; nor is server push, which browsers removed, nor HTTP/2 without TLS.)
+
+### HTTP/3
+
+HTTP/3 (over QUIC) is not served by the server: a browser speaks HTTP/2 with it. To offer HTTP/3 to your visitors, put in front a CDN or a proxy that speaks it (Cloudflare, Caddy), which talks to the application in HTTP/1.1 or HTTP/2.
+
+### HTTPS in the server, or a proxy?
+
+Both are sound. The server's own HTTPS is one program to run and nothing between the client and the application; `req.ip()` is the client's address without any setting. A proxy or a CDN (Caddy, Nginx, Cloudflare, a load balancer) is the better choice when several applications share the machine's port 443, when certificates must renew themselves without a hook, or when you want its cache and its protection against floods of traffic. Behind one, leave `tls` out and say where the client's address is (`client_ip`, see [Security](/en/docs/security)).
+
 ## Databases
 
 `DATABASE_URL` chooses the database when the server starts (`NUAGE_URL`, a [Nuage DB](/en/docs/nuage) server or folder, wins over it); the [migrations](/en/docs/orm#migrations) that have not run yet run then, the tables of the models are made, and the columns added to the models since are added to them, before the workers start. To run them apart (a release step), `facile db:migrate`.
@@ -81,6 +188,7 @@ web: exec bin/facile serve site
 | `NUAGE_BRANCH` | a branch of the database on the server, made if it is missing (previews) |
 | `NUAGE_ENCRYPTION_KEY` | encrypts Nuage DB's folder (not used with a server, which has its own) |
 | `NUAGE_ADMIN_TOKEN` | read by `facile nuage create` and `facile nuage list` only, from your terminal: the server's management token |
+| `TLS_CERT`, `TLS_KEY` | two PEM files, the certificate and its private key: the server speaks HTTPS and HTTP/2 itself (see [HTTPS without a proxy](#https-without-a-proxy)). Win over `settings(app {tls: ...})` |
 | `FACILE_ENV` | `development` for detailed errors with `facile serve` |
 | `DYNO` | set by Heroku: the client's address is then read from its router |
 | `METRICS_TOKEN` | with `metrics(app)`: the token that reads `/metrics` (`Authorization: Bearer ...`) |

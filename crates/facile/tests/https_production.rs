@@ -23,7 +23,10 @@ fn a_request_over_the_servers_own_https_is_not_redirected() {
             (status, headers.into_iter().find(|(k, _)| k == "location").map(|(_, v)| v))
         };
         // Behind a proxy that says the client came in plain HTTP: sent to HTTPS.
-        assert_eq!(answer(false, &[("host", "example.com"), ("x-forwarded-proto", "http")]), (308, Some("https://example.com/a?b=1".to_string())));
+        assert_eq!(
+            answer(false, &[("host", "example.com"), ("x-forwarded-proto", "http")]),
+            (308, Some("https://example.com/a?b=1".to_string()))
+        );
         assert_eq!(answer(false, &[("x-forwarded-proto", "https")]).0, 404);
         // Over the server's own HTTPS, a header written by the client changes nothing: no endless redirect.
         assert_eq!(answer(true, &[("host", "example.com"), ("x-forwarded-proto", "http")]), (404, None));

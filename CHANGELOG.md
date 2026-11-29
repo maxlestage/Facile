@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+HTTPS and HTTP/2 in the server, to do what Paquets does without a proxy:
+
+- **`settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem"}})`**, or
+  the variables `TLS_CERT` and `TLS_KEY` (which win): the server speaks
+  HTTPS itself, with TLS 1.2 and 1.3 (rustls, driven by the engine's own
+  event loop: no thread, no runtime of its own). HTTP/1.1 and WebSocket
+  (`wss://`) travel through it unchanged. The startup line says
+  `https://localhost:443 · HTTP/2`. A certificate or a key that cannot be
+  used (a missing file, the two files swapped, a key that is not the
+  certificate's) stops the server before it listens, and says what to give.
+  `SIGHUP` reads the files again after a renewal, without closing a
+  connection.
+- **HTTP/2** for the clients that ask for it during the handshake (ALPN),
+  HTTP/1.1 for the others, on the same port: streams multiplexed on one
+  connection, HPACK (the security headers of the shield cost one byte each
+  after the first response), flow control both ways. A handler sees the same
+  request as in HTTP/1.1, so routes, middlewares, the cache of pure
+  responses, compression and metrics work unchanged. `{http2: false}` keeps
+  to HTTP/1.1.
+- **The limits a server needs**, with nothing to set: 100 streams per
+  connection, 16 KiB of header fields (`431`), bodies within `body_limit`
+  (`413`) and within one budget per connection, requests that wait while a
+  client does not read its responses, a request that does not arrive in 30
+  seconds given up alone, and a count of the frames that only cost the
+  server something (requests opened and given up at once, floods of `PING`,
+  `SETTINGS`, empty and `CONTINUATION` frames): past it, the client gets
+  `ENHANCE_YOUR_CALM` and the connection ends. When the server stops, each
+  client is told which requests were handled (`GOAWAY`), the responses being
+  sent are finished, and TLS says goodbye.
+- **`{tls: {... redirect: 80}}`** opens a plain port that sends every
+  request to HTTPS (`308`); with `{challenges: "/var/www/acme"}` it also
+  serves the files certbot writes to get a certificate (`--webroot`).
+- **Aware of it**: cookies are `Secure` whenever the server speaks HTTPS
+  itself (in development too), and `mw.https()` never redirects a request
+  that came over the server's own HTTPS, whatever its headers say.
+- Tested against real clients: a TLS client that checks the certificate
+  (HTTP/1.1, pipelining, WebSocket), `curl --http2` (60 streams at once,
+  bodies of several MiB both ways), an HTTP/2 client that writes its frames
+  by hand for what a well-behaved client never sends, and Chromium
+  (`tests/browser/https.cjs`: the page and its requests in HTTP/2, its
+  WebSocket in `wss://`). A server without a certificate answers its
+  requests exactly as before.
+- Deploying (English and French) has a new section, HTTPS without a proxy:
+  certificates, Let's Encrypt, renewals, HTTP/2 and its limits.
+
 Islands share their data, and draw in 3D, as Paquets' do with Active.
 
 - **Shared data**: `query(key url to_message options)` is an effect that
