@@ -36,7 +36,7 @@ Usage:
   facile test [APP]        run the tests written in Rythme, in memory (--filter NAME, --sqlite)
   facile routes [APP]      list the routes, with what each one does
   facile doctor [APP]      check what the project needs: the application, the database,
-                           APP_KEY, the port...
+                           APP_KEY, the certificate of HTTPS, the port...
   facile make:model, make:api, make:page, make:migration, make:test, make:auth, make:admin
                            generators: `facile make` lists them
   facile db:migrate [APP]  run the migrations that have not run yet
@@ -63,7 +63,7 @@ Utilisation :
   facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM, --sqlite)
   facile routes [APP]      liste les routes, avec ce que fait chacune
   facile doctor [APP]      vérifie ce dont le projet a besoin : l'application, la base,
-                           APP_KEY, le port...
+                           APP_KEY, le certificat de HTTPS, le port...
   facile make:model, make:api, make:page, make:migration, make:test, make:auth, make:admin
                            générateurs : `facile make` les liste
   facile db:migrate [APP]  exécute les migrations qui ne sont pas encore passées

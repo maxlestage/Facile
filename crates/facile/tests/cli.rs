@@ -37,7 +37,7 @@ impl Ran {
 fn facile_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_facile"));
     cmd.current_dir(dir).args(args).args(["--lang", "en"]);
-    for name in ["APP_KEY", "NUAGE_URL", "NUAGE_TOKEN", "DATABASE_URL", "PORT", "FACILE_ENV", "NO_COLOR"] {
+    for name in ["APP_KEY", "NUAGE_URL", "NUAGE_TOKEN", "DATABASE_URL", "PORT", "FACILE_ENV", "NO_COLOR", "TLS_CERT", "TLS_KEY"] {
         cmd.env_remove(name);
     }
     for (k, v) in env {
@@ -698,6 +698,107 @@ fn the_doctor_checks_what_a_project_needs() {
     facile(&app, &["doctor", "--port", &free]).fails().says("  ✗ the application does not load").says("`facile check` shows where and why");
     // Outside a project: nothing to check, nothing wrong.
     facile(&dir, &["doctor"]).ok().says("no application here (no app.ry)");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A new certificate for `localhost`, in `<name>.pem` and `<name>-key.pem`.
+#[cfg(feature = "tls")]
+fn certificate(dir: &Path, name: &str) {
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    std::fs::write(dir.join(format!("{name}.pem")), made.cert.pem()).unwrap();
+    std::fs::write(dir.join(format!("{name}-key.pem")), made.signing_key.serialize_pem()).unwrap();
+}
+
+#[test]
+#[cfg(feature = "tls")]
+fn the_doctor_reads_the_certificate_as_the_server_does() {
+    let dir = folder("doctor-tls");
+    certificate(&dir, "good");
+    certificate(&dir, "other");
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let doctor = |env: &[(&str, &str)]| facile_with(&dir, &["doctor", "--port", &free], env);
+    let shown = |name: &str| dir.join(name).display().to_string();
+    // Without a certificate, HTTPS is not spoken of.
+    write(&dir, &[("app.ry", "app(\"Plain\") |> on_get(\"/\" fn(req) = \"x\")\n")]);
+    doctor(&[]).ok().does_not_say("HTTPS");
+
+    // In the settings: paths from the application's folder, as the server reads them.
+    let app = |tls: &str| format!("app(\"Secure\") |> on_get(\"/\" fn(req) = \"x\") |> settings({{tls: {{{tls}}}}})\n");
+    write(&dir, &[("app.ry", &app("cert: \"good.pem\" key: \"good-key.pem\""))]);
+    doctor(&[])
+        .ok()
+        .says(&format!(
+            "  ✓ HTTPS: the certificate `{}` and its private key `{}` go together (HTTP/1.1, HTTP/2)\n",
+            shown("good.pem"),
+            shown("good-key.pem")
+        ))
+        .says(&format!("  ✓ the port {free} is free\n"));
+    write(&dir, &[("app.ry", &app("cert: \"good.pem\" key: \"good-key.pem\" http2: false"))]);
+    doctor(&[]).ok().says("go together (HTTP/1.1)\n");
+    // The key of another certificate, the two files swapped, a file that is not there: what the server would say.
+    write(&dir, &[("app.ry", &app("cert: \"good.pem\" key: \"other-key.pem\""))]);
+    doctor(&[])
+        .fails()
+        .says(&format!("  ✗ HTTPS: the private key `{}` is not the key of the certificate `{}`", shown("other-key.pem"), shown("good.pem")))
+        .says("      → the server would stop before it listens: check `settings(app {tls: {cert key}})` in the application\n")
+        .says("1 problem(s) to fix.");
+    write(&dir, &[("app.ry", &app("cert: \"good-key.pem\" key: \"good.pem\""))]);
+    doctor(&[]).fails().says("  ✗ HTTPS: `").says("good-key.pem` holds no certificate").says("BEGIN CERTIFICATE");
+    write(&dir, &[("app.ry", &app("cert: \"nowhere.pem\" key: \"good-key.pem\""))]);
+    doctor(&[]).fails().says(&format!("  ✗ HTTPS: the certificate `{}` cannot be read", shown("nowhere.pem")));
+    // The same server that `facile serve` would be: it stops with the same words.
+    let served = facile_with(&dir, &["serve", ".", "--port", &free], &[]);
+    served.fails().says(&format!("the certificate `{}` cannot be read", shown("nowhere.pem")));
+    // In French too.
+    let mut french = Command::new(env!("CARGO_BIN_EXE_facile"));
+    french.current_dir(&dir).args(["doctor", "--port", &free, "--lang", "fr"]).env_remove("TLS_CERT").env_remove("TLS_KEY");
+    let said = String::from_utf8_lossy(&french.output().unwrap().stdout).into_owned();
+    assert!(said.contains("  ✗ HTTPS : le certificat `") && said.contains("est illisible"), "{said}");
+    assert!(said.contains("le serveur s'arrêterait avant d'écouter"), "{said}");
+
+    // `TLS_CERT` and `TLS_KEY` win over the settings, from the environment or from `.env`.
+    doctor(&[("TLS_CERT", "good.pem"), ("TLS_KEY", "good-key.pem")]).ok().says("  ✓ HTTPS: the certificate `").says("go together");
+    doctor(&[("TLS_CERT", "good.pem"), ("TLS_KEY", "other-key.pem")])
+        .fails()
+        .says("is not the key of the certificate")
+        .says("      → the server would stop before it listens: check TLS_CERT and TLS_KEY (the environment, then the `.env` file)\n");
+    doctor(&[("TLS_CERT", "good.pem")]).fails().says("  ✗ HTTPS: `TLS_CERT` is set without `TLS_KEY`");
+    write(
+        &dir,
+        &[("app.ry", "app(\"Plain\") |> on_get(\"/\" fn(req) = \"x\")\n"), (".env", "TLS_CERT=other.pem\nTLS_KEY=other-key.pem\n")],
+    );
+    doctor(&[]).ok().says(&format!("  ✓ HTTPS: the certificate `{}`", shown("other.pem")));
+    write(&dir, &[(".env", "TLS_CERT=other.pem\nTLS_KEY=good-key.pem\n")]);
+    doctor(&[]).fails().says("is not the key of the certificate").says("check TLS_CERT and TLS_KEY");
+    std::fs::remove_file(dir.join(".env")).unwrap();
+
+    // The plain port that redirects, and the folder of the certificate tool.
+    let plain = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let taken = plain.local_addr().unwrap().port();
+    write(&dir, &[("app.ry", &app(&format!("cert: \"good.pem\" key: \"good-key.pem\" redirect: {taken} challenges: \"acme\"")))]);
+    doctor(&[])
+        .ok()
+        .says(&format!("  ! the port {taken}, which sends plain HTTP to HTTPS (port {free}), is taken"))
+        .says(&format!("  ! the folder `{}` of `challenges` does not exist", shown("acme")))
+        .says("certbot certonly --webroot -w ");
+    drop(plain);
+    std::fs::create_dir_all(dir.join("acme")).unwrap();
+    doctor(&[])
+        .ok()
+        .says(&format!("  ✓ the port {taken}, which sends plain HTTP to HTTPS (port {free}), is free\n"))
+        .does_not_say("challenges");
+
+    // HTTP/3 is only in a `facile` built with it.
+    write(&dir, &[("app.ry", &app("cert: \"good.pem\" key: \"good-key.pem\" http3: true"))]);
+    let ran = doctor(&[]);
+    if cfg!(feature = "http3") {
+        ran.ok().says("go together (HTTP/1.1, HTTP/2, HTTP/3)\n");
+    } else {
+        ran.fails()
+            .says("go together (HTTP/1.1, HTTP/2)\n")
+            .says("  ✗ HTTP/3: this `facile` was built without HTTP/3: build it with `--features http3`")
+            .says("--locked --features http3` builds it in");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

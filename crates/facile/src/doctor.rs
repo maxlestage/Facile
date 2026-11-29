@@ -1,7 +1,7 @@
 //! `facile doctor`: checks what a Facile project needs, one line per check.
 //!
 //! ```text
-//! facile 0.1.4 (Rythme 1.0.0)
+//! facile 0.2.0 (Rythme 1.0.0)
 //!
 //!   ✓ the application loads: Blog, 12 routes
 //!   ✓ the database answers: nuage, local (data)
@@ -14,7 +14,8 @@
 
 use std::path::Path;
 
-use facile::runtime::{self, Runtime};
+use facile::runtime::{self, Runtime, TlsSettings};
+use facile::server;
 
 fn tr(en: &str, fr: &str) -> String {
     facile_core::util::tr(en, fr)
@@ -62,6 +63,8 @@ struct Loaded {
     port: Option<u16>,
     /// The folders of static files it serves that do not exist: prefix, folder.
     missing_folders: Vec<(String, String)>,
+    /// `settings(app {tls: {...}})`: HTTPS in the server.
+    tls: Option<TlsSettings>,
 }
 
 fn inspect(file: &Path) -> Result<Loaded, String> {
@@ -87,6 +90,7 @@ fn inspect(file: &Path) -> Result<Loaded, String> {
             .filter(|(_, folder)| !folder.is_dir())
             .map(|(prefix, folder)| (prefix.clone(), folder.display().to_string()))
             .collect(),
+        tls: rt.settings.tls.clone(),
     })
 }
 
@@ -271,20 +275,125 @@ pub fn checks(file: &Path, port: Option<u16>, production: bool) -> Vec<Check> {
     }
     // The port the server would listen on.
     let port = runtime::choose_port(port, std::env::var("PORT").ok().as_deref(), loaded.as_ref().and_then(|l| l.port));
-    match std::net::TcpListener::bind(("0.0.0.0", port)) {
-        Ok(_) => out.push(ok(tr(&format!("the port {port} is free"), &format!("le port {port} est libre")))),
-        Err(_) => out.push(note(
+    // HTTPS in the server: the certificate and its key, read as the server reads them.
+    let var = |k: &str| std::env::var(k).ok();
+    let (cert, key) = (var("TLS_CERT"), var("TLS_KEY"));
+    let from_env = [&cert, &key].iter().any(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()));
+    let where_to_look = || {
+        if from_env {
             tr(
-                &format!("the port {port} is taken (a server already runs?)"),
-                &format!("le port {port} est pris (un serveur tourne déjà ?)"),
+                "the server would stop before it listens: check TLS_CERT and TLS_KEY (the environment, then the `.env` file)",
+                "le serveur s'arrêterait avant d'écouter : vérifiez TLS_CERT et TLS_KEY (l'environnement, puis le fichier `.env`)",
+            )
+        } else {
+            tr(
+                "the server would stop before it listens: check `settings(app {tls: {cert key}})` in the application",
+                "le serveur s'arrêterait avant d'écouter : vérifiez `settings(app {tls: {cert key}})` dans l'application",
+            )
+        }
+    };
+    let mut redirect = None;
+    match runtime::choose_tls(cert.as_deref(), key.as_deref(), loaded.as_ref().and_then(|l| l.tls.as_ref())) {
+        Ok(None) => {}
+        Err(e) => out.push(problem(tr(&format!("HTTPS: {e}"), &format!("HTTPS : {e}")), where_to_look())),
+        Ok(Some(t)) => {
+            redirect = https(&t, port, where_to_look, &mut out);
+        }
+    }
+    out.push(port_check(port, None));
+    if let Some(plain) = redirect {
+        out.push(port_check(plain, Some(port)));
+    }
+    out
+}
+
+/// The certificate of a server that speaks HTTPS itself, checked by what
+/// the server runs when it starts. Gives the plain port that redirects to
+/// HTTPS, when there is one and the certificate can be used.
+fn https(t: &TlsSettings, port: u16, where_to_look: impl Fn() -> String, out: &mut Vec<Check>) -> Option<u16> {
+    let (cert, key) = (runtime::resolve(&t.cert), runtime::resolve(&t.key));
+    let setup = |http3: bool| {
+        let mut config = server::Config { addr: std::net::SocketAddr::from(([0, 0, 0, 0], port)), ..server::Config::default() };
+        server::tls::setup(&mut config, &cert, &key, t.http2, http3, None, None)
+    };
+    if let Err(e) = setup(false) {
+        out.push(problem(tr(&format!("HTTPS: {e}"), &format!("HTTPS : {e}")), where_to_look()));
+        return None;
+    }
+    // HTTP/3 is only in a `facile` built with it: the server would say so and stop.
+    let http3 = t.http3.then(|| setup(true));
+    let spoken = match (t.http2, matches!(http3, Some(Ok(())))) {
+        (true, true) => ", HTTP/2, HTTP/3",
+        (true, false) => ", HTTP/2",
+        (false, true) => ", HTTP/3",
+        (false, false) => "",
+    };
+    out.push(ok(tr(
+        &format!("HTTPS: the certificate `{}` and its private key `{}` go together (HTTP/1.1{spoken})", cert.display(), key.display()),
+        &format!("HTTPS : le certificat `{}` et sa clé privée `{}` vont ensemble (HTTP/1.1{spoken})", cert.display(), key.display()),
+    )));
+    if let Some(Err(e)) = http3 {
+        out.push(problem(
+            tr(&format!("HTTP/3: {e}"), &format!("HTTP/3 : {e}")),
+            tr(
+                "`cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3` builds it in",
+                "`cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3` l'ajoute",
             ),
+        ));
+    }
+    if let Some(folder) = t.challenges.as_deref().map(runtime::resolve).filter(|f| !f.is_dir()) {
+        out.push(note(
+            tr(
+                &format!(
+                    "the folder `{}` of `challenges` does not exist: the files of the certificate tool would not be found",
+                    folder.display()
+                ),
+                &format!(
+                    "le dossier `{}` de `challenges` n'existe pas : les fichiers de l'outil de certificats seraient introuvables",
+                    folder.display()
+                ),
+            ),
+            tr(
+                &format!("make it, and give it to the tool: `certbot certonly --webroot -w {} -d example.com`", folder.display()),
+                &format!("créez-le, et donnez-le à l'outil : `certbot certonly --webroot -w {} -d example.com`", folder.display()),
+            ),
+        ));
+    }
+    t.redirect
+}
+
+/// Whether the server could listen on `port`. `https` is the port a plain
+/// port redirects to (`{tls: {redirect: 80}}`).
+fn port_check(port: u16, https: Option<u16>) -> Check {
+    let what = |en: &str, fr: &str| match https {
+        Some(to) => tr(
+            &format!("the port {port}, which sends plain HTTP to HTTPS (port {to}), {en}"),
+            &format!("le port {port}, qui renvoie le HTTP simple vers HTTPS (port {to}), {fr}"),
+        ),
+        None => tr(&format!("the port {port} {en}"), &format!("le port {port} {fr}")),
+    };
+    match std::net::TcpListener::bind(("0.0.0.0", port)) {
+        Ok(_) => ok(what("is free", "est libre")),
+        // Ports below 1024 need a right, which HTTPS on 443 and its redirect on 80 meet first.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => note(
+            what("cannot be opened by this user (ports below 1024 need a right)", "ne peut pas être ouvert par cet utilisateur (les ports sous 1024 demandent un droit)"),
+            tr(
+                "a container (`docker run -p 443:8443`), `sudo setcap cap_net_bind_service=+ep $(which facile)`, or systemd's `AmbientCapabilities=CAP_NET_BIND_SERVICE`",
+                "un conteneur (`docker run -p 443:8443`), `sudo setcap cap_net_bind_service=+ep $(which facile)`, ou `AmbientCapabilities=CAP_NET_BIND_SERVICE` de systemd",
+            ),
+        ),
+        Err(_) if https.is_some() => note(
+            what("is taken (a server already runs?)", "est pris (un serveur tourne déjà ?)"),
+            tr("another one: `{tls: {... redirect: 8080}}`", "un autre : `{tls: {... redirect: 8080}}`"),
+        ),
+        Err(_) => note(
+            what("is taken (a server already runs?)", "est pris (un serveur tourne déjà ?)"),
             tr(
                 &format!("another one: `facile dev --port {}`", port.saturating_add(1)),
                 &format!("un autre : `facile dev --port {}`", port.saturating_add(1)),
             ),
-        )),
+        ),
     }
-    out
 }
 
 /// The lines of the checks, and whether none is a problem.
