@@ -81,7 +81,7 @@ En production, définissez les deux variables chez l'hébergeur de votre applica
 | `NUAGE_URL` | `https://mon-nuage.example.com` |
 | `NUAGE_TOKEN` | le jeton donné par `facile nuage create` (ou le `NUAGE_TOKEN` du serveur, pour sa première application) |
 
-L'application démarre, vérifie le jeton, crée les tables de ses modèles et exécute ses migrations. Chaque worker garde une connexion ouverte avec le serveur, en TLS pour une adresse `https://`.
+L'application démarre, vérifie le jeton, crée les tables de ses modèles et exécute ses migrations. Chaque worker garde une connexion ouverte avec le serveur, en TLS pour une adresse `https://`. Une connexion que le serveur a fermée entre-temps est vue avant d'écrire la requête suivante, qui part alors sur une nouvelle. Quand une connexion se termine après le départ d'une requête et avant sa réponse, une requête qui ne fait que lire (un `SELECT`, un `kv.get`) est renvoyée, une fois ; une écriture n'est jamais envoyée deux fois : elle s'arrête sur une erreur qui dit que le serveur l'a peut-être appliquée, ou pas, puisque rien ne le dit.
 
 ## Des branches pour les aperçus
 

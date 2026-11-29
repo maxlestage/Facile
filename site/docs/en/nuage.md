@@ -81,7 +81,7 @@ In production, set the two variables on the host of your application:
 | `NUAGE_URL` | `https://my-nuage.example.com` |
 | `NUAGE_TOKEN` | the token `facile nuage create` gave (or the server's `NUAGE_TOKEN`, for its first application) |
 
-The application starts, checks the token, makes the tables of its models and runs its migrations. Each worker keeps one connection to the server open, over TLS for an `https://` address.
+The application starts, checks the token, makes the tables of its models and runs its migrations. Each worker keeps one connection to the server open, over TLS for an `https://` address. A connection the server closed meanwhile is seen before the next request is written, and that request goes on a new one. When a connection ends after a request left and before its answer, a request that only reads (a `SELECT`, a `kv.get`) is sent again, once; a write is never sent twice: it stops on an error that says the server may or may not have applied it, since nothing tells which.
 
 ## Branches for previews
 
