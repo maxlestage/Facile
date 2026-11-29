@@ -7,9 +7,9 @@ An **island** is an interactive component written in Rythme. The server computes
 A component is a file of `client/` that ends with `component = {name init update view}`:
 
 ```rythme
-# client/compteur.ry
+# client/counter.ry
 
-fn init(props) = {n: props.depart}
+fn init(props) = {n: props.start}
 
 fn update(state message) = match message
   :plus -> {..state n: state.n + 1}
@@ -22,7 +22,7 @@ fn view(state) = div({class: "counter"} [
   button({on_click: :plus} "+")
 ])
 
-component = {name: "compteur" init update view}
+component = {name: "counter" init update view}
 ```
 
 This is the Elm architecture: a **state** (a value), **messages**, `update` that computes the new state, `view` that shows it. Nothing changes in place.
@@ -32,11 +32,11 @@ Rythme has a function `update` of its own (`update(record key default function)`
 ## Putting it in a page
 
 ```rythme
-use client/compteur
+use client/counter
 
 fn home(req) = page({title: "Counter"} [
   h1("A counter")
-  island(compteur.component {depart: 10})
+  island(counter.component {start: 10})
 ])
 ```
 

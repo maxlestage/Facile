@@ -4,11 +4,11 @@
 |---|---|
 | `facile new NAME` | creates a whole application in the folder `NAME`; `--minimal`: one page and its test, nothing in the browser |
 | `facile dev [APP]` | serves, starting again at each change, with detailed errors; open pages reload by themselves |
-| `facile serve [APP]` | serves for production |
+| `facile serve [APP]` | serves for production: one worker per core, HTTPS, HTTP/2 and HTTP/3 itself when it is given a certificate (see [Serving](#serving)) |
 | `facile check [APP]` | checks the whole application (Rythme's checker) without serving it |
 | `facile test [APP]` | runs the tests written in Rythme against the application, in memory (see [Testing](/en/docs/testing)) |
 | `facile routes [APP]` | lists the routes, with what each one does (a WebSocket route is shown as `WS`) |
-| `facile doctor [APP]` | checks what the project needs: the application, the database, `APP_KEY`, the port... |
+| `facile doctor [APP]` | checks what the project needs: the application, the database, `APP_KEY`, the certificate of HTTPS, the port... |
 | `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | generators: they write the code and add it to `app.ry` (see [Generators](/en/docs/generators)) |
 | `facile db:migrate [APP]` | runs the migrations that have not run yet, then makes or completes the tables of the models |
 | `facile db:status [APP]` | lists the migrations: applied (and when) or pending |
@@ -56,6 +56,44 @@ The application keeps its data with [Nuage DB](/en/docs/nuage): `nuage("data")` 
 
 The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty.
 
+## Serving
+
+```sh
+facile dev                                  # while you develop
+facile serve my-app --port 8080 --workers 4 # in production
+# Facile · Shop · http://localhost:8080 · 4 workers · production · sqlite
+```
+
+Both run the application from its source files. The startup line says the address, the number of workers, the mode and the database the application runs on (never an address with a password or a token).
+
+| | `facile dev` | `facile serve` |
+|---|---|---|
+| A file changes | the server starts again, open pages reload (see [Reloading](#reloading)) | nothing: files are read once, when the server starts |
+| A handler fails | Rythme's whole message, in the browser | a short page; the details stay in the logs (`FACILE_ENV=development` shows them) |
+| Static files | read again at each request | read once, compressed, with an `ETag` and cache headers |
+| Cookies | without `Secure` in plain HTTP | `Secure` |
+
+| What | Chosen by, in this order | Default |
+|---|---|---|
+| the port | `--port`, `PORT`, `settings(app {port: ...})` | 3000 |
+| the workers | `--workers`, `WEB_CONCURRENCY`, `settings(app {workers: ...})` | one per core |
+| the database | `NUAGE_URL`, `DATABASE_URL`, `nuage(app ...)` or `database(app ...)` | in memory |
+| HTTPS | `TLS_CERT` and `TLS_KEY`, `settings(app {tls: {...}})` | plain HTTP |
+
+**HTTPS.** Given a certificate and its private key (two PEM files), `serve` and `dev` speak HTTPS themselves, with HTTP/2, on the same port, and the startup line says so:
+
+```sh
+TLS_CERT=/etc/facile/fullchain.pem TLS_KEY=/etc/facile/privkey.pem facile serve my-app --port 443
+# Facile · Shop · https://localhost:443 · HTTP/2 · 4 workers · production · sqlite
+```
+
+The two variables win over `settings(app {tls: {cert key}})`, whose other fields stay (`http2: false`, `http3: true`, `redirect: 80`, `challenges`); one variable without the other stops the server, as does a certificate that cannot be used, before it listens. HTTP/3 needs a `facile` built with it (`cargo install ... --features http3`); the startup line then ends its address with `· HTTP/2 · HTTP/3`. Certificates, renewals and ports below 1024 are in [Deploying](/en/docs/deploy#https-without-a-proxy); `facile doctor` checks the two files without starting anything.
+
+| Signal | Effect |
+|---|---|
+| `SIGTERM`, `Ctrl-C` | the server stops taking connections, finishes the responses being written, closes WebSockets (`1001`), tells HTTP/2 and HTTP/3 clients which requests were handled, and stops: within 10 seconds, even when a client does not read |
+| `SIGHUP` | with HTTPS: the certificate and its key are read again from their files (after a renewal), without closing a connection |
+
 ## Routes
 
 ```sh
@@ -77,7 +115,7 @@ One line per route: its method, its path, and what it does when something says i
 
 ```sh
 facile doctor
-# facile 0.1.4 (Rythme 1.0.0)
+# facile 0.2.0 (Rythme 1.0.0)
 #
 #   ✓ the application loads: Blog, 14 route(s)
 #   ✓ the database answers: nuage, local (data)
@@ -85,9 +123,11 @@ facile doctor
 #       → `facile db:migrate` runs them (the server too, when it starts)
 #   ! APP_KEY is not set: fine while you develop
 #       → in production, set it on your host: `openssl rand -base64 48` makes one
-#   ✓ islands: 1 component(s) in client/, the WebAssembly runtime is inside facile (4814 kB)
+#   ✓ islands: 1 component(s) in client/, the WebAssembly runtime is inside facile (5196 kB)
 #   ✓ 3 file(s) of tests in tests/: `facile test` runs them
-#   ✓ the port 3000 is free
+#   ✓ HTTPS: the certificate `/etc/facile/fullchain.pem` and its private key `/etc/facile/privkey.pem` go together (HTTP/1.1, HTTP/2)
+#   ✓ the port 443 is free
+#   ✓ the port 80, which sends plain HTTP to HTTPS (port 443), is free
 #
 # Ready: `facile dev` to develop, `facile test` to test, `facile serve` in production.
 ```
@@ -103,7 +143,26 @@ facile doctor
 | the islands | there are components in `client/` and this `facile` has no WebAssembly runtime | |
 | the tests | | there is no test in `tests/` |
 | `.env` | | the file exists and `.gitignore` does not list it |
-| the port | | it is taken (`--port`, then `PORT`, then `settings(app {port})`, then 3000) |
+| HTTPS, with `settings(app {tls: ...})` or `TLS_CERT` and `TLS_KEY` | the certificate or its key cannot be used; `http3: true` in a `facile` built without HTTP/3 | the folder of `challenges` does not exist |
+| the port | | it is taken (`--port`, then `PORT`, then `settings(app {port})`, then 3000), or below 1024 for a user who may not open it; the same for the port of `redirect` |
+
+**The certificate is read as the server reads it**: the same two files (`TLS_CERT` and `TLS_KEY`, from the environment or `.env`, win over the settings; paths start from the application's folder), the same checks, the same words. What stops `facile serve` before it listens is a problem here:
+
+```sh
+facile doctor
+#   ✗ HTTPS: the private key `/etc/facile/privkey.pem` is not the key of the certificate `/etc/facile/fullchain.pem`: give the two files made together, the certificate first in its file
+#       → the server would stop before it listens: check TLS_CERT and TLS_KEY (the environment, then the `.env` file)
+```
+
+| What is wrong | What `doctor` says |
+|---|---|
+| a file is missing, or cannot be read by this user | `the certificate ... cannot be read`, `the private key ... cannot be read`, with the reason |
+| the two files are given the wrong way round, or a file is not PEM | `... holds no certificate`, `... holds no private key`, with what the file must start with |
+| the key belongs to another certificate | `the private key ... is not the key of the certificate ...` |
+| one variable is set without the other | `TLS_CERT is set without TLS_KEY` (or the reverse) |
+| `http3: true`, in a `facile` built without it | `this facile was built without HTTP/3`, with the `cargo install` line that adds it |
+
+Without `tls` and without the two variables, `doctor` says nothing about HTTPS. It does not ask whether the certificate is still valid, nor whether it is the one of your domain: it checks what stops the server.
 
 The database is opened as the server opens it (a folder or a file that does not exist yet is made), and asked one question; nothing else starts. Run it on the host with `FACILE_ENV=production` to check an application as production runs it: the key is then required, and what production refuses (the hasher of tests, for instance) stops the application from loading. Outside a project it only shows the versions.
 

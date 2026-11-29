@@ -8,7 +8,7 @@ facile serve mon-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` écrit un `Dockerfile` en deux étapes : la compilation de `facile`, puis une image légère qui ne contient que le binaire et l'application.
+`facile new` écrit un `Dockerfile` en deux étapes : la compilation de `facile` (`cargo install`, où s'ajoutent `--features http3` ou `--features mongodb` quand l'application a besoin de [HTTP/3](#http-3) ou de [MongoDB](#bases-de-donnees)), puis une image légère qui ne contient que le binaire et l'application.
 
 ```sh
 docker build -t mon-app .
@@ -147,7 +147,13 @@ Les routes **WebSocket** fonctionnent telles quelles sur le HTTPS du serveur (`w
 
 ### HTTP/3
 
-Un `facile` compilé avec HTTP/3 le sert aussi, sur QUIC, sur le port UDP du même numéro que son port HTTPS. HTTP/3 n'est compilé que sur demande, comme MongoDB : ajoutez `--features http3` à la ligne `cargo install` (ou `cargo build`), dans le `Dockerfile` aussi. Ensuite :
+Un `facile` compilé avec HTTP/3 le sert aussi, sur QUIC, sur le port UDP du même numéro que son port HTTPS. HTTP/3 n'est compilé que sur demande, comme MongoDB : ajoutez `--features http3` à la ligne `cargo install` (ou `cargo build`).
+
+```sh
+cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
+```
+
+Dites-le ensuite dans les réglages :
 
 ```rythme
 settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" http3: true redirect: 80}})
@@ -162,6 +168,30 @@ Facile · Boutique · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · 
 - **Les mêmes limites qu'en HTTP/2** : 100 flux à la fois, 16 Kio de champs d'en-tête (`431`), des corps dans `body_limit` (`413`) et dans un budget par connexion, une requête qui n'arrive pas en 30 secondes abandonnée seule, les requêtes abandonnées ou refusées comptées (passé 200 en 10 secondes la connexion se termine, `H3_EXCESSIVE_LOAD`), une connexion silencieuse fermée après 75 secondes. Passé 2 048 connexions sur un worker, un nouveau client doit d'abord montrer que son adresse est la sienne (un « retry » de QUIC), pour que des adresses falsifiées ne coûtent rien au serveur. Aucune requête n'est prise avant la fin de la poignée de main (pas de 0-RTT : une telle requête pourrait être rejouée).
 - **Un socket UDP par worker.** Le système donne tous les datagrammes d'une adresse de client au même worker. Un client dont l'adresse change (un téléphone qui quitte le Wi-Fi) n'est pas suivi : il se reconnecte, comme il le ferait en TCP.
 - **WebSocket** reste sur TCP (`wss://`), comme avec HTTP/2 : les navigateurs le font d'eux-mêmes.
+
+**Avec Docker**, la fonctionnalité va sur la ligne `cargo install` du `Dockerfile` qu'écrit `facile new` (un commentaire marque l'endroit), et l'image ouvre le port UDP à côté du port TCP :
+
+```dockerfile
+FROM rust:1-bookworm AS build
+RUN rustup target add wasm32-unknown-unknown
+RUN cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/cargo/bin/facile /usr/local/bin/facile
+WORKDIR /app
+COPY . .
+ENV PORT=443
+EXPOSE 443/tcp 443/udp 80/tcp
+CMD ["facile", "serve", "."]
+```
+
+```sh
+docker build -t mon-app .
+docker run -p 443:443/tcp -p 443:443/udp -p 80:80 -v /etc/facile:/etc/facile:ro -v mon-app-data:/app/data mon-app
+```
+
+Le certificat reste sur la machine, monté en lecture seule ; `--features "http3 mongodb"` compile les deux.
 
 QUIC lui-même (le chiffrement, les pertes, la congestion) est celui de [quinn-proto](https://github.com/quinn-rs/quinn), le protocole de quinn en machine à états : la boucle d'événements du worker lui donne les datagrammes et l'heure, sans thread ni runtime à lui. HTTP/3 et sa compression d'en-têtes (QPACK, utilisé sans sa table dynamique : un bloc d'en-têtes n'attend jamais un autre flux) sont écrits pour le moteur.
 

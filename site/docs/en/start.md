@@ -11,7 +11,7 @@ cargo install --git https://github.com/maxlestage/Facile facile --locked
 facile version
 ```
 
-The `facile` command holds everything: the HTTP engine, the Rythme interpreter, the ORM with SQLite and PostgreSQL, and the WebAssembly module it serves to browsers.
+The `facile` command holds everything, in one program of about 29 MB: the HTTP engine (with HTTPS, HTTP/2 and WebSocket), the Rythme interpreter, the ORM with its databases (in memory, SQLite, PostgreSQL, MySQL and MariaDB, Redis, Nuage DB), and the WebAssembly modules it serves to browsers. Two things are only compiled when asked, because they bring many dependencies: MongoDB (`--features mongodb`) and HTTP/3 (`--features http3`), added at the end of the `cargo install` line.
 
 ## A first application
 
@@ -57,7 +57,7 @@ A handler is a **function from the request to a response**. The last line of the
 ## A page, an API, an island
 
 ```rythme
-use client/compteur
+use client/counter
 
 tasks = model("tasks" {
   title: field(:text {required: true max: 120})
@@ -66,7 +66,7 @@ tasks = model("tasks" {
 
 fn home(req) = page({title: "My tasks" lang: "en"} [
   h1("My tasks")
-  island(compteur.component {depart: 3})
+  island(counter.component {start: 3})
 ])
 
 app("Tasks")
@@ -79,15 +79,18 @@ app("Tasks")
 
 - `page(...)` renders a whole HTML document, with its SEO tags;
 - `resource(...)` makes a complete REST API, checked by the rules of the fields;
-- `island(...)` computes the component on the server, then brings it to life in the browser;
+- `island(...)` computes the component on the server, then brings it to life in the browser (`client/counter.ry` is the one `facile new` writes);
 - `mw.shield()` sets a firewall, security headers, CSRF checks and a rate limit at once.
 
 > Rythme's error messages say **where**, **why** and **how to fix it**. `facile check` checks the whole application without running it, and `facile dev` shows the detailed error in the browser.
 
 ## Next
 
-- [Routes and pages](/en/docs/routes): paths, parameters, groups;
-- [ORM](/en/docs/orm): models, queries, relations, transactions;
-- [WebAssembly islands](/en/docs/islands): Rythme components in the browser;
-- [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile make:*` and `facile test`;
-- [Deploying](/en/docs/deploy): Docker and Heroku.
+- [Routes and pages](/en/docs/routes), [Requests and responses](/en/docs/requests), [Middlewares](/en/docs/middlewares): paths, parameters, groups, what a handler reads and returns;
+- [ORM and databases](/en/docs/orm) and [Nuage DB](/en/docs/nuage): models, queries, relations, transactions, migrations;
+- [Views and SEO](/en/docs/views), [WebAssembly islands](/en/docs/islands) and [3D in an island](/en/docs/3d): pages, and Rythme components in the browser;
+- [WebSocket](/en/docs/websocket): sockets, rooms, live islands;
+- [Authentication](/en/docs/authentication) and [Admin panel](/en/docs/admin): sessions, accounts, and a panel for your models;
+- [Security](/en/docs/security), [Operations](/en/docs/operations) and [Deploying](/en/docs/deploy): the shield, health checks and metrics, Docker, Heroku, HTTPS without a proxy;
+- [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile make:*`, `facile test`, `facile doctor`;
+- [Reference](/en/docs/reference): every function.

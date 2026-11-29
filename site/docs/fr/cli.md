@@ -4,11 +4,11 @@
 |---|---|
 | `facile new NOM` | crée une application complète dans le dossier `NOM` ; `--minimal` : une page et son test, rien dans le navigateur |
 | `facile dev [APP]` | sert, en redémarrant à chaque modification, avec des erreurs détaillées ; les pages ouvertes se rechargent seules |
-| `facile serve [APP]` | sert pour la production |
+| `facile serve [APP]` | sert pour la production : un worker par cœur, HTTPS, HTTP/2 et HTTP/3 lui-même quand on lui donne un certificat (voir [Servir](#servir)) |
 | `facile check [APP]` | vérifie toute l'application (le vérificateur de Rythme) sans la servir |
 | `facile test [APP]` | lance les tests écrits en Rythme contre l'application, en mémoire (voir [Tests](/docs/testing)) |
 | `facile routes [APP]` | liste les routes, avec ce que fait chacune (une route WebSocket est notée `WS`) |
-| `facile doctor [APP]` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le port... |
+| `facile doctor [APP]` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le certificat de HTTPS, le port... |
 | `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` (voir [Générateurs](/docs/generators)) |
 | `facile db:migrate [APP]` | exécute les migrations qui ne sont pas encore passées, puis crée ou complète les tables des modèles |
 | `facile db:status [APP]` | liste les migrations : passée (et quand) ou en attente |
@@ -56,6 +56,44 @@ L'application garde ses données avec [Nuage DB](/docs/nuage) : `nuage("data")` 
 
 Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide.
 
+## Servir
+
+```sh
+facile dev                                   # pendant le développement
+facile serve mon-app --port 8080 --workers 4 # en production
+# Facile · Boutique · http://localhost:8080 · 4 workers · production · sqlite
+```
+
+Les deux exécutent l'application depuis ses fichiers source. La ligne de démarrage dit l'adresse, le nombre de workers, le mode et la base sur laquelle tourne l'application (jamais une adresse avec un mot de passe ou un jeton).
+
+| | `facile dev` | `facile serve` |
+|---|---|---|
+| Un fichier change | le serveur redémarre, les pages ouvertes se rechargent (voir [Le rechargement](#le-rechargement)) | rien : les fichiers sont lus une fois, au démarrage |
+| Un handler échoue | le message complet de Rythme, dans le navigateur | une page courte ; les détails restent dans les journaux (`FACILE_ENV=development` les montre) |
+| Fichiers statiques | relus à chaque requête | lus une fois, compressés, avec un `ETag` et des en-têtes de cache |
+| Cookies | sans `Secure` en HTTP simple | `Secure` |
+
+| Quoi | Choisi par, dans cet ordre | Par défaut |
+|---|---|---|
+| le port | `--port`, `PORT`, `settings(app {port: ...})` | 3000 |
+| les workers | `--workers`, `WEB_CONCURRENCY`, `settings(app {workers: ...})` | un par cœur |
+| la base de données | `NUAGE_URL`, `DATABASE_URL`, `nuage(app ...)` ou `database(app ...)` | en mémoire |
+| HTTPS | `TLS_CERT` et `TLS_KEY`, `settings(app {tls: {...}})` | HTTP simple |
+
+**HTTPS.** Avec un certificat et sa clé privée (deux fichiers PEM), `serve` et `dev` parlent HTTPS eux-mêmes, avec HTTP/2, sur le même port, et la ligne de démarrage le dit :
+
+```sh
+TLS_CERT=/etc/facile/fullchain.pem TLS_KEY=/etc/facile/privkey.pem facile serve mon-app --port 443
+# Facile · Boutique · https://localhost:443 · HTTP/2 · 4 workers · production · sqlite
+```
+
+Les deux variables l'emportent sur `settings(app {tls: {cert key}})`, dont les autres champs restent (`http2: false`, `http3: true`, `redirect: 80`, `challenges`) ; une variable sans l'autre arrête le serveur, comme un certificat inutilisable, avant qu'il écoute. HTTP/3 demande un `facile` compilé avec (`cargo install ... --features http3`) ; la ligne de démarrage termine alors son adresse par `· HTTP/2 · HTTP/3`. Les certificats, leur renouvellement et les ports sous 1024 sont dans [Déployer](/docs/deploy#https-sans-proxy) ; `facile doctor` vérifie les deux fichiers sans rien démarrer.
+
+| Signal | Effet |
+|---|---|
+| `SIGTERM`, `Ctrl-C` | le serveur ne prend plus de connexions, termine les réponses en cours d'écriture, ferme les WebSockets (`1001`), dit aux clients HTTP/2 et HTTP/3 quelles requêtes ont été traitées, et s'arrête : en 10 secondes au plus, même quand un client ne lit pas |
+| `SIGHUP` | avec HTTPS : le certificat et sa clé sont relus dans leurs fichiers (après un renouvellement), sans fermer de connexion |
+
 ## Les routes
 
 ```sh
@@ -77,7 +115,7 @@ Une ligne par route : sa méthode, son chemin, et ce qu'elle fait quand quelque 
 
 ```sh
 facile doctor
-# facile 0.1.4 (Rythme 1.0.0)
+# facile 0.2.0 (Rythme 1.0.0)
 #
 #   ✓ l'application se charge : Blog, 14 route(s)
 #   ✓ la base de données répond : nuage, local (data)
@@ -85,9 +123,11 @@ facile doctor
 #       → `facile db:migrate` les exécute (le serveur aussi, au démarrage)
 #   ! APP_KEY n'est pas donnée : sans gravité pendant le développement
 #       → en production, donnez-la chez votre hébergeur : `openssl rand -base64 48` en fait une
-#   ✓ îlots : 1 composant(s) dans client/, le runtime WebAssembly est dans facile (4814 ko)
+#   ✓ îlots : 1 composant(s) dans client/, le runtime WebAssembly est dans facile (5196 ko)
 #   ✓ 3 fichier(s) de tests dans tests/ : `facile test` les lance
-#   ✓ le port 3000 est libre
+#   ✓ HTTPS : le certificat `/etc/facile/fullchain.pem` et sa clé privée `/etc/facile/privkey.pem` vont ensemble (HTTP/1.1, HTTP/2)
+#   ✓ le port 443 est libre
+#   ✓ le port 80, qui renvoie le HTTP simple vers HTTPS (port 443), est libre
 #
 # Prêt : `facile dev` pour développer, `facile test` pour tester, `facile serve` en production.
 ```
@@ -103,7 +143,26 @@ facile doctor
 | les îlots | il y a des composants dans `client/` et ce `facile` n'a pas de runtime WebAssembly | |
 | les tests | | il n'y a pas de test dans `tests/` |
 | `.env` | | le fichier existe et `.gitignore` ne le liste pas |
-| le port | | il est pris (`--port`, puis `PORT`, puis `settings(app {port})`, puis 3000) |
+| HTTPS, avec `settings(app {tls: ...})` ou `TLS_CERT` et `TLS_KEY` | le certificat ou sa clé est inutilisable ; `http3: true` dans un `facile` compilé sans HTTP/3 | le dossier de `challenges` n'existe pas |
+| le port | | il est pris (`--port`, puis `PORT`, puis `settings(app {port})`, puis 3000), ou sous 1024 pour un utilisateur qui n'a pas le droit de l'ouvrir ; de même pour le port de `redirect` |
+
+**Le certificat est lu comme le serveur le lit** : les deux mêmes fichiers (`TLS_CERT` et `TLS_KEY`, dans l'environnement ou dans `.env`, l'emportent sur les réglages ; les chemins partent du dossier de l'application), les mêmes vérifications, les mêmes mots. Ce qui arrête `facile serve` avant qu'il écoute est ici un problème :
+
+```sh
+facile doctor
+#   ✗ HTTPS : la clé privée `/etc/facile/privkey.pem` n'est pas celle du certificat `/etc/facile/fullchain.pem` : donnez les deux fichiers faits ensemble, le certificat en premier dans son fichier
+#       → le serveur s'arrêterait avant d'écouter : vérifiez TLS_CERT et TLS_KEY (l'environnement, puis le fichier `.env`)
+```
+
+| Ce qui ne va pas | Ce que dit `doctor` |
+|---|---|
+| un fichier manque, ou cet utilisateur ne peut pas le lire | `le certificat ... est illisible`, `la clé privée ... est illisible`, avec la raison |
+| les deux fichiers sont donnés à l'envers, ou un fichier n'est pas du PEM | `... ne contient aucun certificat`, `... ne contient aucune clé privée`, avec ce par quoi le fichier doit commencer |
+| la clé est celle d'un autre certificat | `la clé privée ... n'est pas celle du certificat ...` |
+| une variable est donnée sans l'autre | `TLS_CERT est défini sans TLS_KEY` (ou l'inverse) |
+| `http3: true`, dans un `facile` compilé sans | `ce facile a été compilé sans HTTP/3`, avec la ligne `cargo install` qui l'ajoute |
+
+Sans `tls` et sans les deux variables, `doctor` ne dit rien de HTTPS. Il ne demande pas si le certificat est encore valide, ni s'il est celui de votre domaine : il vérifie ce qui arrête le serveur.
 
 La base est ouverte comme le serveur l'ouvre (un dossier ou un fichier qui n'existe pas encore est créé), et reçoit une question ; rien d'autre ne démarre. Lancez-le chez l'hébergeur avec `FACILE_ENV=production` pour vérifier une application comme la production l'exécute : la clé est alors exigée, et ce que la production refuse (le hacheur des tests, par exemple) empêche l'application de se charger. Hors d'un projet, il ne montre que les versions.
 

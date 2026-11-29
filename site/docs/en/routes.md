@@ -141,6 +141,12 @@ app("Shop") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloudflar
 | `cache` | `false`: no cache of pure responses | `true` |
 | `body_limit` | the largest body the server reads, in bytes | 8 MiB |
 | `lang` | the language of the pages and of Facile's messages | the system's |
+| `theme` | `true`, `:light` or `:dark`: the built-in theme on every page (see [Views](/en/docs/views#the-built-in-theme)) | no theme |
+| `secret`, `previous_secret` | the key that signs sessions and logins, and the keys it replaces (see [Authentication](/en/docs/authentication#the-key)) | `APP_KEY`, `APP_KEY_PREVIOUS` |
+| `session_ttl` | how long a session lasts, in seconds | 30 days |
+| `tls` | `{cert key}`: the server speaks HTTPS and HTTP/2 itself; also `http2`, `http3`, `redirect`, `challenges` (see [Deploying](/en/docs/deploy#https-without-a-proxy)) | plain HTTP; `TLS_CERT` and `TLS_KEY` win |
+
+The settings Facile reads are checked when they are written: a wrong value stops the application from loading, and says what to write.
 
 The port is chosen in this order: the `--port` option, the `PORT` variable, `settings(app {port: ...})`, then 3000. What the host sets always wins over what the application wrote.
 
@@ -150,7 +156,7 @@ Your own settings are read with Rythme's `env(name)`, which gives `Some(text)` o
 site_name = unwrap_or(env("SITE_NAME") "My site")
 ```
 
-While you develop, write them in a **`.env` file** next to `app.ry`: `facile dev`, `serve`, `check`, `test` and `routes` read it at startup.
+While you develop, write them in a **`.env` file** next to `app.ry`: `facile dev`, `serve`, `check`, `test`, `routes`, `doctor`, the generators and the `db:` commands read it at startup.
 
 ```sh
 # .env

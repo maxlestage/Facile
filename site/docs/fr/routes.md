@@ -141,6 +141,12 @@ app("Boutique") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloud
 | `cache` | `false` : pas de cache des réponses pures | `true` |
 | `body_limit` | le plus gros corps que le serveur lit, en octets | 8 Mio |
 | `lang` | la langue des pages et des messages de Facile | celle du système |
+| `theme` | `true`, `:light` ou `:dark` : le thème intégré sur toutes les pages (voir [Vues](/docs/views#le-theme-integre)) | pas de thème |
+| `secret`, `previous_secret` | la clé qui signe les sessions et les connexions, et celles qu'elle remplace (voir [Authentification](/docs/authentication#la-cle)) | `APP_KEY`, `APP_KEY_PREVIOUS` |
+| `session_ttl` | la durée d'une session, en secondes | 30 jours |
+| `tls` | `{cert key}` : le serveur parle HTTPS et HTTP/2 lui-même ; aussi `http2`, `http3`, `redirect`, `challenges` (voir [Déployer](/docs/deploy#https-sans-proxy)) | HTTP simple ; `TLS_CERT` et `TLS_KEY` l'emportent |
+
+Les réglages que lit Facile sont vérifiés quand ils sont écrits : une valeur fausse empêche l'application de se charger, et dit quoi écrire.
 
 Le port est choisi dans cet ordre : l'option `--port`, la variable `PORT`, `settings(app {port: ...})`, puis 3000. Ce que l'hébergeur fixe l'emporte toujours sur ce que l'application a écrit.
 
@@ -150,7 +156,7 @@ Vos propres réglages se lisent avec `env(nom)` de Rythme, qui donne `Some(texte
 nom_du_site = unwrap_or(env("NOM_DU_SITE") "Mon site")
 ```
 
-Pendant le développement, écrivez-les dans un **fichier `.env`** à côté de `app.ry` : `facile dev`, `serve`, `check`, `test` et `routes` le lisent au démarrage.
+Pendant le développement, écrivez-les dans un **fichier `.env`** à côté de `app.ry` : `facile dev`, `serve`, `check`, `test`, `routes`, `doctor`, les générateurs et les commandes `db:` le lisent au démarrage.
 
 ```sh
 # .env

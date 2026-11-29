@@ -8,7 +8,7 @@ facile serve my-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` writes a two-stage `Dockerfile`: building `facile`, then a light image that holds only the binary and the application.
+`facile new` writes a two-stage `Dockerfile`: building `facile` (`cargo install`, where `--features http3` or `--features mongodb` are added when the application needs [HTTP/3](#http-3) or [MongoDB](#databases)), then a light image that holds only the binary and the application.
 
 ```sh
 docker build -t my-app .
@@ -147,7 +147,13 @@ When the server stops (`SIGTERM`), each HTTP/2 client is told which requests wer
 
 ### HTTP/3
 
-A `facile` built with HTTP/3 also serves it, over QUIC, on the UDP port of the same number as its HTTPS port. HTTP/3 is only compiled when asked, like MongoDB: add `--features http3` to the `cargo install` (or `cargo build`) line, in the `Dockerfile` too. Then:
+A `facile` built with HTTP/3 also serves it, over QUIC, on the UDP port of the same number as its HTTPS port. HTTP/3 is only compiled when asked, like MongoDB: add `--features http3` to the `cargo install` (or `cargo build`) line.
+
+```sh
+cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
+```
+
+Then say it in the settings:
 
 ```rythme
 settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" http3: true redirect: 80}})
@@ -162,6 +168,30 @@ Facile · Shop · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · prod
 - **The same limits as HTTP/2**: 100 streams at once, 16 KiB of header fields (`431`), bodies within `body_limit` (`413`) and within one budget per connection, a request that does not arrive in 30 seconds given up alone, requests given up or refused counted (past 200 in 10 seconds the connection ends, `H3_EXCESSIVE_LOAD`), a silent connection closed after 75 seconds. Past 2,048 connections on a worker, a new client must first show that its address is its own (a QUIC "retry"), so that forged addresses cost the server nothing. No request is taken before the handshake ends (no 0-RTT: such a request could be replayed).
 - **One UDP socket per worker.** The system gives all the datagrams of one client address to the same worker. A client whose address changes (a phone leaving Wi-Fi) is not followed: it connects again, as it would over TCP.
 - **WebSocket** stays on TCP (`wss://`), as with HTTP/2: browsers do this by themselves.
+
+**With Docker**, the feature goes on the `cargo install` line of the `Dockerfile` that `facile new` writes (a comment marks the place), and the image opens the UDP port next to the TCP one:
+
+```dockerfile
+FROM rust:1-bookworm AS build
+RUN rustup target add wasm32-unknown-unknown
+RUN cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/cargo/bin/facile /usr/local/bin/facile
+WORKDIR /app
+COPY . .
+ENV PORT=443
+EXPOSE 443/tcp 443/udp 80/tcp
+CMD ["facile", "serve", "."]
+```
+
+```sh
+docker build -t my-app .
+docker run -p 443:443/tcp -p 443:443/udp -p 80:80 -v /etc/facile:/etc/facile:ro -v my-app-data:/app/data my-app
+```
+
+The certificate stays on the host, mounted read-only; `--features "http3 mongodb"` builds both.
 
 QUIC itself (encryption, loss, congestion) is [quinn-proto](https://github.com/quinn-rs/quinn)'s, quinn's protocol as a state machine: the worker's event loop gives it the datagrams and the time, with no thread and no runtime of its own. HTTP/3 and its header compression (QPACK, used without its dynamic table: a header block never waits for another stream) are written for the engine.
 

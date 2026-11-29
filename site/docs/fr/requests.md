@@ -27,7 +27,7 @@ end
 
 fn formulaire(req) = do
   champs = req.form()                     # un enregistrement : champs.email
-  "Merci, {unwrap_or(get(champs, "nom"), "inconnu")} !"
+  "Merci, {unwrap_or(get(champs "nom") "inconnu")} !"
 end
 ```
 

@@ -27,7 +27,7 @@ end
 
 fn form_sent(req) = do
   fields = req.form()                     # a record: fields.email
-  "Thanks, {unwrap_or(get(fields, "name"), "stranger")}!"
+  "Thanks, {unwrap_or(get(fields "name") "stranger")}!"
 end
 ```
 

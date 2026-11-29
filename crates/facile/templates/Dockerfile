@@ -1,6 +1,8 @@
 # Builds Facile, then a small image with the binary and the application.
 FROM rust:1-bookworm AS build
 RUN rustup target add wasm32-unknown-unknown
+# What is only compiled when asked goes at the end of this line:
+# `--features http3` (HTTP/3), `--features mongodb`, or `--features "http3 mongodb"`.
 RUN cargo install --git https://github.com/maxlestage/Facile facile --locked
 
 FROM debian:bookworm-slim

@@ -11,7 +11,7 @@ cargo install --git https://github.com/maxlestage/Facile facile --locked
 facile version
 ```
 
-La commande `facile` contient tout : le moteur HTTP, l'interpréteur Rythme, l'ORM avec SQLite et PostgreSQL, et le module WebAssembly qu'elle sert aux navigateurs.
+La commande `facile` contient tout, dans un seul programme d'environ 29 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Deux choses ne sont compilées que sur demande, parce qu'elles apportent beaucoup de dépendances : MongoDB (`--features mongodb`) et HTTP/3 (`--features http3`), ajoutés à la fin de la ligne `cargo install`.
 
 ## Une première application
 
@@ -79,15 +79,18 @@ app("Tâches")
 
 - `page(...)` rend un document HTML complet, avec ses balises SEO ;
 - `resource(...)` crée une API REST complète, validée par les règles des champs ;
-- `island(...)` calcule le composant sur le serveur puis l'anime dans le navigateur ;
+- `island(...)` calcule le composant sur le serveur puis l'anime dans le navigateur (`facile new` écrit le sien en anglais : `client/counter.ry`) ;
 - `mw.shield()` pose d'un coup pare-feu, en-têtes de sécurité, CSRF et limite de débit.
 
 > Les messages d'erreur de Rythme disent **où**, **pourquoi** et **comment corriger**. `facile check` vérifie toute l'application sans la lancer, et `facile dev` affiche l'erreur détaillée dans le navigateur.
 
 ## Et ensuite
 
-- [Routes et pages](/docs/routes) : chemins, paramètres, groupes ;
-- [ORM](/docs/orm) : modèles, requêtes, relations, transactions ;
-- [Îlots WebAssembly](/docs/islands) : des composants en Rythme dans le navigateur ;
-- [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile make:*` et `facile test` ;
-- [Déployer](/docs/deploy) : Docker et Heroku.
+- [Routes et pages](/docs/routes), [Requêtes et réponses](/docs/requests), [Middlewares](/docs/middlewares) : chemins, paramètres, groupes, ce qu'un handler lit et renvoie ;
+- [ORM et bases de données](/docs/orm) et [Nuage DB](/docs/nuage) : modèles, requêtes, relations, transactions, migrations ;
+- [Vues et SEO](/docs/views), [Îlots WebAssembly](/docs/islands) et [La 3D dans un îlot](/docs/3d) : les pages, et des composants en Rythme dans le navigateur ;
+- [WebSocket](/docs/websocket) : sockets, salons, îlots en direct ;
+- [Authentification](/docs/authentication) et [Panneau d'administration](/docs/admin) : sessions, comptes, et un panneau pour vos modèles ;
+- [Sécurité](/docs/security), [Exploitation](/docs/operations) et [Déployer](/docs/deploy) : le bouclier, bilan de santé et métriques, Docker, Heroku, HTTPS sans proxy ;
+- [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile make:*`, `facile test`, `facile doctor` ;
+- [Référence](/docs/reference) : toutes les fonctions.
