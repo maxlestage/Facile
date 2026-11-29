@@ -114,7 +114,7 @@ app("Tâches")
 | `auth.login_required` | la page de connexion, puis retour à la page demandée ; `401` pour un programme | passe | passe |
 | `auth.admin_required` | de même | `403` | passe |
 
-Une requête qui demande une page (`Accept: text/html`, ce qu'envoient les navigateurs) est redirigée vers `/login?next=…` ; toute autre (`Accept: application/json`, `curl`) reçoit `401` et `{"error": "connectez-vous d'abord"}`. Autour de toute l'application, les pages où l'on se connecte (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/two-factor`) restent ouvertes.
+Une requête qui demande une page (`Accept: text/html`, ce qu'envoient les navigateurs) est redirigée vers `/login?next=…` ; toute autre (`Accept: application/json`, `curl`) reçoit `401` et `{"error": "connectez-vous d'abord"}`. Autour de toute l'application, les pages où l'on se connecte (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/two-factor`) restent ouvertes, et les fichiers de Facile lui-même aussi (`/_facile/...` : le thème de ces pages). Tout le reste demande une connexion, y compris les fichiers statiques d'`assets` et les chemins sans route : donnez le middleware à un groupe (`mount`) quand une partie du site, ou ses feuilles de style, doit rester publique.
 
 ### Les utilisateurs
 

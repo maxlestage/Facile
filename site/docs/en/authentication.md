@@ -114,7 +114,7 @@ app("Tasks")
 | `auth.login_required` | the login page, then back to the page asked; `401` for a program | passes | passes |
 | `auth.admin_required` | the same | `403` | passes |
 
-A request that asks for a page (`Accept: text/html`, what browsers send) is redirected to `/login?next=…`; any other (`Accept: application/json`, `curl`) gets `401` and `{"error": "log in first"}`. Around the whole application, the pages where one logs in (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/two-factor`) stay open.
+A request that asks for a page (`Accept: text/html`, what browsers send) is redirected to `/login?next=…`; any other (`Accept: application/json`, `curl`) gets `401` and `{"error": "log in first"}`. Around the whole application, the pages where one logs in (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/two-factor`) stay open, and so do Facile's own files (`/_facile/...`: the theme of these pages). Everything else asks for a login, the static files of `assets` and the paths without a route included: give the middleware to a group (`mount`) when part of the site, or its style sheets, must stay public.
 
 ### The users
 
