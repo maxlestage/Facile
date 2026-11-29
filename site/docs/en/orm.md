@@ -164,6 +164,24 @@ with_tasks = projects |> include(:tasks) |> db.all       # each project has the 
 
 `belongs_to("projects")` stores `project_id`; `has_many("tasks" :project)` reads the tasks whose `project_id` is the project's id. `include` makes **one more query**, not one per row.
 
+### Many to many
+
+Posts have many tags and tags have many posts: a third model links them, with a `belongs_to` to each, and `has_many(... {through: ...})` reads across it.
+
+```rythme
+posts = model("posts" {title: :text tags: has_many("tags" {through: "post_tags"})})
+tags = model("tags" {name: :text posts: has_many("posts" {through: "post_tags"})})
+post_tags = model("post_tags" {
+  post: belongs_to("posts" {on_delete: :cascade})
+  tag: belongs_to("tags" {on_delete: :cascade})
+} {unique: [[:post :tag]] timestamps: false})
+
+posts |> include(:tags) |> db.all                 # each post has the list of its tags
+db.insert(post_tags {post: hello tag: news})       # a link is a row: inserted, deleted, counted like any other
+```
+
+`include` makes **two more queries** (the links, then the rows they name), however many rows it starts from; the rows of a relation come in the order of their links. The fields of the table between are found by what they refer to; name them when it refers twice to the same table: `has_many("users" {through: "follows" from: :follower to: :followed})`. With `on_delete: :cascade` on both, deleting a post or a tag deletes its links and nothing else.
+
 ### References stay true
 
 A `belongs_to` is a foreign key that Facile keeps itself, the same way on every database: the row it names must exist, and deleting that row does what `on_delete` says to the rows that belong to it.

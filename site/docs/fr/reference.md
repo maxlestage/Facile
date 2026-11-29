@@ -198,7 +198,7 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `order_by(query field direction)` | Trie les lignes selon un champ, :asc (par défaut) ou :desc ; plusieurs appels trient selon plusieurs champs. |
 | `limit(query n)` | Au plus n lignes. |
 | `offset(query n)` | Saute les n premières lignes. |
-| `include(query relation)` | Ajoute une relation à chaque ligne (`belongs_to` ou `has_many`), en une requête de plus, pas une par ligne. |
+| `include(query relation)` | Ajoute une relation à chaque ligne (`belongs_to` ou `has_many`), en une requête de plus, pas une par ligne (deux pour un `has_many` à travers une autre table). |
 | `pick(query fields)` | Seulement ces champs dans les enregistrements. |
 
 ## db

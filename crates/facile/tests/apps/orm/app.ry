@@ -180,7 +180,12 @@ end
 
 # References between models: the row referred to must exist, and deleting
 # it does what `on_delete` says to the rows that belong to it.
-auteurs = model("auteurs" {nom: field(:text {required: true})})
+auteurs = model("auteurs" {
+  nom: field(:text {required: true})
+  # Those an author follows, and those who follow it: the same table on both sides of `suivis`.
+  suit: has_many("auteurs" {through: "suivis" from: :suiveur to: :suivi})
+  abonnes: has_many("auteurs" {through: "suivis" from: :suivi to: :suiveur})
+})
 livres = model("livres" {titre: :text auteur: belongs_to("auteurs")})
 chapitres = model("chapitres" {titre: :text livre: belongs_to("livres" {on_delete: :cascade})})
 remarques = model("remarques" {texte: :text livre: belongs_to("livres" {on_delete: :set_null})})
@@ -472,6 +477,74 @@ fn cles(req)
   "ok"
 end
 
+# Many to many: the rows of a table between two models link them.
+articles = model("articles" {
+  titre: field(:text {required: true})
+  etiquettes: has_many("etiquettes" {through: "articles_etiquettes"})
+})
+
+etiquettes = model("etiquettes" {
+  nom: field(:text {required: true})
+  articles: has_many("articles" {through: "articles_etiquettes"})
+} {id: :text})
+
+articles_etiquettes = model("articles_etiquettes" {
+  article: belongs_to("articles" {on_delete: :cascade})
+  etiquette: belongs_to("etiquettes" {on_delete: :cascade})
+} {unique: [[:article :etiquette]] timestamps: false})
+
+suivis = model("suivis" {
+  suiveur: belongs_to("auteurs" {on_delete: :cascade})
+  suivi: belongs_to("auteurs" {on_delete: :cascade})
+} {timestamps: false})
+
+# A table between that refers to nothing of this model: said when the relation is followed.
+egares = model("egares" {nom: :text etiquettes: has_many("etiquettes" {through: "suivis"})})
+
+fn ids(rows) = rows |> map(fn(r) = r.id)
+fn titres(rows) = rows |> map(fn(r) = r.titre)
+fn noms(rows) = rows |> map(fn(r) = r.nom)
+
+fn plusieurs(req)
+  db.delete_where(articles_etiquettes)
+  db.delete_where(articles)
+  db.delete_where(etiquettes)
+  a = ok(db.insert(articles {titre: "Rythme"}))
+  b = ok(db.insert(articles {titre: "Facile"}))
+  ok(db.insert(articles {titre: "Sans étiquette"}))
+  ok(db.insert_all(etiquettes [{id: "langage" nom: "Langage"} {id: "web" nom: "Web"} {id: "vide" nom: "Vide"}]))
+  ok(db.insert_all(articles_etiquettes [{article: a etiquette_id: "langage"} {article: b etiquette_id: "web"} {article: b etiquette_id: "langage"}]))
+  assert_eq(refused(db.insert(articles_etiquettes {article: a etiquette_id: "langage"})).status 409)
+
+  # Each article with its tags, each tag with its articles: two more queries, however many rows.
+  avec = articles |> include(:etiquettes) |> order_by(:titre) |> db.all
+  assert_eq(avec |> map(fn(x) = [x.titre ids(x.etiquettes)]) [["Facile" ["web" "langage"]] ["Rythme", ["langage"]] ["Sans étiquette" []]])
+  envers = etiquettes |> include(:articles) |> db.all
+  assert_eq(envers |> map(fn(e) = [e.id titres(e.articles)]) [["langage" ["Rythme" "Facile"]] ["vide" []] ["web", ["Facile"]]])
+  assert_eq(articles |> include(:etiquettes) |> where(:id a.id) |> db.first |> map(fn(x) = noms(x.etiquettes)) Some(["Langage"]))
+  assert_eq(articles |> include(:etiquettes) |> pick([:titre]) |> where(:id b.id) |> db.all |> map(fn(x) = len(x.etiquettes)), [2])
+
+  # A tag goes, and its links with it; the articles stay.
+  assert(db.delete(etiquettes "langage") "deleted")
+  assert_eq([db.count(articles_etiquettes) db.count(articles)] [1 3])
+  assert_eq(articles |> include(:etiquettes) |> order_by(:titre) |> db.all |> map(fn(x) = ids(x.etiquettes)) [["web"] [] []])
+
+  # The same model on both sides: the fields of the table between are named.
+  db.delete_where(livres)
+  db.delete_where(auteurs)
+  ada = ok(db.insert(auteurs {nom: "Ada"}))
+  bob = ok(db.insert(auteurs {nom: "Bob"}))
+  cleo = ok(db.insert(auteurs {nom: "Cleo"}))
+  ok(db.insert_all(suivis [{suiveur: ada suivi: bob} {suiveur: cleo suivi: bob} {suiveur: bob suivi: ada}]))
+  gens = auteurs |> include(:suit) |> include(:abonnes) |> order_by(:nom) |> db.all
+  assert_eq(gens |> map(fn(g) = [g.nom noms(g.suit) noms(g.abonnes)]) [["Ada", ["Bob"], ["Bob"]] ["Bob", ["Ada"], ["Ada" "Cleo"]] ["Cleo", ["Bob"], []]])
+  assert(db.delete(auteurs bob.id) "deleted")
+  assert_eq(db.count(suivis) 0)
+  "ok"
+end
+
+fn egare(req) = egares |> include(:etiquettes) |> db.all
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -518,7 +591,7 @@ fn refus(req) = match req.query.cas
 end
 
 app("ORM")
-  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs rendez_vous pays villes])
+  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs rendez_vous pays villes articles etiquettes articles_etiquettes suivis egares])
   |> on_get("/scenario" scenario)
   |> on_get("/references" references)
   |> on_get("/ensemble" ensemble)
@@ -526,6 +599,8 @@ app("ORM")
   |> on_get("/ecritures" ecritures)
   |> on_get("/sortes" sortes)
   |> on_get("/cles" cles)
+  |> on_get("/plusieurs" plusieurs)
+  |> on_get("/egare" egare)
   |> resource("/api/pays" pays)
   |> resource("/api/villes" villes)
   |> resource("/api/rendez-vous" rendez_vous)

@@ -40,6 +40,9 @@ The database: what the models and the queries of an application can now say.
   (`GET /api/countries/fr`) and the admin panel take them, and a
   `belongs_to` to such a model keeps ids of its kind. Integer ids are as
   fast as they were.
+- **Added: many to many.** `tags: has_many("tags" {through:
+  "post_tags"})` reads the tags of a post across the model that links
+  them; `include(posts :tags)` makes two more queries, however many posts.
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

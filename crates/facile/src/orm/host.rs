@@ -1905,8 +1905,8 @@ pub static ORM: &[Builtin] = &[
     host!("limit", "limit(query n)", 2, 2, limit, "At most n rows.", "Au plus n lignes."),
     host!("offset", "offset(query n)", 2, 2, offset, "Skips the first n rows.", "Saute les n premières lignes."),
     host!("include", "include(query relation)", 2, 2, include,
-        "Adds a relation to each row (`belongs_to` or `has_many`), in one more query, not one per row.",
-        "Ajoute une relation à chaque ligne (`belongs_to` ou `has_many`), en une requête de plus, pas une par ligne."),
+        "Adds a relation to each row (`belongs_to` or `has_many`), in one more query, not one per row (two for a `has_many` through another table).",
+        "Ajoute une relation à chaque ligne (`belongs_to` ou `has_many`), en une requête de plus, pas une par ligne (deux pour un `has_many` à travers une autre table)."),
     host!("pick", "pick(query fields)", 2, 2, pick, "Only these fields in the records.", "Seulement ces champs dans les enregistrements."),
 ];
 

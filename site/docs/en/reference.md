@@ -198,7 +198,7 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `order_by(query field direction)` | Sorts the rows by a field, :asc (the default) or :desc; several calls sort by several fields. |
 | `limit(query n)` | At most n rows. |
 | `offset(query n)` | Skips the first n rows. |
-| `include(query relation)` | Adds a relation to each row (`belongs_to` or `has_many`), in one more query, not one per row. |
+| `include(query relation)` | Adds a relation to each row (`belongs_to` or `has_many`), in one more query, not one per row (two for a `has_many` through another table). |
 | `pick(query fields)` | Only these fields in the records. |
 
 ## db

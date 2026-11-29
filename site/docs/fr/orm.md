@@ -164,6 +164,24 @@ avec_taches = projets |> include(:taches) |> db.all      # chaque projet a la li
 
 `belongs_to("projets")` enregistre `projet_id` ; `has_many("taches" :projet)` lit les tâches dont `projet_id` est l'id du projet. `include` fait **une requête de plus**, pas une par ligne.
 
+### Plusieurs à plusieurs
+
+Les articles ont plusieurs étiquettes et les étiquettes plusieurs articles : un troisième modèle les relie, avec un `belongs_to` vers chacun, et `has_many(... {through: ...})` lit à travers lui.
+
+```rythme
+articles = model("articles" {titre: :text etiquettes: has_many("etiquettes" {through: "articles_etiquettes"})})
+etiquettes = model("etiquettes" {nom: :text articles: has_many("articles" {through: "articles_etiquettes"})})
+articles_etiquettes = model("articles_etiquettes" {
+  article: belongs_to("articles" {on_delete: :cascade})
+  etiquette: belongs_to("etiquettes" {on_delete: :cascade})
+} {unique: [[:article :etiquette]] timestamps: false})
+
+articles |> include(:etiquettes) |> db.all                        # chaque article a la liste de ses étiquettes
+db.insert(articles_etiquettes {article: bonjour etiquette: actu})   # un lien est une ligne : insérée, supprimée, comptée comme une autre
+```
+
+`include` fait **deux requêtes de plus** (les liens, puis les lignes qu'ils nomment), quel que soit le nombre de lignes de départ ; les lignes d'une relation viennent dans l'ordre de leurs liens. Les champs de la table entre les deux sont trouvés par ce à quoi ils renvoient ; nommez-les quand elle renvoie deux fois à la même table : `has_many("users" {through: "abonnements" from: :abonne to: :suivi})`. Avec `on_delete: :cascade` sur les deux, supprimer un article ou une étiquette supprime ses liens et rien d'autre.
+
 ### Les références restent vraies
 
 Un `belongs_to` est une clé étrangère que Facile tient lui-même, de la même façon sur chaque base : la ligne qu'il nomme doit exister, et la supprimer fait ce que dit `on_delete` aux lignes qui lui appartiennent.

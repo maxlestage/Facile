@@ -62,7 +62,7 @@ fn scenario(url: &str) {
         let (status, body) = get(rt, "/scenario");
         assert_eq!((status, body.as_str()), (200, "ok"), "{body}");
         // What a database must do the same as the others, one part at a time.
-        for part in ["/references", "/ensemble", "/ecritures", "/sortes", "/cles"] {
+        for part in ["/references", "/ensemble", "/ecritures", "/sortes", "/cles", "/plusieurs"] {
             let (status, body) = get(rt, part);
             assert_eq!((status, body.as_str()), (200, "ok"), "{part}: {body}");
         }
@@ -375,6 +375,18 @@ fn refusals(url: &str) {
             let (s, b) = get(rt, &format!("/refus?cas={case}"));
             assert!(s == 500 && b.contains(said), "{case}: {s} {b}");
         }
+    });
+}
+
+/// A relation through a table that does not link the two models is said when it is followed.
+#[test]
+fn a_table_between_that_links_nothing_is_said() {
+    with_app("memory://", |rt| {
+        let (s, b) = get(rt, "/egare");
+        assert!(
+            s == 500 && b.contains("`suivis` needs a field that refers to `egares`") && b.contains("from: :field to: :field"),
+            "{s} {b}"
+        );
     });
 }
 
