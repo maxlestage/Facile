@@ -188,7 +188,7 @@ app("API") |> resource("/api/tasks" tasks)
 | When | Status | Body |
 |---|---|---|
 | the body is not a JSON object (nor a form) | `400` | `{"error": "the body must be a JSON object"}` |
-| no row has this `id` | `404` | `{"error": "not found"}` |
+| no row has this `id` (an `id` that is not a number too: no row can have it) | `404` | `{"error": "not found"}` |
 | a `unique` value is already taken | `409` | `{"status": 409, "error": "email is already taken", "fields": {"email": "is already taken"}}` |
 | the rules of the fields refuse the row | `422` | `{"status": 422, "error": "...", "fields": {"title": "is required"}}` |
 | the method has no action (`resource(app path model [:list :show])`) | `405` | with the `Allow` header |

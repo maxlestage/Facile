@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+Fixed and changed, after the packages below: loose ends tied.
+
+- **Fixed: a write is never sent twice to a Nuage DB server.** The client
+  kept a connection open and, when the server had closed it, sent the
+  request again. It now looks at the connection before writing (a closed
+  one is replaced, and nothing was sent); once bytes of a request have
+  left, only a request that reads (`GET`, a `SELECT`, a `GET` of the
+  key-value store) is sent again, once. A write that got no answer returns
+  an error that says the server may or may not have applied it.
+- **Changed: the instances of an application count failed logins
+  together.** The counters of `auth.accounts` (logins, reset links,
+  two-factor codes) live in the key-value store of the database (a Nuage
+  DB server's, Redis, or the table `facile_kv`), under
+  `facile:throttle:<digest>`, each ending with its window: several servers
+  behind a load balancer refuse the sixth try together. With `memory://`
+  they stay in the memory of the server, as before. A login without a
+  failure before it costs one read of the store.
+- **Fixed: `pwa` keeps no copy of the pages of the accounts.** The routes
+  `auth.accounts` adds (`/login`, `/register`, `/account`, the reset link,
+  the two-factor pages, under their `prefix`) always go to the network, by
+  their exact paths, as the admin panel does.
+- **Changed: each file of `migrations(app "migrations")` has its own
+  names.** Two migrations may both define `fn up()`: each runs its own. A
+  file still sees the top-level names of `app.ry`.
+- **Fixed: `facile check` says nothing about a new application.** The `fn
+  update` of a component no longer gets `W003` (`update` hides the built-in
+  function), and `req.ip()`, `req.body()` and `req.cookie(name)` no longer
+  get `W005`, in a text either (`"Hello {req.ip()}"`); they are also
+  `ip(req)`, `body(req)` and `cookie(req name)`. A name that is really
+  unknown after a dot is still told.
+- **Changed: `facile new` makes the Git repository of the application**
+  (`git init`, on `main`) when `git` is installed and the folder is not
+  inside a repository already, and writes an application in English all
+  through: `models/task.ry`, `client/counter.ry`, `fn home`, tests named in
+  English.
+- **Fixed: the documentation gives the measured size of the WebAssembly
+  module**: about 1.8 MB compressed (5.3 MB before), not 1 MB.
+- The accounts and the admin panel are tested on MongoDB by the continuous
+  integration, like the ORM and the store.
+
 HTTPS, HTTP/2 and HTTP/3 in the server, to do what Paquets does without a proxy:
 
 - **`settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem"}})`**, or

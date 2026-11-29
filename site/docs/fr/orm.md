@@ -188,7 +188,7 @@ app("API") |> resource("/api/taches" taches)
 | Quand | Statut | Corps |
 |---|---|---|
 | le corps n'est pas un objet JSON (ni un formulaire) | `400` | `{"error": "le corps doit être un objet JSON"}` |
-| aucune ligne n'a cet `id` | `404` | `{"error": "not found"}` |
+| aucune ligne n'a cet `id` (un `id` qui n'est pas un nombre aussi : aucune ligne ne peut l'avoir) | `404` | `{"error": "not found"}` |
 | une valeur `unique` est déjà prise | `409` | `{"status": 409, "error": "courriel est déjà pris", "fields": {"courriel": "est déjà pris"}}` |
 | les règles des champs refusent la ligne | `422` | `{"status": 422, "error": "...", "fields": {"titre": "est obligatoire"}}` |
 | la méthode n'a pas d'action (`resource(app chemin modele [:list :show])`) | `405` | avec l'en-tête `Allow` |
