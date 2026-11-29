@@ -1,0 +1,49 @@
+# The islands of the application, tested as what they are: functions.
+#   facile test crates/facile/tests/apps/browser
+
+use ../client/screens
+use ../client/notes
+use ../client/draft
+
+test "the screen follows the address, and a button changes it without loading a page"
+  first = screens.component.init({path: "/app/settings" tab: ""})
+  assert_eq(first.state.screen "settings")
+  assert_eq(first.effects[0].effect :location)
+  moved = screens.component.update(first.state screens.Moved({path: "/app/about" query: {tab: "team"} hash: "" url: "/app/about?tab=team"}))
+  assert_eq([moved.screen moved.tab moved.moves] ["about" "team" 1])
+  asked = screens.component.update(moved screens.Open("history")).effects[0]
+  assert_eq([asked.effect asked.url asked.reload asked.replace] [:navigate "/app/about?tab=history" false false])
+end
+
+test "a note is kept in the browser, and the list watches its collection"
+  first = notes.component.init({})
+  watched = first.effects[0]
+  assert_eq([watched.effect watched.collection watched.order_by watched.desc] [:browser_watch "notes" "id" true])
+  typed = notes.component.update(first.state notes.Typed("Milk"))
+  saved = notes.component.update(typed notes.Add)
+  assert_eq(saved.state.draft "")
+  assert_eq(saved.effects[0].effect :browser_save)
+  assert_eq(saved.effects[0].record {text: "Milk" done: false})
+  listed = notes.component.update(saved.state notes.Listed(Ok([{id: 1 text: "Milk" done: false}])))
+  assert_eq(listed.notes.size 1)
+  crossed = notes.component.update(listed notes.Toggle({id: 1 text: "Milk" done: false})).effects[0]
+  assert_eq(crossed.record {id: 1 text: "Milk" done: true})
+  assert_eq(get(crossed "to_msg") Some(()))
+  top = notes.component.update(listed notes.Top).effects[0]
+  assert_eq([top.effect top.order_by top.desc top.limit] [:browser_all "text" false 2])
+  assert_eq(notes.component.update(listed notes.Found(None)).said "no first note")
+end
+
+test "the draft is kept in the tab"
+  first = draft.component.init({})
+  assert_eq([first.effects[0].effect first.effects[0].storage] [:watch "session"])
+  typed = draft.component.update(first.state draft.Typed("Dear Ada"))
+  assert_eq([typed.effects[0].effect typed.effects[0].value typed.effects[0].storage] [:save "Dear Ada" "session"])
+end
+
+test "every screen is a page of the server too"
+  for_about = client.get("/app/about?tab=team")
+  assert_eq(for_about.status 200)
+  assert(for_about.body.contains("<p class=\"tab\">team</p>") "the screen of the address")
+  assert(client.get("/app/settings").body.contains("<section class=\"settings\">") "another screen")
+end

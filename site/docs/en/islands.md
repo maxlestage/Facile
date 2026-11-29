@@ -84,9 +84,10 @@ end
 | `fetch_json(url F)` | `GET`; then `F(Ok(value))` or `F(Err(message))` |
 | `send_json(:post url body F)` | `POST`, `PUT`, `PATCH`, `DELETE` with a JSON body |
 | `after(ms message)` | the message after that delay |
-| `save(key value)` | keeps a value in the browser (`localStorage`) |
+| `save(key value)` | keeps a value in the browser (`localStorage`; `{storage: :session}` for the tab's `sessionStorage`) |
 | `load(key F)` | `F(Some(value))` or `F(None)` |
-| `navigate(url)` | goes to another page |
+| `navigate(url)` | goes to another page; `navigate(url {reload: false})` changes the address without loading one (see [An application in one island](#an-application-in-one-island)) |
+| `location(F)` | follows the address of the page: `F({path query hash url})` now, and at each change made without loading a page |
 | `focus("#field")` | puts the focus on an element |
 | `ws_open(url F)` | opens the island's WebSocket; then `F({type text code reason})` at each event |
 | `ws_send(message)` | sends a message on that socket: a text as it is, any other value as JSON |
@@ -97,6 +98,7 @@ end
 | `set_query(key value)` | replaces the data of a query at once, in every island that shows it |
 | `drop_query(key)` | the island stops showing the data of a key |
 | `watch(key F)` | follows a value kept by `save`: `F(Some(value))` or `F(None)` now, and each time it is saved (see [A state kept in the browser](#a-state-kept-in-the-browser)) |
+| `browser.save(collection record F)`, `browser.find`, `browser.all`, `browser.watch`, `browser.delete`, `browser.clear` | records kept in the browser, in IndexedDB (see [Records kept in the browser](#records-kept-in-the-browser)) |
 | `push3d(id impulse)` | pushes a body of the island's 3D scene (see [3D in an island](/en/docs/3d)) |
 
 On the server, for the first view, effects are left out: only the state counts.
@@ -214,6 +216,156 @@ component = {name: "badge" init update view}
 ```
 
 The island that saves does not change its own state: `save` writes, and `watch` tells every island that follows the key, this one included. The value stays in the browser: the server never sees it unless an island sends it (`send_json`, `mutate`). On the server, for the first view, the cart is what `init` says (empty here): a value kept in the browser is only known there.
+
+**For the tab only.** With `{storage: :session}` as their last argument, `save`, `load` and `watch` use the tab's `sessionStorage`: the value survives a reload, and goes when the tab is closed; another tab of the site starts without it. A draft, a step of a form, a filter:
+
+```rythme
+# client/draft.ry
+type Message = Kept(saved) | Typed(text)
+
+fn init(props) = with_effects({text: ""} [watch("draft" Kept {storage: :session})])
+
+fn update(state message) = match message
+  Kept(Some(text)) -> {text: text}
+  Kept(None) -> {text: ""}
+  Typed(text) -> with_effects({text: text} [save("draft" text {storage: :session})])
+end
+
+fn view(state) = h("input" {name: "draft" value: state.text on_input: Typed})
+
+component = {name: "draft" init update view}
+```
+
+The key `"draft"` of the tab and the key `"draft"` of the site (`localStorage`, the default, `{storage: :local}`) are two different values.
+
+## Records kept in the browser
+
+For more than a few values (notes, a list to read offline, a basket of hundreds of lines), `browser` keeps **records** in **collections**, in the browser's IndexedDB: a database of the visitor, far larger than `localStorage`, that works without the network. Each record of a collection has an `id`, given by the browser when it has none: 1, 2, 3... in each collection.
+
+```rythme
+# client/notes.ry
+type Message = Typed(text) | Add | Saved(result) | Listed(result) | Toggle(note) | Remove(id)
+
+fn init(props) = with_effects({notes: [] draft: "" error: ""} [browser.watch("notes" Listed {order_by: [:id :desc]})])
+
+fn update(state message) = match message
+  Typed(text) -> {..state draft: text}
+  Add -> with_effects({..state draft: ""} [browser.save("notes" {text: state.draft done: false} Saved)])
+  Saved(Ok(_)) -> state
+  Saved(Err(e)) -> {..state error: e}
+  Listed(Ok(notes)) -> {..state notes: notes}
+  Listed(Err(e)) -> {..state error: e}
+  Toggle(note) -> with_effects(state [browser.save("notes" {..note done: not note.done})])
+  Remove(id) -> with_effects(state [browser.delete("notes" id)])
+end
+
+fn line(note) = li({class: if note.done then "done" else "open"} [
+  span(note.text)
+  button({on_click: Toggle(note)} "Done")
+  button({on_click: Remove(note.id)} "Delete")
+])
+
+fn view(state) = section([
+  form({on_submit: Add} [
+    h("input" {name: "text" value: state.draft on_input: Typed})
+    button("Add")
+  ])
+  p({class: "error"} state.error)
+  ul(state.notes.map(line))
+])
+
+component = {name: "notes" init update view}
+```
+
+```rythme
+# client/pending.ry: how many are not done, in another island.
+type Message = Listed(result)
+
+fn init(props) = with_effects({count: 0} [browser.watch("notes" Listed {where: {done: false}})])
+
+fn update(state message) = match message
+  Listed(Ok(notes)) -> {count: notes.size}
+  Listed(Err(_)) -> state
+end
+
+fn view(state) = span({class: "badge"} "{state.count}")
+
+component = {name: "pending" init update view}
+```
+
+| Effect | What it does |
+|---|---|
+| `browser.save(collection record F)` | keeps a record: a new one without `id` (it gets the next one), the one of its `id` replaced otherwise. Then `F(Ok(record with its id))` or `F(Err(message))`; `F` is optional |
+| `browser.find(collection id F)` | `F(Some(record))` or `F(None)` |
+| `browser.all(collection F options)` | `F(Ok(list))` or `F(Err(message))`, once |
+| `browser.watch(collection F options)` | the same, now and again each time the collection changes, in this page or in another tab of the site |
+| `browser.delete(collection id F)` | deletes a record; then `F(Ok(true))`, or `F(Ok(false))` when it was not there; `F` is optional |
+| `browser.clear(collection F)` | deletes every record of the collection; then `F(Ok(how many))`; `F` is optional |
+
+- **Options** of `all` and `watch`: `{where: {done: false}}` keeps the records that have these values, `order_by: :title` or `order_by: [:due :desc]` sorts them (empty fields last), `limit: 20` and `offset: 40` cut the list.
+- **Shared.** Every island that watches a collection is told when it changes, whoever changed it: the two islands above, and another tab of the same site (the browser tells them, with a `BroadcastChannel`). One `watch` per collection and per island: asking again replaces the options.
+- **Offline.** Nothing goes to the server: with [`pwa`](/en/docs/views) the application installs, its page and its components are kept by the service worker, and the notes are still there, and still written, without the network.
+- **Ids** are whole numbers or texts (`{id: "2024-05-01"}`): a record saved with its own id keeps it, and the numbers given next come after the largest one given.
+- **What is kept** is what JSON holds, like `save`. The records belong to the visitor's browser and to the site: the server never sees them unless an island sends them (`send_json`, `mutate`), and on the server, for the first view, the collection is unknown (`init` says what to show meanwhile).
+- **When the browser refuses** (a private window of some browsers, a disk that is full), `F(Err(message))` says why; `browser.find` gives `F(None)`, and the reason is written in the console.
+
+## An application in one island
+
+An island can be a whole small application, whose screens change without loading a page: `location(F)` follows the address, and the links of the island change it.
+
+```rythme
+# client/screens.ry
+type Message = Moved(where) | Open(tab)
+
+fn screen(path) = match path
+  "/app/settings" -> "settings"
+  "/app/about" -> "about"
+  _ -> "home"
+end
+
+fn init(props) = with_effects({screen: screen(props.path) tab: props.tab} [location(Moved)])
+
+fn update(state message) = match message
+  Moved(where) -> {screen: screen(where.path) tab: unwrap_or(get(where.query "tab") "")}
+  Open(tab) -> with_effects(state [navigate("/app/about?tab={tab}" {reload: false})])
+end
+
+fn body(state) = match state.screen
+  "settings" -> section(h2("Settings"))
+  "about" -> section([h2("About") p(state.tab) button({on_click: Open("team")} "The team")])
+  _ -> section(h2("Home"))
+end
+
+fn view(state) = div([
+  nav([
+    a({href: "/app"} "Home")
+    a({href: "/app/settings"} "Settings")
+    a({href: "/app/about"} "About")
+  ])
+  body(state)
+])
+
+component = {name: "screens" init update view}
+```
+
+```rythme
+use client/screens
+
+# The same page for every screen: the server shows the one of the address.
+fn shell(req) = page({title: "My app"} [
+  island(screens.component {path: req.path tab: unwrap_or(get(req.query "tab") "")})
+])
+
+app("My app")
+  |> on_get("/app" shell)
+  |> on_get("/app/*rest" shell)
+```
+
+- **`location(F)`** gives `F({path query hash url})` at once, then at each change of address made without loading a page. `query` is a record of texts (`get(where.query "tab")` gives `Some("team")` or `None`), `hash` is `"#part"` or `""`, `url` is the path, the query and the hash.
+- **The links of the island** (a plain `a({href: ...})`) change the address without loading a page, once the island follows it. These are left to the browser: a link to another site, one with `target`, `download` or `rel: "external"` (a page that the server makes itself, a file), an anchor of the same page, and a click with a key held (Ctrl, ⌘, Shift, Alt) or another button than the first.
+- **`navigate(url {reload: false})`** does the same from `update`: after a form is sent, a choice made. `{replace: true}` replaces the current address in the history instead of adding one (after a redirection, or to keep a filter in the address without filling the history). Without `{reload: false}`, `navigate` loads the page, as before; an address of another site is always loaded.
+- **Back and forward** give the island the address they go to: the screens follow the history.
+- **The page is a page of the server.** Each address the island shows must be served (here `/app/*rest`): a reload, a link shared, a search engine gets it from the server, computed with the screen of the address (the props), and the island takes over. Each new address scrolls to the top, or to the element of its `#part`.
 
 ## 3D
 

@@ -161,9 +161,10 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `fetch_json(url to_message)` | Fetches JSON; its result goes to `update` as `to_message(Ok(value))` or `to_message(Err(message))`. |
 | `send_json(method url body to_message)` | Sends JSON (`:post`, `:put`, `:patch`, `:delete`); the answer goes to `update` like for `fetch_json`. |
 | `after(milliseconds message)` | Gives the message to `update` after this many milliseconds. |
-| `save(key value)` | Keeps a value in the browser (localStorage), as JSON. |
-| `load(key to_message)` | Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`. |
-| `navigate(url)` | Goes to another page. |
+| `save(key value options)` | Keeps a value in the browser (localStorage), as JSON. `{storage: :session}` keeps it in the tab's sessionStorage instead: gone when the tab closes, and not seen by the other tabs. |
+| `load(key to_message options)` | Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`. `{storage: :session}` reads the tab's sessionStorage. |
+| `navigate(url options)` | Goes to another page. `{reload: false}` changes the address without loading a page: the islands that follow `location` get the new one (a same-site address only; another site is always loaded). `{replace: true}` takes the place of the current address in the history instead of adding one. |
+| `location(to_message)` | Follows the address of the page: `to_message({path query hash url})` now, then at each change made without reloading: `navigate(url {reload: false})`, the back and forward buttons, and the links of the island to the same site, which then change the address without loading a page (but those with `target`, `download` or `rel: "external"`). `query` is a record of texts: `get(loc.query "tab")`. |
 | `focus(selector)` | Puts the focus on an element of the page (`"#name"`). |
 | `ws_open(url to_message)` | Opens the island's WebSocket (`"/chat/ada"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first. |
 | `ws_send(message)` | Sends a message on the island's socket: a text as it is, any other value as JSON. What is sent before the socket is open leaves when it opens. |
@@ -173,9 +174,20 @@ Every function Facile adds to Rythme, with what it does. This page is written by
 | `invalidate(keys)` | Fetches again the queries whose key starts with this key (or one of a list): `invalidate("tasks")` reloads `"tasks"`, `"tasks/7"`... |
 | `set_query(key value)` | Replaces the data of a query at once, in every island that shows it, without a request: an optimistic update, before `mutate`. |
 | `drop_query(key)` | The island stops showing the data of a key: it is no longer told when it changes, and the key is not fetched again for it. For an island that goes from one key to another (a page of a list, a filter): `[drop_query("tasks?page=1") query("tasks?page=2" url Loaded)]`. |
-| `watch(key to_message)` | Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge). |
+| `watch(key to_message options)` | Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge). `{storage: :session}` follows the tab's sessionStorage (the other tabs do not share it). |
 | `push3d(id impulse)` | Gives a push to a body of the island's `scene3d`: `push3d("ball" [0 5 0])` (an impulse, in N·s: a mass of 1 kg leaves at 5 m/s). |
 | `evaluate(code)` | Runs a Rythme program apart: `{ok output errors}`. It stops after a few million calls. |
+
+## Islands: records in the browser
+
+| Function | Effect |
+|---|---|
+| `browser.save(collection record to_message)` | An effect: keeps a record in a collection of the browser (IndexedDB), with an `id` given by the browser when it has none (1, 2, 3... in each collection); a record with an `id` replaces the one that has it. Optional: `to_message(Ok(record with its id))` or `to_message(Err(message))`. |
+| `browser.find(collection id to_message)` | An effect: the record of a collection of the browser that has this id: `to_message(Some(record))` or `to_message(None)`. |
+| `browser.all(collection to_message options)` | An effect: the records of a collection of the browser, `to_message(Ok(list))` or `to_message(Err(message))`. Options: `{where: {done: false}}` (the records that have these values), `order_by: :title` or `order_by: [:due :desc]`, `limit: 20`, `offset: 40`. |
+| `browser.watch(collection to_message options)` | An effect: like `browser.all`, then again each time the collection changes, in this page or in another tab of the site. One per collection and island: asking again replaces the options. |
+| `browser.delete(collection id to_message)` | An effect: deletes the record of this id from a collection of the browser. Optional: `to_message(Ok(true))` when it was there, `Ok(false)` when it was not. |
+| `browser.clear(collection to_message)` | An effect: deletes every record of a collection of the browser. Optional: `to_message(Ok(how many there were))`. |
 
 ## Islands: 3D
 

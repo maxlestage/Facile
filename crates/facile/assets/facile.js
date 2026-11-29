@@ -268,8 +268,17 @@ function invalidate(prefixes) {
 
 // ----- a value followed: `watch` -------------------------------------------
 
-const KEPT = "facile:"; // the keys of `save` in localStorage
-const watchers = new Map(); // key -> Set of { island, cb }
+const KEPT = "facile:"; // the keys of `save` in localStorage and sessionStorage
+const watchers = new Map(); // "local key" or "session key" -> Set of { island, cb }
+
+// `{storage: :session}` is the tab's sessionStorage; the site's localStorage otherwise.
+function storageOf(name) {
+  try {
+    return name === "session" ? sessionStorage : localStorage;
+  } catch (_) {
+    return null; // storage refused (a sandboxed frame, some private modes)
+  }
+}
 
 function keptValue(text) {
   if (text === null || text === undefined) return { none: true };
@@ -280,15 +289,242 @@ function keptValue(text) {
   }
 }
 
+function readKept(storage, key) {
+  try {
+    return keptValue(storageOf(storage).getItem(KEPT + key));
+  } catch (_) {
+    return { none: true };
+  }
+}
+
 function tellWatchers(key, result) {
   const subs = watchers.get(key);
   if (subs) tell(subs, result);
 }
 
-// Another tab saved a value: the islands that follow it here are told.
+// Another tab saved a value of the site: the islands that follow it here are told.
 window.addEventListener("storage", (e) => {
-  if (e.key && e.key.startsWith(KEPT)) tellWatchers(e.key.slice(KEPT.length), keptValue(e.newValue));
+  let local = null;
+  try {
+    local = localStorage;
+  } catch (_) {}
+  if (e.key && e.key.startsWith(KEPT) && e.storageArea === local) tellWatchers("local " + e.key.slice(KEPT.length), keptValue(e.newValue));
 });
+
+// ----- the address: `location`, `navigate(url {reload: false})` -------------
+
+const followers = new Set(); // { island, cb }: the islands that follow the address
+
+function here() {
+  const query = {};
+  for (const [k, v] of new URLSearchParams(location.search)) query[k] = v;
+  return { path: location.pathname, query, hash: location.hash, url: location.pathname + location.search + location.hash };
+}
+
+// The islands that follow the address get the new one.
+function moved() {
+  tell(followers, { value: here() });
+}
+
+// Changes the address without loading a page; `false` when it must be loaded
+// (another site, or a browser without history).
+function go(url, replace) {
+  let to;
+  try {
+    to = new URL(url, location.href);
+  } catch (_) {
+    return false;
+  }
+  if (to.origin !== location.origin || !window.history || !history.pushState) return false;
+  if (replace) history.replaceState(null, "", to.href);
+  else history.pushState(null, "", to.href);
+  moved();
+  // Like a new page: at the top, or at the element of the `#fragment`.
+  const target = to.hash && document.getElementById(decodeURIComponent(to.hash.slice(1)));
+  if (target) target.scrollIntoView();
+  else window.scrollTo(0, 0);
+  return true;
+}
+
+window.addEventListener("popstate", moved);
+
+// A link of an island that follows the address changes it without loading a
+// page, unless it asks for something else: another window, a download, a
+// page of the server (`rel="external"`), another site, an anchor of this
+// page, a key held or another button.
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !followers.size) return;
+  const a = e.target && e.target.closest && e.target.closest("a[href]");
+  if (!a) return;
+  const owner = a.closest("facile-island");
+  if (!owner || !owner.__island || ![...followers].some((f) => f.island === owner.__island)) return;
+  const target = a.getAttribute("target");
+  if ((target && target !== "_self") || a.hasAttribute("download") || /(^|\s)external(\s|$)/.test(a.getAttribute("rel") || "")) return;
+  const to = new URL(a.href, location.href);
+  if (to.origin !== location.origin) return;
+  if (to.hash && to.pathname === location.pathname && to.search === location.search) return;
+  if (go(to.href, false)) e.preventDefault();
+});
+
+// ----- records kept in the browser: `browser.save`, `browser.all`... ------
+
+// One IndexedDB database for the site: the records of every collection,
+// under `[collection, id]`, and the last id given in each collection.
+const IDB = "facile";
+let idb = null;
+
+function openIdb() {
+  if (!idb) {
+    idb = new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") return reject(new Error("this browser keeps no records (no IndexedDB)"));
+      const r = indexedDB.open(IDB, 1);
+      r.onupgradeneeded = () => {
+        r.result.createObjectStore("records", { keyPath: ["c", "id"] });
+        r.result.createObjectStore("ids");
+      };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.onblocked = () => reject(new Error("the records of the browser are held by an older page of the site: close it"));
+    });
+    idb.catch(() => {
+      idb = null; // tried again at the next effect
+    });
+  }
+  return idb;
+}
+
+// Runs `work(stores)` in a transaction; its value once the transaction is done.
+async function transaction(mode, work) {
+  const db = await openIdb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(["records", "ids"], mode);
+    let result;
+    t.oncomplete = () => resolve(result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error("aborted"));
+    work(t.objectStore("records"), t.objectStore("ids"), (v) => {
+      result = v;
+    });
+  });
+}
+
+// Every key of a collection: from `[c, -Infinity]`, below every id, to `[c, []]`, above every id.
+const inCollection = (c) => IDBKeyRange.bound([c, -Infinity], [c, []]);
+
+const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+function compare(a, b) {
+  if (a === b) return 0;
+  if (a === undefined || a === null) return 1; // empty fields last
+  if (b === undefined || b === null) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
+}
+
+// The records of `where`, sorted by `order_by`, cut by `offset` and `limit`.
+function select(records, e) {
+  let out = records;
+  if (e.where) out = out.filter((r) => Object.entries(e.where).every(([k, v]) => sameValue(r[k], v)));
+  if (e.order_by) {
+    const k = e.order_by;
+    out = out.slice().sort((x, y) => (e.desc ? -1 : 1) * compare(x[k], y[k]));
+  }
+  const from = e.offset || 0;
+  return out.slice(from, e.limit === undefined || e.limit === null ? undefined : from + e.limit);
+}
+
+function allOf(e) {
+  return transaction("readonly", (records, _, done) => {
+    const r = records.getAll(inCollection(e.collection));
+    r.onsuccess = () => done(select(r.result.map((x) => x.v), e));
+  });
+}
+
+const browserWatchers = new Map(); // collection -> Set of { island, cb, effect }
+
+// What a collection holds now, for the islands that watch it here.
+async function tellCollection(collection) {
+  const subs = browserWatchers.get(collection);
+  if (!subs) return;
+  for (const sub of [...subs]) {
+    if (!sub.island.el.isConnected) {
+      subs.delete(sub);
+      continue;
+    }
+    let result;
+    try {
+      result = { ok: await allOf(sub.effect) };
+    } catch (err) {
+      result = { err: String(err.message || err) };
+    }
+    if (subs.has(sub)) sub.island.callback(sub.cb, result);
+  }
+}
+
+// The other tabs of the site hear of each change.
+const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("facile:records");
+if (channel) channel.onmessage = (m) => m.data && tellCollection(m.data.collection);
+
+function changed(collection) {
+  tellCollection(collection);
+  if (channel) channel.postMessage({ collection });
+}
+
+async function browserEffect(e) {
+  const c = e.collection;
+  switch (e.effect) {
+    case "browser_save": {
+      const saved = await transaction("readwrite", (records, ids, done) => {
+        const record = Object.assign({}, e.record);
+        const last = ids.get(c);
+        last.onsuccess = () => {
+          const n = Number(last.result) || 0;
+          if (record.id === undefined || record.id === null) {
+            record.id = n + 1;
+            ids.put(record.id, c);
+          } else if (typeof record.id === "number" && record.id > n) {
+            ids.put(record.id, c); // the next ids come after the ones given
+          }
+          records.put({ c, id: record.id, v: record });
+          done(record);
+        };
+      });
+      changed(c);
+      return { ok: saved };
+    }
+    case "browser_find": {
+      const found = await transaction("readonly", (records, _, done) => {
+        const r = records.get([c, e.id]);
+        r.onsuccess = () => done(r.result);
+      });
+      return found ? { some: found.v } : { none: true };
+    }
+    case "browser_all":
+      return { ok: await allOf(e) };
+    case "browser_delete": {
+      const there = await transaction("readwrite", (records, _, done) => {
+        const r = records.getKey([c, e.id]);
+        r.onsuccess = () => {
+          done(r.result !== undefined);
+          if (r.result !== undefined) records.delete([c, e.id]);
+        };
+      });
+      if (there) changed(c);
+      return { ok: there };
+    }
+    case "browser_clear": {
+      const n = await transaction("readwrite", (records, _, done) => {
+        const r = records.count(inCollection(c));
+        r.onsuccess = () => {
+          done(r.result);
+          records.delete(inCollection(c));
+        };
+      });
+      if (n) changed(c);
+      return { ok: n };
+    }
+  }
+}
 
 // ----- 3D: `scene3d` -------------------------------------------------------
 
@@ -456,6 +692,7 @@ class Island {
     this.id = -1;
     this.view = null;
     this.link = null; // its socket (`ws_open`)
+    el.__island = this;
   }
 
   // ----- the island's socket ---------------------------------------------
@@ -589,15 +826,32 @@ class Island {
 
   // `watch`: this island follows a value kept by `save`.
   watch(effect) {
-    let subs = watchers.get(effect.key);
-    if (!subs) watchers.set(effect.key, (subs = new Set()));
+    const key = effect.storage + " " + effect.key;
+    let subs = watchers.get(key);
+    if (!subs) watchers.set(key, (subs = new Set()));
     for (const sub of [...subs]) if (sub.island === this) subs.delete(sub);
     subs.add({ island: this, cb: effect.cb });
-    let text = null;
-    try {
-      text = localStorage.getItem(KEPT + effect.key);
-    } catch (_) {}
-    this.callback(effect.cb, keptValue(text));
+    this.callback(effect.cb, readKept(effect.storage, effect.key));
+  }
+
+  // `location`: this island follows the address of the page.
+  location(effect) {
+    for (const f of [...followers]) if (f.island === this) followers.delete(f);
+    followers.add({ island: this, cb: effect.cb });
+    this.callback(effect.cb, { value: here() });
+  }
+
+  // `browser.watch`: this island shows the records of a collection, now and at each change.
+  browserWatch(effect) {
+    let subs = browserWatchers.get(effect.collection);
+    if (!subs) browserWatchers.set(effect.collection, (subs = new Set()));
+    for (const sub of [...subs]) if (sub.island === this) subs.delete(sub);
+    const sub = { island: this, cb: effect.cb, effect };
+    subs.add(sub);
+    allOf(effect).then(
+      (list) => subs.has(sub) && this.callback(effect.cb, { ok: list }),
+      (err) => subs.has(sub) && this.callback(effect.cb, { err: String(err.message || err) }),
+    );
   }
 
   async run(effect) {
@@ -642,19 +896,43 @@ class Island {
       case "save": {
         const text = JSON.stringify(effect.value);
         try {
-          localStorage.setItem(KEPT + effect.key, text);
-        } catch (_) {}
+          storageOf(effect.storage).setItem(KEPT + effect.key, text);
+        } catch (err) {
+          console.error("Facile: save:", err);
+        }
         // The islands of this page that follow the key (the other tabs are told by the browser).
         await null;
-        tellWatchers(effect.key, keptValue(text));
+        tellWatchers(effect.storage + " " + effect.key, keptValue(text));
         break;
       }
-      case "load": {
-        let v = null;
+      case "load":
+        this.callback(effect.cb, readKept(effect.storage, effect.key));
+        break;
+      case "location":
+        await null;
+        this.location(effect);
+        break;
+      case "browser_watch":
+        await null;
+        this.browserWatch(effect);
+        break;
+      case "browser_save":
+      case "browser_find":
+      case "browser_all":
+      case "browser_delete":
+      case "browser_clear": {
+        let result;
         try {
-          v = localStorage.getItem(KEPT + effect.key);
-        } catch (_) {}
-        this.callback(effect.cb, v === null ? { none: true } : { some: JSON.parse(v) });
+          result = await browserEffect(effect);
+        } catch (err) {
+          result = { err: String(err.message || err) };
+          // Told in the console when no message can tell it: a write without a function, a `find`.
+          if (effect.cb === undefined || effect.effect === "browser_find") console.error("Facile: " + effect.effect.replace("_", ".") + ":", err);
+        }
+        if (effect.cb !== undefined) {
+          if (effect.effect === "browser_find" && result.err !== undefined) result = { none: true };
+          this.callback(effect.cb, result);
+        }
         break;
       }
       case "watch":
@@ -667,7 +945,10 @@ class Island {
         }
         break;
       case "navigate":
-        location.assign(effect.url);
+        await null;
+        if (effect.reload === false && go(effect.url, effect.replace)) break;
+        if (effect.replace) location.replace(effect.url);
+        else location.assign(effect.url);
         break;
       case "focus": {
         const el = document.querySelector(effect.selector);

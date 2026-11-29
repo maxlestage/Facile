@@ -1,0 +1,41 @@
+# The browser side of the islands: an application in one island that
+# changes screens without loading a page, notes kept in the browser
+# (IndexedDB), and a draft kept in the tab (sessionStorage). tests/client.rs
+# loads it; tests/browser/client.cjs opens it in Chromium.
+#   facile serve crates/facile/tests/apps/browser --port 3305
+
+use client/screens
+use client/notes
+use client/pending
+use client/draft
+
+# The same page for every screen: the island shows the one of the address.
+fn shell(req) = page({title: "Screens" lang: "en"} [
+  h1("Screens")
+  island(screens.component {path: req.path tab: unwrap_or(get(req.query "tab") "")})
+])
+
+fn home(req) = page({title: "Browser" lang: "en"} [
+  h1("Browser")
+  ul([li(a({href: "/app"} "Screens")) li(a({href: "/notes"} "Notes")) li(a({href: "/draft"} "Draft"))])
+])
+
+fn elsewhere(req) = page({title: "Elsewhere" lang: "en"} h1("A page of the server"))
+
+fn notes_page(req) = page({title: "Notes" lang: "en"} [
+  h1("Notes")
+  p(["Not done yet: " island(pending.component {})])
+  island(notes.component {})
+])
+
+fn draft_page(req) = page({title: "Draft" lang: "en"} [h1("Draft") island(draft.component {})])
+
+app("Browser")
+  |> on_get("/" home)
+  |> on_get("/app" shell)
+  |> on_get("/app/*rest" shell)
+  |> on_get("/elsewhere" elsewhere)
+  |> on_get("/notes" notes_page)
+  |> on_get("/draft" draft_page)
+  |> pwa({name: "Browser"})
+  |> middleware(mw.shield())

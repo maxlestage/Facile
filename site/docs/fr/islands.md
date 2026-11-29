@@ -84,9 +84,10 @@ end
 | `fetch_json(url F)` | `GET` ; puis `F(Ok(valeur))` ou `F(Err(message))` |
 | `send_json(:post url corps F)` | `POST`, `PUT`, `PATCH`, `DELETE` avec un corps JSON |
 | `after(ms message)` | le message après ce délai |
-| `save(cle valeur)` | garde une valeur dans le navigateur (`localStorage`) |
+| `save(cle valeur)` | garde une valeur dans le navigateur (`localStorage` ; `{storage: :session}` pour le `sessionStorage` de l'onglet) |
 | `load(cle F)` | `F(Some(valeur))` ou `F(None)` |
-| `navigate(url)` | va sur une autre page |
+| `navigate(url)` | va sur une autre page ; `navigate(url {reload: false})` change l'adresse sans en charger une (voir [Une application dans un îlot](#une-application-dans-un-ilot)) |
+| `location(F)` | suit l'adresse de la page : `F({path query hash url})` maintenant, et à chaque changement fait sans charger de page |
 | `focus("#champ")` | met le focus sur un élément |
 | `ws_open(url F)` | ouvre le WebSocket de l'îlot ; puis `F({type text code reason})` à chaque événement |
 | `ws_send(message)` | envoie un message sur ce socket : un texte tel quel, toute autre valeur en JSON |
@@ -97,6 +98,7 @@ end
 | `set_query(cle valeur)` | remplace tout de suite les données d'une requête, dans tous les îlots qui les montrent |
 | `drop_query(cle)` | l'îlot cesse de montrer les données d'une clé |
 | `watch(cle F)` | suit une valeur gardée par `save` : `F(Some(valeur))` ou `F(None)` maintenant, puis à chaque enregistrement (voir [Un état gardé dans le navigateur](#un-etat-garde-dans-le-navigateur)) |
+| `browser.save(collection enregistrement F)`, `browser.find`, `browser.all`, `browser.watch`, `browser.delete`, `browser.clear` | des enregistrements gardés dans le navigateur, dans IndexedDB (voir [Des enregistrements gardés dans le navigateur](#des-enregistrements-gardes-dans-le-navigateur)) |
 | `push3d(id impulsion)` | pousse un corps de la scène 3D de l'îlot (voir [La 3D dans un îlot](/docs/3d)) |
 
 Sur le serveur, au premier rendu, les effets sont ignorés : seul l'état compte.
@@ -214,6 +216,156 @@ component = {name: "compteur_panier" init update view}
 ```
 
 L'îlot qui enregistre ne change pas son propre état : `save` écrit, et `watch` prévient tous les îlots qui suivent la clé, celui-ci compris. La valeur reste dans le navigateur : le serveur ne la voit jamais, sauf si un îlot la lui envoie (`send_json`, `mutate`). Sur le serveur, au premier rendu, le panier est ce que dit `init` (vide ici) : une valeur gardée dans le navigateur n'est connue que là.
+
+**Pour l'onglet seulement.** Avec `{storage: :session}` en dernier argument, `save`, `load` et `watch` utilisent le `sessionStorage` de l'onglet : la valeur survit à un rechargement, et part quand l'onglet se ferme ; un autre onglet du site commence sans elle. Un brouillon, une étape d'un formulaire, un filtre :
+
+```rythme
+# client/brouillon.ry
+type Message = Garde(valeur) | Tape(texte)
+
+fn init(props) = with_effects({texte: ""} [watch("brouillon" Garde {storage: :session})])
+
+fn update(etat message) = match message
+  Garde(Some(texte)) -> {texte: texte}
+  Garde(None) -> {texte: ""}
+  Tape(texte) -> with_effects({texte: texte} [save("brouillon" texte {storage: :session})])
+end
+
+fn view(etat) = h("input" {name: "brouillon" value: etat.texte on_input: Tape})
+
+component = {name: "brouillon" init update view}
+```
+
+La clé `"brouillon"` de l'onglet et la clé `"brouillon"` du site (`localStorage`, par défaut, `{storage: :local}`) sont deux valeurs différentes.
+
+## Des enregistrements gardés dans le navigateur
+
+Pour plus que quelques valeurs (des notes, une liste à lire hors ligne, un panier de centaines de lignes), `browser` garde des **enregistrements** dans des **collections**, dans l'IndexedDB du navigateur : une base de données du visiteur, bien plus grande que `localStorage`, qui marche sans le réseau. Chaque enregistrement d'une collection a un `id`, donné par le navigateur quand il n'en a pas : 1, 2, 3... dans chaque collection.
+
+```rythme
+# client/notes.ry
+type Message = Tape(texte) | Ajouter | Gardee(resultat) | Listees(resultat) | Basculer(note) | Supprimer(id)
+
+fn init(props) = with_effects({notes: [] brouillon: "" erreur: ""} [browser.watch("notes" Listees {order_by: [:id :desc]})])
+
+fn update(etat message) = match message
+  Tape(texte) -> {..etat brouillon: texte}
+  Ajouter -> with_effects({..etat brouillon: ""} [browser.save("notes" {texte: etat.brouillon faite: false} Gardee)])
+  Gardee(Ok(_)) -> etat
+  Gardee(Err(e)) -> {..etat erreur: e}
+  Listees(Ok(notes)) -> {..etat notes: notes}
+  Listees(Err(e)) -> {..etat erreur: e}
+  Basculer(note) -> with_effects(etat [browser.save("notes" {..note faite: not note.faite})])
+  Supprimer(id) -> with_effects(etat [browser.delete("notes" id)])
+end
+
+fn ligne(note) = li({class: if note.faite then "faite" else "ouverte"} [
+  span(note.texte)
+  button({on_click: Basculer(note)} "Faite")
+  button({on_click: Supprimer(note.id)} "Supprimer")
+])
+
+fn view(etat) = section([
+  form({on_submit: Ajouter} [
+    h("input" {name: "texte" value: etat.brouillon on_input: Tape})
+    button("Ajouter")
+  ])
+  p({class: "erreur"} etat.erreur)
+  ul(etat.notes.map(ligne))
+])
+
+component = {name: "notes" init update view}
+```
+
+```rythme
+# client/a_faire.ry : combien ne sont pas faites, dans un autre îlot.
+type Message = Listees(resultat)
+
+fn init(props) = with_effects({compte: 0} [browser.watch("notes" Listees {where: {faite: false}})])
+
+fn update(etat message) = match message
+  Listees(Ok(notes)) -> {compte: notes.size}
+  Listees(Err(_)) -> etat
+end
+
+fn view(etat) = span({class: "badge"} "{etat.compte}")
+
+component = {name: "a_faire" init update view}
+```
+
+| Effet | Ce qu'il fait |
+|---|---|
+| `browser.save(collection enregistrement F)` | garde un enregistrement : un nouveau sans `id` (il reçoit le suivant), celui de son `id` remplacé sinon. Puis `F(Ok(enregistrement avec son id))` ou `F(Err(message))` ; `F` est facultatif |
+| `browser.find(collection id F)` | `F(Some(enregistrement))` ou `F(None)` |
+| `browser.all(collection F options)` | `F(Ok(liste))` ou `F(Err(message))`, une fois |
+| `browser.watch(collection F options)` | la même chose, maintenant et à nouveau chaque fois que la collection change, dans cette page ou dans un autre onglet du site |
+| `browser.delete(collection id F)` | supprime un enregistrement ; puis `F(Ok(true))`, ou `F(Ok(false))` s'il n'était pas là ; `F` est facultatif |
+| `browser.clear(collection F)` | supprime tous les enregistrements de la collection ; puis `F(Ok(combien))` ; `F` est facultatif |
+
+- **Les options** de `all` et `watch` : `{where: {faite: false}}` garde les enregistrements qui ont ces valeurs, `order_by: :titre` ou `order_by: [:echeance :desc]` les trie (les champs vides en dernier), `limit: 20` et `offset: 40` coupent la liste.
+- **Partagés.** Chaque îlot qui suit une collection est prévenu quand elle change, quel que soit celui qui l'a changée : les deux îlots ci-dessus, et un autre onglet du même site (le navigateur les prévient, avec un `BroadcastChannel`). Un `watch` par collection et par îlot : redemander remplace les options.
+- **Hors ligne.** Rien ne va au serveur : avec [`pwa`](/docs/views) l'application s'installe, sa page et ses composants sont gardés par le service worker, et les notes sont toujours là, et toujours écrites, sans le réseau.
+- **Les id** sont des nombres entiers ou des textes (`{id: "2024-05-01"}`) : un enregistrement gardé avec son propre id le garde, et les nombres donnés ensuite viennent après le plus grand donné.
+- **Ce qui est gardé** est ce que JSON contient, comme pour `save`. Les enregistrements appartiennent au navigateur du visiteur et au site : le serveur ne les voit jamais, sauf si un îlot les lui envoie (`send_json`, `mutate`), et sur le serveur, au premier rendu, la collection est inconnue (`init` dit quoi montrer en attendant).
+- **Quand le navigateur refuse** (une fenêtre privée de certains navigateurs, un disque plein), `F(Err(message))` dit pourquoi ; `browser.find` donne `F(None)`, et la raison est écrite dans la console.
+
+## Une application dans un îlot
+
+Un îlot peut être toute une petite application, dont les écrans changent sans charger de page : `location(F)` suit l'adresse, et les liens de l'îlot la changent.
+
+```rythme
+# client/ecrans.ry
+type Message = Deplace(ou) | Ouvrir(onglet)
+
+fn ecran(chemin) = match chemin
+  "/app/reglages" -> "reglages"
+  "/app/a-propos" -> "a-propos"
+  _ -> "accueil"
+end
+
+fn init(props) = with_effects({ecran: ecran(props.chemin) onglet: props.onglet} [location(Deplace)])
+
+fn update(etat message) = match message
+  Deplace(ou) -> {ecran: ecran(ou.path) onglet: unwrap_or(get(ou.query "onglet") "")}
+  Ouvrir(onglet) -> with_effects(etat [navigate("/app/a-propos?onglet={onglet}" {reload: false})])
+end
+
+fn corps(etat) = match etat.ecran
+  "reglages" -> section(h2("Réglages"))
+  "a-propos" -> section([h2("À propos") p(etat.onglet) button({on_click: Ouvrir("equipe")} "L'équipe")])
+  _ -> section(h2("Accueil"))
+end
+
+fn view(etat) = div([
+  nav([
+    a({href: "/app"} "Accueil")
+    a({href: "/app/reglages"} "Réglages")
+    a({href: "/app/a-propos"} "À propos")
+  ])
+  corps(etat)
+])
+
+component = {name: "ecrans" init update view}
+```
+
+```rythme
+use client/ecrans
+
+# La même page pour chaque écran : le serveur montre celui de l'adresse.
+fn coquille(req) = page({title: "Mon appli"} [
+  island(ecrans.component {chemin: req.path onglet: unwrap_or(get(req.query "onglet") "")})
+])
+
+app("Mon appli")
+  |> on_get("/app" coquille)
+  |> on_get("/app/*reste" coquille)
+```
+
+- **`location(F)`** donne `F({path query hash url})` tout de suite, puis à chaque changement d'adresse fait sans charger de page. `query` est un enregistrement de textes (`get(ou.query "onglet")` donne `Some("equipe")` ou `None`), `hash` vaut `"#partie"` ou `""`, `url` est le chemin, la requête et le fragment.
+- **Les liens de l'îlot** (un simple `a({href: ...})`) changent l'adresse sans charger de page, dès que l'îlot la suit. Restent au navigateur : un lien vers un autre site, un lien qui a `target`, `download` ou `rel: "external"` (une page que le serveur fait lui-même, un fichier), une ancre de la même page, et un clic avec une touche tenue (Ctrl, ⌘, Maj, Alt) ou un autre bouton que le premier.
+- **`navigate(url {reload: false})`** fait la même chose depuis `update` : après l'envoi d'un formulaire, un choix fait. `{replace: true}` remplace l'adresse actuelle dans l'historique au lieu d'en ajouter une (après une redirection, ou pour garder un filtre dans l'adresse sans remplir l'historique). Sans `{reload: false}`, `navigate` charge la page, comme avant ; une adresse d'un autre site est toujours chargée.
+- **Précédent et suivant** donnent à l'îlot l'adresse où ils vont : les écrans suivent l'historique.
+- **La page est une page du serveur.** Chaque adresse que l'îlot montre doit être servie (ici `/app/*reste`) : un rechargement, un lien partagé, un moteur de recherche la reçoit du serveur, calculée avec l'écran de l'adresse (les props), et l'îlot prend le relais. Chaque nouvelle adresse remonte en haut, ou à l'élément de son `#partie`.
 
 ## La 3D
 

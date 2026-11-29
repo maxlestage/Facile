@@ -1,0 +1,52 @@
+# Notes kept in the browser (IndexedDB): added, crossed out and deleted
+# without the server, shown by every island that watches the collection,
+# and still there offline.
+
+type Message = Typed(text) | Add | Saved(result) | Listed(result) | Toggle(note) | Remove(id) | Removed(result) | First | Found(note) | Top | Topped(result) | Clear | Cleared(result)
+
+fn init(props) = with_effects({notes: [] draft: "" said: "" top: []} [browser.watch("notes" Listed {order_by: [:id :desc]})])
+
+fn update(state message) = match message
+  Typed(text) -> {..state draft: text}
+  Add -> with_effects({..state draft: ""} [browser.save("notes" {text: state.draft done: false} Saved)])
+  Saved(Ok(note)) -> {..state said: "saved {note.id}"}
+  Saved(Err(e)) -> {..state said: e}
+  Listed(Ok(notes)) -> {..state notes: notes}
+  Listed(Err(e)) -> {..state said: e}
+  Toggle(note) -> with_effects(state [browser.save("notes" {..note done: not note.done})])
+  Remove(id) -> with_effects(state [browser.delete("notes" id Removed)])
+  Removed(Ok(was)) -> {..state said: if was then "deleted" else "not there"}
+  Removed(Err(e)) -> {..state said: e}
+  First -> with_effects(state [browser.find("notes" 1 Found)])
+  Found(Some(note)) -> {..state said: "first: {note.text}"}
+  Found(None) -> {..state said: "no first note"}
+  Top -> with_effects(state [browser.all("notes" Topped {order_by: :text limit: 2})])
+  Topped(Ok(notes)) -> {..state top: notes.map(fn(n) = n.text)}
+  Topped(Err(e)) -> {..state said: e}
+  Clear -> with_effects(state [browser.clear("notes" Cleared)])
+  Cleared(Ok(n)) -> {..state said: "cleared {n}"}
+  Cleared(Err(e)) -> {..state said: e}
+end
+
+fn line(note) = li({class: if note.done then "done" else "open"} [
+  span({class: "text"} note.text)
+  button({class: "toggle" on_click: Toggle(note)} "Done")
+  button({class: "remove" on_click: Remove(note.id)} "Delete")
+])
+
+fn view(state) = section({class: "notes"} [
+  form({on_submit: Add} [
+    h("input" {name: "text" value: state.draft on_input: Typed})
+    button({class: "add"} "Add")
+  ])
+  div([
+    button({class: "first" on_click: First} "The first one")
+    button({class: "top" on_click: Top} "The first two by text")
+    button({class: "clear" on_click: Clear} "Delete them all")
+  ])
+  p({class: "said"} state.said)
+  p({class: "top-two"} state.top.join(", "))
+  ul(state.notes.map(line))
+])
+
+component = {name: "notes" init update view}

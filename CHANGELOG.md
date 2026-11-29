@@ -141,6 +141,24 @@ The database: what the models and the queries of an application can now say.
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.
 
+### The browser side, sessions and templates
+
+- **Records kept in the browser.** `browser.save("notes" note Saved)`,
+  `browser.find("notes" id Found)`, `browser.all("notes" Listed {where:
+  {done: false} order_by: [:id :desc] limit: 20 offset: 0})`,
+  `browser.watch(...)` (the same, again at each change, in this page and in
+  the other tabs), `browser.delete` and `browser.clear`: effects of an
+  island, on collections of records with ids kept in the browser's
+  IndexedDB, and still there offline with `pwa`.
+- **`{storage: :session}`** as the last argument of `save`, `load` and
+  `watch` keeps the value in the tab's `sessionStorage` instead of the
+  site's `localStorage`.
+- **Navigation without loading a page.** `location(Moved)` gives the
+  island the address (`{path query hash url}`) now and at each change:
+  `navigate(url {reload: false})` (`{replace: true}` too), the back and
+  forward buttons, and the links of the island, which then change the
+  address without loading a page. `navigate(url)` alone still loads it.
+
 ## 0.2.0 — 2026-11-29
 
 Facile now does what Paquets, the Rust framework of the same family, does:

@@ -147,6 +147,7 @@ fn render(id: usize, inst: &mut Instance, loaded: &mut Loaded, effects: Vec<Valu
 /// An effect for the page; its functions and messages stay here, by number.
 fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
     let kind = field(e, "effect").and_then(name_of)?;
+    let text = |k: &str| field(e, k).map(|m| m.display()).unwrap_or_default();
     let mut o = Map::new();
     o.insert("effect".into(), Json::String(kind.clone()));
     let mut keep = |v: Value| {
@@ -169,15 +170,48 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
             o.insert("cb".into(), keep(field(e, "msg").cloned().unwrap_or(Value::Unit)));
         }
         "save" => {
-            o.insert("key".into(), Json::String(field(e, "key").map(|m| m.display()).unwrap_or_default()));
+            o.insert("key".into(), Json::String(text("key")));
             o.insert("value".into(), to_json(field(e, "value").unwrap_or(&Value::Unit)));
+            o.insert("storage".into(), Json::String(text("storage")));
         }
         "load" => {
-            o.insert("key".into(), Json::String(field(e, "key").map(|m| m.display()).unwrap_or_default()));
+            o.insert("key".into(), Json::String(text("key")));
+            o.insert("storage".into(), Json::String(text("storage")));
             o.insert("cb".into(), keep(field(e, "to_msg").cloned().unwrap_or(Value::Unit)));
         }
         "navigate" => {
-            o.insert("url".into(), Json::String(field(e, "url").map(|m| m.display()).unwrap_or_default()));
+            o.insert("url".into(), Json::String(text("url")));
+            o.insert("reload".into(), Json::Bool(!matches!(field(e, "reload"), Some(Value::Bool(false)))));
+            o.insert("replace".into(), Json::Bool(matches!(field(e, "replace"), Some(Value::Bool(true)))));
+        }
+        "location" | "browser_watch" => {
+            // Called at each change: the function stays, one for the address, one for each collection.
+            let key = if kind == "location" { "location".to_string() } else { format!("browser {}", text("collection")) };
+            let n = inst.next_callback;
+            inst.next_callback += 1;
+            if let Some(old) = inst.followed.insert(key, n) {
+                inst.lasting.remove(&old);
+            }
+            inst.lasting.insert(n, field(e, "to_msg").cloned().unwrap_or(Value::Unit));
+            if kind == "browser_watch" {
+                o.insert("collection".into(), Json::String(text("collection")));
+                selection(e, &mut o);
+            }
+            o.insert("cb".into(), Json::from(n));
+        }
+        "browser_save" | "browser_find" | "browser_all" | "browser_delete" | "browser_clear" => {
+            o.insert("collection".into(), Json::String(text("collection")));
+            if let Some(r) = field(e, "record") {
+                o.insert("record".into(), to_json(r));
+            }
+            if let Some(id) = field(e, "id") {
+                o.insert("id".into(), to_json(id));
+            }
+            selection(e, &mut o);
+            // Without a function, nothing is told: the write is done, and that is all.
+            if let Some(f) = field(e, "to_msg").filter(|f| !matches!(f, Value::Unit)) {
+                o.insert("cb".into(), keep(f.clone()));
+            }
         }
         "focus" => {
             o.insert("selector".into(), Json::String(field(e, "selector").map(|m| m.display()).unwrap_or_default()));
@@ -191,10 +225,15 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
             o.insert("cb".into(), Json::from(n));
         }
         "query" | "watch" => {
-            let key = field(e, "key").map(|m| m.display()).unwrap_or_default();
+            let mut key = text("key");
             if kind == "query" {
-                o.insert("url".into(), Json::String(field(e, "url").map(|m| m.display()).unwrap_or_default()));
+                o.insert("url".into(), Json::String(text("url")));
                 o.insert("stale".into(), to_json(field(e, "stale").unwrap_or(&Value::Int(0))));
+            } else {
+                // A key of the tab (sessionStorage) is not the same value as the key of the site.
+                let storage = text("storage");
+                o.insert("storage".into(), Json::String(storage.clone()));
+                key = format!("{storage} {key}");
             }
             // Called each time the data changes: the function stays, one for each key.
             let n = inst.next_callback;
@@ -203,7 +242,7 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
                 inst.lasting.remove(&old);
             }
             inst.lasting.insert(n, field(e, "to_msg").cloned().unwrap_or(Value::Unit));
-            o.insert("key".into(), Json::String(key));
+            o.insert("key".into(), Json::String(text("key")));
             o.insert("cb".into(), Json::from(n));
         }
         "mutate" => {
@@ -241,6 +280,15 @@ fn effect_json(inst: &mut Instance, e: &Value) -> Option<Json> {
         _ => return None,
     }
     Some(Json::Object(o))
+}
+
+/// What `browser.all` and `browser.watch` keep, sort and cut.
+fn selection(e: &Value, o: &mut Map<String, Json>) {
+    for k in ["where", "order_by", "desc", "limit", "offset"] {
+        if let Some(v) = field(e, k) {
+            o.insert(k.into(), to_json(v));
+        }
+    }
 }
 
 /// Starts an instance of a loaded component with its props (JSON).
@@ -358,8 +406,8 @@ pub unsafe extern "C" fn facile_event(id: usize, handler: usize, value: *mut u8,
 }
 
 /// The result of an effect: `{"ok": v}`, `{"err": "message"}`, `{"some": v}`,
-/// `{"none": true}`, `{"tick": true}`, or an event of the island's socket,
-/// `{"ws": {"type": "message", "text": "..."}}`.
+/// `{"none": true}`, `{"tick": true}`, `{"value": v}` (given as it is), or
+/// an event of the island's socket, `{"ws": {"type": "message", "text": "..."}}`.
 ///
 /// # Safety
 /// The buffer comes from `facile_alloc` and holds UTF-8.
@@ -396,7 +444,8 @@ pub unsafe extern "C" fn facile_callback(id: usize, cb: u32, value: *mut u8, val
                 (_, Some(e), _, _) => it.err(e.clone()),
                 (_, _, Some(v), _) => it.some(v.clone()),
                 (_, _, _, Some(_)) => it.none(),
-                _ => Value::Unit,
+                // A value given as it is: the address of the page (`location`).
+                _ => field(&parsed, "value").cloned().unwrap_or(Value::Unit),
             }
         })
     });

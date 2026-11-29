@@ -1,0 +1,15 @@
+# The number of notes not done yet: the same collection, watched by
+# another island with a filter.
+
+type Message = Listed(result)
+
+fn init(props) = with_effects({count: 0} [browser.watch("notes" Listed {where: {done: false}})])
+
+fn update(state message) = match message
+  Listed(Ok(notes)) -> {count: notes.size}
+  Listed(Err(_)) -> state
+end
+
+fn view(state) = span({class: "pending"} "{state.count}")
+
+component = {name: "pending" init update view}

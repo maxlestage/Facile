@@ -1,0 +1,41 @@
+# An application in one island: three screens, links that change the
+# address without loading a page, the back and forward buttons, and a
+# parameter of the query.
+
+type Message = Moved(where) | Open(tab)
+
+fn screen(path) = match path
+  "/app/settings" -> "settings"
+  "/app/about" -> "about"
+  _ -> "home"
+end
+
+fn init(props) = with_effects({screen: screen(props.path) tab: props.tab moves: 0} [location(Moved)])
+
+fn update(state message) = match message
+  Moved(where) -> {screen: screen(where.path) tab: unwrap_or(get(where.query "tab") "") moves: state.moves + 1}
+  Open(tab) -> with_effects(state [navigate("/app/about?tab={tab}" {reload: false})])
+end
+
+fn body(state) = match state.screen
+  "settings" -> section({class: "settings"} h2("Settings"))
+  "about" -> section({class: "about"} [
+    h2("About")
+    p({class: "tab"} state.tab)
+    button({class: "team" on_click: Open("team")} "The team")
+  ])
+  _ -> section({class: "home"} h2("Home"))
+end
+
+fn view(state) = div({class: "screens"} [
+  nav([
+    a({href: "/app" class: "to-home"} "Home")
+    a({href: "/app/settings" class: "to-settings"} "Settings")
+    a({href: "/app/about" class: "to-about"} "About")
+    a({href: "/elsewhere" class: "out" rel: "external"} "A page of the server")
+  ])
+  body(state)
+  p({class: "moves"} "{state.moves}")
+])
+
+component = {name: "screens" init update view}

@@ -1,0 +1,19 @@
+# A draft kept in the tab (sessionStorage): it survives a reload, and
+# another tab starts with an empty one.
+
+type Message = Kept(saved) | Typed(text)
+
+fn init(props) = with_effects({text: ""} [watch("draft" Kept {storage: :session})])
+
+fn update(state message) = match message
+  Kept(Some(text)) -> {text: text}
+  Kept(None) -> {text: ""}
+  Typed(text) -> with_effects({text: text} [save("draft" text {storage: :session})])
+end
+
+fn view(state) = div({class: "draft"} [
+  h("input" {name: "draft" value: state.text on_input: Typed})
+  p({class: "echo"} state.text)
+])
+
+component = {name: "draft" init update view}

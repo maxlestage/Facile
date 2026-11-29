@@ -161,9 +161,10 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `fetch_json(url to_message)` | Va chercher du JSON ; son résultat arrive à `update` comme `to_message(Ok(valeur))` ou `to_message(Err(message))`. |
 | `send_json(method url body to_message)` | Envoie du JSON (`:post`, `:put`, `:patch`, `:delete`) ; la réponse arrive à `update` comme pour `fetch_json`. |
 | `after(milliseconds message)` | Donne le message à `update` après ce nombre de millisecondes. |
-| `save(key value)` | Garde une valeur dans le navigateur (localStorage), en JSON. |
-| `load(key to_message)` | Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`. |
-| `navigate(url)` | Va sur une autre page. |
+| `save(key value options)` | Garde une valeur dans le navigateur (localStorage), en JSON. `{storage: :session}` la garde plutôt dans le sessionStorage de l'onglet : partie quand l'onglet se ferme, et pas vue des autres onglets. |
+| `load(key to_message options)` | Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`. `{storage: :session}` lit le sessionStorage de l'onglet. |
+| `navigate(url options)` | Va sur une autre page. `{reload: false}` change l'adresse sans charger de page : les îlots qui suivent `location` reçoivent la nouvelle (une adresse du site seulement ; un autre site est toujours chargé). `{replace: true}` prend la place de l'adresse actuelle dans l'historique au lieu d'en ajouter une. |
+| `location(to_message)` | Suit l'adresse de la page : `to_message({path query hash url})` maintenant, puis à chaque changement fait sans recharger : `navigate(url {reload: false})`, les boutons précédent et suivant, et les liens de l'îlot vers le même site, qui changent alors l'adresse sans charger de page (sauf ceux qui ont `target`, `download` ou `rel: "external"`). `query` est un enregistrement de textes : `get(loc.query "tab")`. |
 | `focus(selector)` | Met le focus sur un élément de la page (`"#nom"`). |
 | `ws_open(url to_message)` | Ouvre le WebSocket de l'îlot (`"/chat/ada"`, ou une adresse `wss://` entière). Chaque événement arrive à `update` comme `to_message({type text code reason})`, où `type` vaut `:open`, `:message` ou `:close`. Une connexion qui tombe est rouverte, en attendant plus longtemps à chaque fois (1 s, 2 s, 4 s... jusqu'à 30 s). Un îlot a un socket : en ouvrir un autre ferme le premier. |
 | `ws_send(message)` | Envoie un message sur le socket de l'îlot : un texte tel quel, toute autre valeur en JSON. Ce qui est envoyé avant l'ouverture du socket part à son ouverture. |
@@ -173,9 +174,20 @@ Toutes les fonctions que Facile ajoute à Rythme, avec ce qu'elles font. Cette p
 | `invalidate(keys)` | Cherche à nouveau les requêtes dont la clé commence par cette clé (ou l'une d'une liste) : `invalidate("tasks")` recharge `"tasks"`, `"tasks/7"`... |
 | `set_query(key value)` | Remplace tout de suite les données d'une requête, dans tous les îlots qui les montrent, sans requête : une mise à jour optimiste, avant `mutate`. |
 | `drop_query(key)` | L'îlot cesse de montrer les données d'une clé : il n'est plus prévenu quand elles changent, et la clé n'est plus cherchée à nouveau pour lui. Pour un îlot qui passe d'une clé à une autre (une page d'une liste, un filtre) : `[drop_query("tasks?page=1") query("tasks?page=2" url Loaded)]`. |
-| `watch(key to_message)` | Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur). |
+| `watch(key to_message options)` | Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur). `{storage: :session}` suit le sessionStorage de l'onglet (les autres onglets ne le partagent pas). |
 | `push3d(id impulse)` | Donne une poussée à un corps du `scene3d` de l'îlot : `push3d("ball" [0 5 0])` (une impulsion, en N·s : une masse de 1 kg part à 5 m/s). |
 | `evaluate(code)` | Exécute un programme Rythme à part : `{ok output errors}`. Il s'arrête après quelques millions d'appels. |
+
+## Îlots : des enregistrements dans le navigateur
+
+| Fonction | Effet |
+|---|---|
+| `browser.save(collection record to_message)` | Un effet : garde un enregistrement dans une collection du navigateur (IndexedDB), avec un `id` donné par le navigateur quand il n'en a pas (1, 2, 3... dans chaque collection) ; un enregistrement avec un `id` remplace celui qui l'a. En option : `to_message(Ok(enregistrement avec son id))` ou `to_message(Err(message))`. |
+| `browser.find(collection id to_message)` | Un effet : l'enregistrement d'une collection du navigateur qui a cet id : `to_message(Some(enregistrement))` ou `to_message(None)`. |
+| `browser.all(collection to_message options)` | Un effet : les enregistrements d'une collection du navigateur, `to_message(Ok(liste))` ou `to_message(Err(message))`. Options : `{where: {done: false}}` (les enregistrements qui ont ces valeurs), `order_by: :title` ou `order_by: [:due :desc]`, `limit: 20`, `offset: 40`. |
+| `browser.watch(collection to_message options)` | Un effet : comme `browser.all`, puis à nouveau chaque fois que la collection change, dans cette page ou dans un autre onglet du site. Un par collection et par îlot : redemander remplace les options. |
+| `browser.delete(collection id to_message)` | Un effet : supprime l'enregistrement de cet id d'une collection du navigateur. En option : `to_message(Ok(true))` s'il était là, `Ok(false)` sinon. |
+| `browser.clear(collection to_message)` | Un effet : supprime tous les enregistrements d'une collection du navigateur. En option : `to_message(Ok(combien il y en avait))`. |
 
 ## Îlots : 3D
 

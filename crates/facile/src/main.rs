@@ -261,7 +261,7 @@ fn nothing_to_build() -> String {
 /// Every function Facile adds to Rythme, as Markdown, in the language of the messages.
 fn reference() -> String {
     use facile::host::{admin, app, auth, chain, client, mw, ops, page, request, respond, session, store, ws};
-    use facile_core::{effects, evaluate, markdown, scene, view};
+    use facile_core::{browser, effects, evaluate, markdown, scene, view};
     use rythme::builtins::Builtin;
     let fr = rythme::lang::code() == "fr";
     let mut out = String::new();
@@ -307,6 +307,12 @@ fn reference() -> String {
         &mut out,
         if fr { "Îlots : effets" } else { "Islands: effects" },
         &[all(effects::EFFECTS), all(evaluate::EVALUATE)].concat(),
+        "",
+    );
+    section(
+        &mut out,
+        if fr { "Îlots : des enregistrements dans le navigateur" } else { "Islands: records in the browser" },
+        &all(browser::BROWSER),
         "",
     );
     section(&mut out, if fr { "Îlots : 3D" } else { "Islands: 3D" }, &all(scene::SCENE3D), "");

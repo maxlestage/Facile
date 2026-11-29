@@ -12,7 +12,7 @@ use rythme::source::Span;
 use rythme::value::Value;
 
 use crate::host;
-use crate::util::{self, error, field, func_arg, int_arg, text_arg, tr};
+use crate::util::{self, error, field, func_arg, int_arg, name_of, text_arg, tr};
 
 fn effect(kind: &str, mut fields: Vec<(&str, Value)>) -> Value {
     fields.insert(0, ("effect", util::sym(kind)));
@@ -68,20 +68,64 @@ fn after(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     Ok(effect("after", vec![("ms", Value::Int(ms.clamp(0, 86_400_000))), ("msg", a[1].clone())]))
 }
 
+/// Where `save`, `load` and `watch` keep a value: `{storage: :session}`
+/// is the tab's `sessionStorage`, gone when the tab closes; the browser's
+/// `localStorage` otherwise.
+fn storage(a: &[Value], i: usize, f: &str, span: Span) -> Fallible<Value> {
+    match options(a, i, f, &["storage"], span)?.and_then(|o| field(o, "storage")) {
+        None => Ok(Value::text("local")),
+        Some(v) => match name_of(v).as_deref() {
+            Some(s @ ("local" | "session")) => Ok(Value::text(s)),
+            _ => Err(error(
+                f,
+                tr(
+                    &format!("`storage` is :local (the default: kept until it is deleted) or :session (kept while the tab is open), not {}", util::short(v)),
+                    &format!("`storage` vaut :local (par défaut : gardé jusqu'à ce qu'on l'efface) ou :session (gardé tant que l'onglet est ouvert), pas {}", util::short(v)),
+                ),
+                span,
+            )),
+        },
+    }
+}
+
 fn save(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let key = text_arg(a, 0, "save", span)?;
-    Ok(effect("save", vec![("key", Value::text(key)), ("value", a[1].clone())]))
+    let storage = storage(a, 2, "save", span)?;
+    Ok(effect("save", vec![("key", Value::text(key)), ("value", a[1].clone()), ("storage", storage)]))
 }
 
 fn load(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let key = text_arg(a, 0, "load", span)?;
     let to_msg = func_arg(a, 1, "load", span)?;
-    Ok(effect("load", vec![("key", Value::text(key)), ("to_msg", to_msg.clone())]))
+    let storage = storage(a, 2, "load", span)?;
+    Ok(effect("load", vec![("key", Value::text(key)), ("to_msg", to_msg.clone()), ("storage", storage)]))
 }
 
 fn navigate(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let url = text_arg(a, 0, "navigate", span)?;
-    Ok(effect("navigate", vec![("url", Value::text(url))]))
+    let o = options(a, 1, "navigate", &["reload", "replace"], span)?;
+    let flag = |k: &str, default: bool| -> Fallible<bool> {
+        match o.and_then(|o| field(o, k)) {
+            None => Ok(default),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(v) => Err(error(
+                "navigate",
+                tr(
+                    &format!("`{k}` is `true` or `false`, not {}", util::short(v)),
+                    &format!("`{k}` vaut `true` ou `false`, pas {}", util::short(v)),
+                ),
+                span,
+            )),
+        }
+    };
+    let reload = flag("reload", true)?;
+    let replace = flag("replace", false)?;
+    Ok(effect("navigate", vec![("url", Value::text(url)), ("reload", Value::Bool(reload)), ("replace", Value::Bool(replace))]))
+}
+
+fn location(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    let to_msg = func_arg(a, 0, "location", span)?;
+    Ok(effect("location", vec![("to_msg", to_msg.clone())]))
 }
 
 fn focus(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -220,7 +264,8 @@ fn drop_query(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 fn watch(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let key = text_arg(a, 0, "watch", span)?;
     let to_msg = func_arg(a, 1, "watch", span)?;
-    Ok(effect("watch", vec![("key", Value::text(key)), ("to_msg", to_msg.clone())]))
+    let storage = storage(a, 2, "watch", span)?;
+    Ok(effect("watch", vec![("key", Value::text(key)), ("to_msg", to_msg.clone()), ("storage", storage)]))
 }
 
 fn push3d(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -270,11 +315,18 @@ pub static EFFECTS: &[Builtin] = &[
         "Envoie du JSON (`:post`, `:put`, `:patch`, `:delete`) ; la réponse arrive à `update` comme pour `fetch_json`."),
     host!("after", "after(milliseconds message)", 2, 2, after,
         "Gives the message to `update` after this many milliseconds.", "Donne le message à `update` après ce nombre de millisecondes."),
-    host!("save", "save(key value)", 2, 2, save,
-        "Keeps a value in the browser (localStorage), as JSON.", "Garde une valeur dans le navigateur (localStorage), en JSON."),
-    host!("load", "load(key to_message)", 2, 2, load,
-        "Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`.", "Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`."),
-    host!("navigate", "navigate(url)", 1, 1, navigate, "Goes to another page.", "Va sur une autre page."),
+    host!("save", "save(key value options)", 2, 3, save,
+        "Keeps a value in the browser (localStorage), as JSON. `{storage: :session}` keeps it in the tab's sessionStorage instead: gone when the tab closes, and not seen by the other tabs.",
+        "Garde une valeur dans le navigateur (localStorage), en JSON. `{storage: :session}` la garde plutôt dans le sessionStorage de l'onglet : partie quand l'onglet se ferme, et pas vue des autres onglets."),
+    host!("load", "load(key to_message options)", 2, 3, load,
+        "Reads a value kept by `save`: `to_message(Some(value))` or `to_message(None)`. `{storage: :session}` reads the tab's sessionStorage.",
+        "Lit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)`. `{storage: :session}` lit le sessionStorage de l'onglet."),
+    host!("navigate", "navigate(url options)", 1, 2, navigate,
+        "Goes to another page. `{reload: false}` changes the address without loading a page: the islands that follow `location` get the new one (a same-site address only; another site is always loaded). `{replace: true}` takes the place of the current address in the history instead of adding one.",
+        "Va sur une autre page. `{reload: false}` change l'adresse sans charger de page : les îlots qui suivent `location` reçoivent la nouvelle (une adresse du site seulement ; un autre site est toujours chargé). `{replace: true}` prend la place de l'adresse actuelle dans l'historique au lieu d'en ajouter une."),
+    host!("location", "location(to_message)", 1, 1, location,
+        "Follows the address of the page: `to_message({path query hash url})` now, then at each change made without reloading: `navigate(url {reload: false})`, the back and forward buttons, and the links of the island to the same site, which then change the address without loading a page (but those with `target`, `download` or `rel: \"external\"`). `query` is a record of texts: `get(loc.query \"tab\")`.",
+        "Suit l'adresse de la page : `to_message({path query hash url})` maintenant, puis à chaque changement fait sans recharger : `navigate(url {reload: false})`, les boutons précédent et suivant, et les liens de l'îlot vers le même site, qui changent alors l'adresse sans charger de page (sauf ceux qui ont `target`, `download` ou `rel: \"external\"`). `query` est un enregistrement de textes : `get(loc.query \"tab\")`."),
     host!("focus", "focus(selector)", 1, 1, focus, "Puts the focus on an element of the page (`\"#name\"`).", "Met le focus sur un élément de la page (`\"#nom\"`)."),
     host!("ws_open", "ws_open(url to_message)", 2, 2, ws_open,
         "Opens the island's WebSocket (`\"/chat/ada\"`, or a whole `wss://` address). Each event goes to `update` as `to_message({type text code reason})`, where `type` is `:open`, `:message` or `:close`. A connection that drops is opened again, waiting longer each time (1 s, 2 s, 4 s... up to 30 s). An island has one socket: opening another closes the first.",
@@ -300,9 +352,9 @@ pub static EFFECTS: &[Builtin] = &[
     host!("drop_query", "drop_query(key)", 1, 1, drop_query,
         "The island stops showing the data of a key: it is no longer told when it changes, and the key is not fetched again for it. For an island that goes from one key to another (a page of a list, a filter): `[drop_query(\"tasks?page=1\") query(\"tasks?page=2\" url Loaded)]`.",
         "L'îlot cesse de montrer les données d'une clé : il n'est plus prévenu quand elles changent, et la clé n'est plus cherchée à nouveau pour lui. Pour un îlot qui passe d'une clé à une autre (une page d'une liste, un filtre) : `[drop_query(\"tasks?page=1\") query(\"tasks?page=2\" url Loaded)]`."),
-    host!("watch", "watch(key to_message)", 2, 2, watch,
-        "Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge).",
-        "Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur)."),
+    host!("watch", "watch(key to_message options)", 2, 3, watch,
+        "Follows a value kept by `save`: `to_message(Some(value))` or `to_message(None)` now, then again each time an island of the page, or another tab, saves that key. A state shared by several islands (a cart and its badge). `{storage: :session}` follows the tab's sessionStorage (the other tabs do not share it).",
+        "Suit une valeur gardée par `save` : `to_message(Some(valeur))` ou `to_message(None)` maintenant, puis à chaque fois qu'un îlot de la page, ou un autre onglet, enregistre cette clé. Un état partagé par plusieurs îlots (un panier et son compteur). `{storage: :session}` suit le sessionStorage de l'onglet (les autres onglets ne le partagent pas)."),
     host!("push3d", "push3d(id impulse)", 2, 2, push3d,
         "Gives a push to a body of the island's `scene3d`: `push3d(\"ball\" [0 5 0])` (an impulse, in N·s: a mass of 1 kg leaves at 5 m/s).",
         "Donne une poussée à un corps du `scene3d` de l'îlot : `push3d(\"ball\" [0 5 0])` (une impulsion, en N·s : une masse de 1 kg part à 5 m/s)."),
@@ -310,4 +362,5 @@ pub static EFFECTS: &[Builtin] = &[
 
 pub fn define(it: &mut Interp) {
     util::define(it, EFFECTS);
+    util::namespace(it, "browser", crate::browser::BROWSER);
 }
