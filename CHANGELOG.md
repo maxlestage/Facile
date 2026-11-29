@@ -2,47 +2,99 @@
 
 ## Unreleased
 
-Fixed and changed, after the packages below: loose ends tied.
+## 0.2.0 — 2026-11-29
 
-- **Fixed: a write is never sent twice to a Nuage DB server.** The client
-  kept a connection open and, when the server had closed it, sent the
-  request again. It now looks at the connection before writing (a closed
-  one is replaced, and nothing was sent); once bytes of a request have
-  left, only a request that reads (`GET`, a `SELECT`, a `GET` of the
-  key-value store) is sent again, once. A write that got no answer returns
-  an error that says the server may or may not have applied it.
-- **Changed: the instances of an application count failed logins
-  together.** The counters of `auth.accounts` (logins, reset links,
-  two-factor codes) live in the key-value store of the database (a Nuage
-  DB server's, Redis, or the table `facile_kv`), under
-  `facile:throttle:<digest>`, each ending with its window: several servers
-  behind a load balancer refuse the sixth try together. With `memory://`
-  they stay in the memory of the server, as before. A login without a
-  failure before it costs one read of the store.
-- **Fixed: `pwa` keeps no copy of the pages of the accounts.** The routes
-  `auth.accounts` adds (`/login`, `/register`, `/account`, the reset link,
-  the two-factor pages, under their `prefix`) always go to the network, by
-  their exact paths, as the admin panel does.
-- **Changed: each file of `migrations(app "migrations")` has its own
-  names.** Two migrations may both define `fn up()`: each runs its own. A
-  file still sees the top-level names of `app.ry`.
-- **Fixed: `facile check` says nothing about a new application.** The `fn
+Facile now does what Paquets, the Rust framework of the same family, does:
+HTTPS, HTTP/2 and HTTP/3 in the server, WebSockets, seven databases with
+versioned migrations and a key-value store, sessions, accounts and an admin
+panel, health checks, metrics and API documentation, installable
+applications, islands that share their data and draw in 3D, and a command
+line with generators, tests written in Rythme and a doctor. Applications
+are still written in Rythme from end to end, and a server that uses none of
+it answers its requests exactly as before.
+
+### Changed
+
+What an application written for 0.1 must know.
+
+- **The client's address is the connection's.** `req.ip()` and the rate
+  limits used to read the first address of `X-Forwarded-For`, which any
+  client can write. They now use the address of the connection, unless the
+  application names its proxy: `settings(app {client_ip: :forwarded})` or
+  `:heroku` (the last address of `X-Forwarded-For`, the one the proxy
+  added), `:cloudflare`, `:fly`, or a header's name (`"x-real-ip"`). On
+  Heroku (`DYNO` is set) the router's address is read without any setting.
+  **Behind another proxy, set `client_ip`**, or every visitor has the
+  proxy's address.
+- **A `unique` value already taken is a `409`** (it was `422`): `resource`
+  answers it, and `db.insert` and `db.update` give `Err({status: 409 ...})`.
+- **Rate limits are counted by all the workers together**: each worker
+  used to count its own window, so the real limit was the one written times
+  the number of workers.
+- **`:like` takes a pattern** (`:like "%milk%"`): it used to be another
+  name of `:contains`.
+- **`order_by` gives the same list on every database.** On PostgreSQL and
+  Nuage DB the rows whose field is empty come first (they came last), and
+  PostgreSQL sorts texts byte by byte (`COLLATE "C"`: they followed the
+  collation of the database), as SQLite, MySQL, Redis and the database in
+  memory already did. On SQLite, `:contains`, `:starts_with`, `:ends_with`,
+  `:ilike` and `search` ignore the case of accented letters too (`É` finds
+  `é`), as the other databases do.
+- **`db.transaction` runs again on conflicts**, so its function may run
+  more than once (see Databases).
+- **The middlewares of `mount` guard the prefix and what is below it**
+  (`/admin`, `/admin/...`), no longer every path that starts with the same
+  letters (`/administrators`). Mounted security headers
+  (`mw.security_headers` in a group or on a route) are now the whole set,
+  like those of the application.
+- **One Content-Security-Policy per response**: a response that carries
+  its own keeps it in place of the middlewares' (both were sent before).
+- **`OPTIONS` and `HEAD`**: an `OPTIONS` request on a known path without a
+  route of its own is answered `204` with `Allow`; a route that answers
+  `HEAD` itself no longer takes, nor leaves, the kept response of the `GET`
+  route.
+- **The server stops within 10 seconds** of `SIGTERM`: the responses being
+  written are finished, and a client that does not read no longer keeps
+  the server from stopping.
+- **Cookies are `Secure` whenever the server speaks HTTPS itself**, in
+  development too, and `mw.https()` never redirects a request that came
+  over the server's own HTTPS, whatever its headers say.
+- **The instances of an application count failed logins together.** The
+  counters of `auth.accounts` (logins, reset links, two-factor codes) live
+  in the key-value store of the database (a Nuage DB server's, Redis, or
+  the table `facile_kv`), under `facile:throttle:<digest>`, each ending
+  with its window: several servers behind a load balancer refuse the sixth
+  try together. With `memory://` they stay in the memory of the server,
+  shared by its workers. A login without a failure before it costs one read
+  of the store.
+- **`auth` is a name of Facile**, like `mw` and `db`: an application that
+  defined its own `auth` at the top of a file must rename it.
+- **`facile new` writes another application**: its data is kept with Nuage
+  DB in the folder `data/`, it has a model in `models/`, a health check,
+  the built-in theme, tests, and it is written in English all through
+  (see The command line).
+
+### Fixed
+
+- **`mw.cors`: a preflight request is told its origin once.** The answer
+  to a preflight carried `Access-Control-Allow-Origin` (and `Vary`, and
+  `Access-Control-Allow-Credentials`) twice, which browsers refuse: a page
+  of another site could not send a `PUT`, a `DELETE` or a JSON `POST` to an
+  API that allowed it.
+- **`facile check` says nothing about a new application.** The `fn
   update` of a component no longer gets `W003` (`update` hides the built-in
   function), and `req.ip()`, `req.body()` and `req.cookie(name)` no longer
   get `W005`, in a text either (`"Hello {req.ip()}"`); they are also
   `ip(req)`, `body(req)` and `cookie(req name)`. A name that is really
-  unknown after a dot is still told.
-- **Changed: `facile new` makes the Git repository of the application**
-  (`git init`, on `main`) when `git` is installed and the folder is not
-  inside a repository already, and writes an application in English all
-  through: `models/task.ry`, `client/counter.ry`, `fn home`, tests named in
-  English.
-- **Fixed: the documentation gives the measured size of the WebAssembly
-  module**: about 1.8 MB compressed (5.3 MB before), not 1 MB.
-- The accounts and the admin panel are tested on MongoDB by the continuous
-  integration, like the ORM and the store.
+  unknown after a dot is still told. The browser, which runs the same
+  checker on each component, no longer writes that `W003` in its console
+  for every island.
+- **The documentation gives the measured size of the WebAssembly module**:
+  about 1.8 MB compressed (5.3 MB before), not 1 MB.
+- Errors of PostgreSQL now carry what the server said (`db error: ERROR:
+  deadlock detected`), and `db.find` in memory no longer reads every row.
 
-HTTPS, HTTP/2 and HTTP/3 in the server, to do what Paquets does without a proxy:
+### HTTPS, HTTP/2 and HTTP/3
 
 - **`settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem"}})`**, or
   the variables `TLS_CERT` and `TLS_KEY` (which win): the server speaks
@@ -79,26 +131,315 @@ HTTPS, HTTP/2 and HTTP/3 in the server, to do what Paquets does without a proxy:
   of its own; HTTP/3 and QPACK (without its dynamic table) are written for
   the engine. The same request for the handlers, the same limits as HTTP/2,
   an address to prove when a worker holds many connections, no 0-RTT. A
-  `facile` built without it says how to get it. Tested against quinn and h3
-  (a client that is not ours), with streams written by hand, and in
-  Chromium (`tests/browser/https.cjs ... h3`).
+  `facile` built without it says how to get it.
 - **`{tls: {... redirect: 80}}`** opens a plain port that sends every
   request to HTTPS (`308`); with `{challenges: "/var/www/acme"}` it also
   serves the files certbot writes to get a certificate (`--webroot`).
-- **Aware of it**: cookies are `Secure` whenever the server speaks HTTPS
-  itself (in development too), and `mw.https()` never redirects a request
-  that came over the server's own HTTPS, whatever its headers say.
+- **`facile doctor` reads the certificate as the server would**: with
+  `settings(app {tls: ...})` or `TLS_CERT` and `TLS_KEY`, it says whether
+  the certificate and its key go together, or what is wrong, in the
+  server's own words; whether this `facile` speaks the HTTP/3 the
+  application asks for; whether the port of `redirect` is free and the
+  folder of `challenges` exists. A port below 1024 that the user may not
+  open is said so, no longer "taken".
 - Tested against real clients: a TLS client that checks the certificate
   (HTTP/1.1, pipelining, WebSocket), `curl --http2` (60 streams at once,
   bodies of several MiB both ways), an HTTP/2 client that writes its frames
-  by hand for what a well-behaved client never sends, and Chromium
-  (`tests/browser/https.cjs`: the page and its requests in HTTP/2, its
-  WebSocket in `wss://`). A server without a certificate answers its
-  requests exactly as before.
-- Deploying (English and French) has a new section, HTTPS without a proxy:
-  certificates, Let's Encrypt, renewals, HTTP/2 and its limits, HTTP/3.
+  by hand for what a well-behaved client never sends, quinn and h3 (an
+  HTTP/3 client that is not ours) and streams written by hand, and Chromium
+  (`tests/browser/https.cjs`: the page and its requests in HTTP/2 or, with
+  `h3`, over QUIC, its WebSocket in `wss://`).
 
-Islands share their data, and draw in 3D, as Paquets' do with Active.
+### WebSocket
+
+- **`on_ws(app "/chat/:name" chat)`** declares a WebSocket route. Its
+  handler is a function of one event, `{type id req rooms text binary data
+  code reason json}` where `type` is `:open`, `:message` or `:close`, and it
+  returns the list of what to do: `ws.send(message)` (a text as it is, any
+  other value as JSON), `ws.send_json`, `ws.send_binary(bytes)`,
+  `ws.join(room)`, `ws.leave(room)`, `ws.broadcast(room message)`
+  (`{except: event.id}` for all the others, `{binary: true}`) and
+  `ws.close(code reason)`. `event.json()` reads a message as JSON, and
+  `event.req` is the request of the handshake at every event: parameters,
+  headers, cookies, `event.req.session()`, `event.req.user()`. An echo
+  server is three lines, a chat room six.
+- **Rooms shared by the workers**: a socket lives on the worker that
+  accepted it, a broadcast reaches the sockets of every worker, and all the
+  sockets of a room get its messages in the same order.
+  `ws.publish(room message)` sends from any handler (an ordinary route after
+  a `POST`, `on_start`) and returns how many sockets are in the room;
+  `ws.count(room)` counts them.
+- **The protocol in the engine** (RFC 6455, no new dependency): the
+  handshake, messages in several frames, pings answered, closes with their
+  codes (`1002`, `1007`, `1009`, `1011`...), and a clean close (`1001`) of
+  every socket when the server stops. A plain request on a WebSocket route
+  gets `426`; `facile routes` shows these routes as `WS`.
+- **Safe by default**: the handshake goes through the shield (firewall,
+  robots, rate limit, bans) and the middlewares, those of a group (`mount`)
+  and those of the route (`{middlewares: [auth.login_required]}`); only the
+  pages of the application's own address may open a socket (`{origins:
+  ["https://shop.example.com" :same]}`, `{origins: :any}`). Limits, as
+  options of `on_ws`: `max_message` (1 MiB), `idle` (a socket silent for 90
+  seconds is closed), `ping` (a silent socket is pinged every 30 seconds:
+  Heroku's router keeps it open), `max_connections` (10,000), `protocols`.
+  A client that does not read is not read, and is closed once 4 MiB of a
+  room's messages wait for it.
+- **Islands live on a socket**: the effects `ws_open(url to_message)`,
+  `ws_send(message)` and `ws_close()`. Events arrive in `update` as
+  `{type text code reason}`; a connection that drops is opened again,
+  waiting longer each time (1 s, 2 s, 4 s... up to 30 s). The policy of the
+  shield (`connect-src 'self'`) lets a page open sockets to its own site;
+  `with_csp(page "connect-src wss://other.example.com")` allows another.
+- A handler of a socket is tested like a function, and `client` sees a
+  handshake that is refused. A browser test, `tests/browser/chat.cjs`: two
+  pages chatting in Chromium.
+
+### Routes, requests and settings
+
+- **Every method has its shortcut**: `on_head`, `on_options` and `on_any`
+  next to `on_get`...
+- **Middlewares for one route**: a last argument on `route` and on every
+  `on_*`, a list of functions `fn(req next)` and of middlewares of `mw`:
+  `on_get(app "/stats" stats [only_admins])`,
+  `on_post(app "/api/orders" create [mw.bearer(token) mw.rate_limit(30)])`.
+  Those of `mw` run before the cache, for the route found for the request.
+  `mount` does the same for a group.
+- **Settings**: `settings(app {port: 8080})` (after `--port` and `PORT`),
+  `{quiet: true}` (no startup line, no request log), `{client_ip: ...}`,
+  and those of the sections below (`theme`, `secret`, `session_ttl`,
+  `tls`). The settings Facile reads are checked when they are written. A
+  **`.env` file** next to `app.ry` is read by the commands that load the
+  application (`KEY=value`, comments, `export`, quotes); the environment
+  wins over it, and `facile dev` reloads when it changes.
+- **Responses**: `send_file(path {download: "invoice.pdf"})` asks the
+  browser to save the file under a name; the documentation lists every
+  kind of response, the five redirections, and how a cookie is deleted.
+- **`resource`** sends the number of rows in `X-Total-Count` on its lists.
+- **The cache of pure responses** never keeps what reads or writes the
+  session, reads the user or the key-value store, publishes to a room of
+  sockets or counts it (`ws.publish`, `ws.count`), or reads a file or a web
+  address with `read`; the health check and the pages of the admin panel
+  are never kept either.
+
+### Middlewares and security
+
+- **`mw.shield(options)`**: `{preset: :strict}` (HTTPS, automatic bans,
+  150 requests a minute, bodies of 1 MiB that are JSON or forms, the
+  firewall on the headers too, stricter headers, `SameSite=Strict` cookies)
+  and `{preset: :api}` (no CSRF, JSON only, a policy that allows nothing,
+  `no-store`); `{without: [:block_bots]}`, `{rate_limit: 600}`,
+  `{body_limit: 1000000}`, `{csp: "..."}`, and `{log: true}` for a line per
+  refused request (protection, request, status, client address).
+  `mw.shield()` without options is unchanged.
+- **`mw.idempotency(options)`**: a `POST` or `PATCH` carrying an
+  `Idempotency-Key` header runs once; sent again it gets the first answer,
+  marked `Idempotent-Replayed: true`, for 24 hours (`{ttl: seconds}`). The
+  same key with another request: `422`; while the first one runs: `409`.
+  Kept in memory within bounds, shared by the workers.
+- **The Content-Security-Policy of a page**: a page that writes code itself
+  (the speculation rules, the registration of the service worker, a
+  `<script>` in `head: [...]`) is sent with a policy that allows exactly
+  that code, by its SHA-256 hash, for that response only; the other
+  responses keep the policy written once.
+  `with_csp(res "font-src https://fonts.example.com")` adds sources for one
+  response.
+
+### Databases
+
+- **MySQL and MariaDB**: `DATABASE_URL=mysql://user:password@host/base` (or
+  `mariadb://`), with `?sslmode=require` for TLS. Models, added columns,
+  validation, `unique`, relations, aggregates, pages, transactions with
+  savepoints, `db.sql` and `resource` work as on PostgreSQL. Tables are
+  made in `utf8mb4_bin`; a `:text` field that is `unique` or `index` is a
+  `VARCHAR` of its `max` (255 without one). A connection the server closed
+  is opened again at the next request.
+- **Redis**: `redis://host:6379/0` (`rediss://` for TLS, `?prefix=name` to
+  share a server). Each row is a JSON object in a hash, unique fields have
+  their own hash, each write is one script that checks what it relies on.
+  A row is read alone by its id; other queries are run on the rows of the
+  table, as `memory://` does.
+- **MongoDB**: `mongodb://host/base`, in a `facile` built with
+  `--features mongodb` (without it, the URL stops the server with the
+  command to install it). A collection per model, filters, sorting,
+  `limit` and `offset` translated to MongoDB.
+- **The in-memory database kept in a file**: `memory://data/app.facile`
+  keeps the tables in memory, shared by the workers, and writes each
+  change to the file, read back at startup. A line cut short by a crash is
+  dropped; the file is written whole again by a rename, never half.
+  `memory://` alone is as before.
+- **Nuage DB**: `app("Blog") |> nuage("data")` keeps the database in the
+  folder `data/` of the project while you develop (Nuage DB's engine, inside
+  `facile`: nothing to install), and on a Nuage DB server in production when
+  `NUAGE_URL` and `NUAGE_TOKEN` are set, with the same code. `NUAGE_URL`
+  (a server's address, or a folder) wins over `DATABASE_URL`, which wins
+  over the folder; `NUAGE_BRANCH` runs the application on a branch of the
+  database, made if it is missing (previews). Models, added columns,
+  validation, `unique`, relations, aggregates, pages, transactions,
+  `resource` and `db.sql` work on it. The token is never part of an address
+  nor of a message. The engine is the default feature `nuage` (pure Rust,
+  no asynchronous runtime); a server is reached without it. A write is
+  never sent twice to a server: the client looks at its connection before
+  writing (a closed one is replaced, and nothing was sent); once bytes of a
+  request have left, only a request that reads (`GET`, a `SELECT`, a `GET`
+  of the key-value store) is sent again, once; a write that got no answer
+  returns an error that says the server may or may not have applied it.
+- **`facile nuage create [NAME]`** makes the application's database on a
+  Nuage DB server (`NUAGE_URL`, and `NUAGE_ADMIN_TOKEN` from your terminal)
+  and writes `NUAGE_URL` and `NUAGE_TOKEN` in `.env` (`--print` shows them);
+  `facile nuage list` lists the applications of the server.
+- **Conditions**: `where(q :price :between [10 20])`, real patterns with
+  `:like` and `:ilike` (`%`, `_`, `\%` for the character), `:is_null` and
+  `:not_null`, `where_not(q field operator value)` for the opposite of a
+  condition, and groups in `where_any`: a list of conditions that must all
+  hold, `[:not condition]`. On every database an empty field is neither
+  equal to a value nor different from it.
+- **`db.transaction` runs again on conflicts**: a deadlock or a
+  serialization failure (PostgreSQL 40001 and 40P01, MySQL 1213 and 1205),
+  a busy SQLite database, a Redis table changed by another client. Five
+  attempts in all, then an error; the function may therefore run more
+  than once.
+- **Versioned migrations**: `migrations(app [migration(1 "create_posts"
+  posts) migration(2 "index_titles" "CREATE INDEX posts_title ON posts
+  (title)")])`.
+  A step is SQL in a text, a model (its table is made or completed), a
+  function that uses `db`, a record with a step for each database
+  (`{sqlite: "..." postgres: "..." default: fn() = ...}`) or a list of
+  steps. Each migration runs once, in the order of its version, in a
+  transaction, when the server starts (before the tables of `models` are
+  made or completed) and with `facile db:migrate`; the
+  table `facile_migrations` remembers them on every database. One that
+  fails keeps nothing and stops the start. `migrations(app "migrations")`
+  reads one migration per file from a folder; each file has its own names
+  (two migrations may both define `fn up()`), and still sees the top-level
+  names of `app.ry`. `facile db:status` lists them, applied or pending.
+- **Seeds**: `seed(app function)`, run by `facile db:seed` only, never when
+  the server starts.
+- **A key-value store**: `kv.get(key)`, `kv.set(key value {ttl: 60})`
+  (`{if_absent: true}` for a lock, `{if_present: true}`, `{keep_ttl:
+  true}`), `kv.delete`, `kv.exists`, `kv.incr(key by {ttl: 60})` (a counter
+  and its window in one step), `kv.expire`, `kv.persist`, `kv.ttl`,
+  `kv.keys(prefix)`, `kv.clear()` and `kv.remember(key seconds function)`
+  (a cache in one call). Values are texts, numbers, lists, records. The
+  keys live in the application's store on a Nuage DB server, in Redis
+  itself with `redis://`, in the server's memory with `memory://`, and in a
+  table, `facile_kv`, with the other databases: the same calls answer the
+  same everywhere, counters and locks hold between workers. From Rust:
+  `facile::kv`.
+- The startup line of `facile serve` and `facile dev` ends with the
+  database the application runs on (`sqlite`, `nuage, local (data)`,
+  `nuage (https://...)`): never an address with a password or a token.
+
+### Sessions, accounts and the admin panel
+
+- **Sessions**: `req.session()` is a record kept for the visitor in a
+  signed cookie (or `{}`), `with_session(response {cart: [1 2]})` writes
+  it, `clear_session(response)` ends it. The cookie (`facile_session`)
+  holds the record as JSON, signed with HMAC-SHA256: `HttpOnly`,
+  `SameSite=Lax`, `Secure` in production, 30 days
+  (`settings(app {session_ttl: seconds})`), 3,800 bytes at most.
+- **The key** is `APP_KEY`, 32 bytes or more (or `settings(app {secret})`).
+  Without one a random key is drawn at startup, and a warning says so in
+  every mode; `facile dev` keeps it from one reload to the next. After a
+  change, the old keys are still accepted: `APP_KEY_PREVIOUS` (separated by
+  commas) or `{previous_secret: [...]}`. `facile new` asks Heroku for an
+  `APP_KEY` in `app.json`.
+- **Accounts**: `auth.accounts(app options)` adds `GET/POST /register`,
+  `/login` (then `?next=`, a path of the site only, or the home),
+  `POST /logout`, `GET/POST /forgot-password`, `/reset-password?token=`,
+  `GET /account` and `GET/POST /two-factor`, rendered with the built-in
+  theme, in English or French (`settings(app {lang})`), `noindex`, with a
+  Content-Security-Policy of their own, their fields checked with an error
+  under each. Options: `{prefix home name url secret previous_secret
+  registration two_factor admins session_ttl throttle mailer hasher}`;
+  `mailer` is a function that receives `{url user}` (without one the link
+  is printed in the terminal outside production).
+- **In handlers**: `req.user()` is `Some({id email name admin two_factor
+  created_at updated_at})` or `None`. `auth.login_required` sends visitors
+  to the login page and brings them back (`401` for the clients that do not
+  ask for a page), `auth.admin_required` answers `403` to the users who are
+  not administrators: for the whole application, a group (`mount`) or one
+  route (`on_get(app "/dashboard" dashboard [auth.login_required])`).
+- **The users** are rows of a table `users` created at startup through
+  the ORM, on the database of the application (in memory or in a memory
+  file, SQLite, PostgreSQL, MySQL and MariaDB, Redis, MongoDB, Nuage DB).
+  `auth.users` is its model, for queries, `resource` and relations: it does
+  not know the columns of the password hash, of the two-factor secret and
+  of the session version, so nothing made from it shows them.
+  `auth.create_user({email name password admin})` and
+  `auth.set_password(id password)` make and change accounts from code.
+- **What protects them**: Argon2id with OWASP's parameters, and an address
+  without an account that takes as long to refuse as a wrong password; 5
+  failures per account and address (logins, reset requests, two-factor
+  codes), then `429` with `Retry-After` for 15 minutes, counted by all the
+  workers, and all the instances, together; reset links signed,
+  valid one hour and once; a change of password that ends every login; TOTP
+  two-factor codes (RFC 6238) whose secret is encrypted in the database
+  with XChaCha20-Poly1305, with a key derived from `APP_KEY` and bound to
+  the user's row; forms of another site refused as `mw.csrf` does; a
+  forgotten-password page that answers the same whether the address has an
+  account or not. `{hasher: :fast_for_tests}` hashes without work for
+  tests, and is refused in production.
+- **`admin_panel(app {models: [tasks projects auth.users]})`** gives the
+  models an admin panel made from their fields: `GET /admin` (every model
+  with its number of rows), `GET /admin/<table>` (the rows, 25 per page,
+  with `?q=` searching every text field, `?sort=<field>&dir=desc`,
+  `?<bool field>=true` for the filters shown above the table, `?page=`),
+  `GET/POST /admin/<table>/new`, `/admin/<table>/:id` and
+  `/admin/<table>/:id/delete` (after a confirmation). Options: `{models
+  path title per_page allow}`; the tables of the models are created at
+  startup, as with `models`. The function is called `admin_panel` because
+  applications already call an application of theirs `admin`
+  (`mount(app "/admin" admin)`).
+- **Its forms** follow the kinds and the rules of the fields: a checkbox
+  for a boolean, number fields with `min` and `max`, a list for `one_of`, a
+  text area for a text without `max` (or with one above 255) and for JSON,
+  date fields, and for a `belongs_to` the list of the rows it may refer to
+  when their table is in the panel (their id to type otherwise). They are
+  checked by the rules `db.insert` and `db.update` apply, and come back
+  (`422`) with what was typed and each message under its field. The key and
+  the timestamps are shown, never changed; a field whose name contains
+  `password`, `secret` or `token` is never shown, searched, sorted,
+  filtered nor written.
+- **Who gets in**: with `auth.accounts`, the users whose `admin` is true
+  (visitors are sent to the login page, other users get `403`); without
+  accounts, only outside production and only the requests of this machine
+  that no proxy relayed (in production nobody, and the server says so when
+  it starts). `allow: fn(req)` decides otherwise.
+- **Its pages** are rendered on the server with the built-in theme, in
+  English or French (`settings(app {lang})`), `noindex`, with a
+  Content-Security-Policy of their own and no script, `no-store`, left out
+  of the API documentation; forms sent by another site are refused as
+  `mw.csrf` does.
+- **`auth.users` in `models`** lists the users and lets an administrator
+  make someone an administrator, without ever showing a hash or a secret:
+  addresses are kept in lowercase, and the two-factor codes can only be
+  turned off there.
+
+### Pages
+
+- **A built-in theme**: `page({theme: true})` (or `:light`, `:dark`, or
+  `settings(app {theme: true})` for every page), light and dark, with the
+  classes `.hero .card .grid .row .stack .center .muted .button .ghost` and
+  the variables `--accent --bg --fg --muted --line --card --radius --font`,
+  served as a stylesheet whose name changes with its content. Off by
+  default: existing pages do not change.
+- **Faster page changes**: `page({transitions: true prefetch: :hover})`
+  animates the changes of page (View Transitions) and loads the next pages
+  before the click (`prefetch` and `prerender`: `:hover`, `:press`,
+  `:visible`; speculation rules, with a script for the browsers without
+  them). Also `noindex: true` and `nofollow: true`.
+- **An installable application**: `pwa(app {name: "My tasks" theme_color:
+  "#6d4aff"})` serves a web app manifest (`/manifest.webmanifest`) and a
+  service worker (`/sw.js`: pages from the network first, then from the
+  cache; static files from the cache, refreshed behind; REST APIs always
+  from the network), and every `page` links them and registers the worker.
+  `start_url: "/:lang/"` gives each language its manifest. The worker keeps
+  no copy of the pages of the admin panel nor of the accounts (`/login`,
+  `/register`, `/account`, the reset link, the two-factor pages, under
+  their `prefix`): they always go to the network, by their exact paths. It
+  keeps the 3D module for offline use when a component draws a scene.
+
+### Islands
 
 - **Shared data**: `query(key url to_message options)` is an effect that
   gives an island data kept in the page under a key. Every island that asks
@@ -136,14 +477,48 @@ Islands share their data, and draw in 3D, as Paquets' do with Active.
   A mistake in a description is an error of the page that names the field.
   The scene, the renderer and the physics are those of
   [Active](https://github.com/maxlestage/Active), in a WebAssembly module of
-  its own (`crates/facile-scene`, about 0.7 MB compressed) that only the
-  pages with a scene load, under the Content-Security-Policy of
-  `mw.shield()` as it is; `pwa` keeps it for offline use when a component
-  draws a scene. The home page of the site has one.
+  its own (`crates/facile-scene`, a workspace apart: building or installing
+  `facile` needs neither it nor its dependencies; about 0.7 MB compressed)
+  that only the pages with a scene load, under the Content-Security-Policy
+  of `mw.shield()` as it is. The home page of the site has one.
 
-The command line, to do what Paquets' does: generators, tests written in
-Rythme, a doctor.
+### Operations
 
+- **Health check**: `health(app)` adds `GET /health`, which answers `200`
+  with `{"status": "ok", "database": {"kind": "postgres", "ok": true},
+  "uptime_seconds": 42, "facile": "..."}`, and `503` when the database does
+  not answer. `kind` is `memory`, `sqlite`, `postgres`, `mysql`, `redis`,
+  `mongodb` or `nuage`, and each database is asked in its own way
+  (`SELECT 1`, `PING`, `ping`).
+- **Metrics**: `metrics(app)` counts every request by status class, with a
+  duration histogram, the requests in flight and the uptime, and serves
+  them at `GET /metrics` in Prometheus' text format (`facile_requests_total`,
+  `facile_request_duration_seconds`, `facile_requests_in_flight`,
+  `facile_uptime_seconds`), to this machine only, or to
+  `Authorization: Bearer $METRICS_TOKEN` when the variable is set. Each
+  worker counts in its own counters; nothing is counted without `metrics`.
+- **API documentation**: `api_docs(app "Tasks API")` serves an OpenAPI 3.1
+  document at `/openapi.json`, built from the routes when the application
+  starts (the routes of each `resource` with a JSON Schema of its model,
+  from the types and the rules of its fields), and Swagger UI at `/docs`,
+  with a Content-Security-Policy of its own. Options: `{path docs version
+  description}`. `describe(app :get "/stats" {summary: "Statistics" tags:
+  ["stats"]})` describes a hand-written route (also `description`, `query`,
+  `body`, `returns`, `responses`, `deprecated`, `hidden`).
+
+### The command line
+
+- **`facile new`**: the new application keeps its data with Nuage DB in
+  the folder `data/` (`nuage("data")`; `NUAGE_URL` and `NUAGE_TOKEN`, or
+  `DATABASE_URL`, in production), has a model in `models/`, a health check,
+  the built-in theme, a test file, `.env.example`, `.dockerignore`, `/data`
+  in `.gitignore`, and a CI that runs `facile check` and `facile test`. It
+  is written in English all through (`models/task.ry`,
+  `client/counter.ry`, `fn home`, tests named in English), and `facile
+  check` has nothing to say about it. `facile new` makes its Git
+  repository (`git init`, on `main`) when `git` is installed and the folder
+  is not inside a repository already. `facile new NAME --minimal` writes
+  one page and its test, nothing in the browser.
 - **`facile test`** runs the tests written in Rythme (`test "name" ... end`,
   `assert`, `assert_eq`: Rythme's own tests and runner) against the
   application, without a port. Each test starts on an empty database in
@@ -177,19 +552,14 @@ Rythme, a doctor.
   `make:auth` turns accounts on; `make:admin Post Comment` puts models in
   the admin panel. They never overwrite a file, write Rythme formatted as
   `rythme fmt` formats it, load the application afterwards, and print the
-  lines to add when `app.ry` could not take them.
-- **`facile new`**: the new application keeps its data with Nuage DB in
-  the folder `data/` (`nuage("data")`; `NUAGE_URL` and `NUAGE_TOKEN`, or
-  `DATABASE_URL`, in production), has a model in `models/`, a health check,
-  the built-in theme, a test file, `.env.example`, `.dockerignore`, `/data`
-  in `.gitignore`, and a CI that runs `facile check` and `facile test`.
-  `facile new NAME --minimal` writes one page and its test, nothing in the
-  browser.
+  lines to add when `app.ry` could not take them. A generator finishes its
+  work even when nobody reads what it prints.
 - **`facile doctor`** checks what a project needs, one line per check: the
   application loads, the database answers, the migrations that have not
-  run, `APP_KEY` (required with `FACILE_ENV=production`), the WebAssembly
-  runtime when there are islands, the tests, `.env` out of Git, the port.
-  A problem ends it with a status other than 0.
+  run, `APP_KEY` (required with `FACILE_ENV=production`), the folders of
+  static files, the WebAssembly runtime when there are islands, the tests,
+  `.env` out of Git, the certificate of HTTPS, the port. A problem ends it
+  with a status other than 0.
 - **`facile routes`** shows what each route does: the `summary` of
   `describe`, the action of a `resource`, the pages of the accounts and of
   the admin panel, the routes Facile adds.
@@ -197,359 +567,18 @@ Rythme, a doctor.
   or a Markdown file changes, and **the pages opened in a browser reload by
   themselves** (a small script of the site itself, linked under `facile
   dev` only, allowed by the shield's policy as it is).
+- **`facile db:migrate`, `db:status`, `db:seed`** and **`facile nuage
+  create`, `nuage list`**: see Databases.
 - There is no `facile build`: an application is not compiled, `facile
   serve` runs it from its source files; `facile build` says so, and names
   `facile check`, `facile test` and `facile doctor`.
 - From Rust: `facile::testing::run` runs the tests of an application,
   `Runtime::of_value` makes a runtime of an application value.
-- New pages of documentation: Generators and Testing (English and French).
 
-WebSocket, in the engine and in Rythme, to do what Paquets does:
+### In step with Rythme
 
-- **`on_ws(app "/chat/:name" chat)`** declares a WebSocket route. Its
-  handler is a function of one event, `{type id req rooms text binary data
-  code reason json}` where `type` is `:open`, `:message` or `:close`, and it
-  returns the list of what to do: `ws.send(message)` (a text as it is, any
-  other value as JSON), `ws.send_json`, `ws.send_binary(bytes)`,
-  `ws.join(room)`, `ws.leave(room)`, `ws.broadcast(room message)`
-  (`{except: event.id}` for all the others, `{binary: true}`) and
-  `ws.close(code reason)`. `event.json()` reads a message as JSON, and
-  `event.req` is the request of the handshake at every event: parameters,
-  headers, cookies, `event.req.session()`, `event.req.user()`. An echo
-  server is three lines, a chat room six.
-- **Rooms shared by the workers**: a socket lives on the worker that
-  accepted it, a broadcast reaches the sockets of every worker, and all the
-  sockets of a room get its messages in the same order.
-  `ws.publish(room message)` sends from any handler (an ordinary route after
-  a `POST`, `on_start`) and returns how many sockets are in the room;
-  `ws.count(room)` counts them. What publishes or counts is never kept by
-  the cache of pure responses.
-- **The protocol in the engine** (RFC 6455, no new dependency): the
-  handshake, messages in several frames, pings answered, closes with their
-  codes (`1002`, `1007`, `1009`, `1011`...), and a clean close (`1001`) of
-  every socket when the server stops. A plain request on a WebSocket route
-  gets `426`; `facile routes` shows these routes as `WS`. An application
-  without `on_ws` answers its requests exactly as before.
-- **Safe by default**: the handshake goes through the shield (firewall,
-  robots, rate limit, bans) and the middlewares, those of a group (`mount`)
-  and those of the route (`{middlewares: [auth.login_required]}`); only the
-  pages of the application's own address may open a socket (`{origins:
-  ["https://shop.example.com" :same]}`, `{origins: :any}`). Limits, as
-  options of `on_ws`: `max_message` (1 MiB), `idle` (a socket silent for 90
-  seconds is closed), `ping` (a silent socket is pinged every 30 seconds:
-  Heroku's router keeps it open), `max_connections` (10,000), `protocols`.
-  A client that does not read is not read, and is closed once 4 MiB of a
-  room's messages wait for it.
-- **Islands live on a socket**: the effects `ws_open(url to_message)`,
-  `ws_send(message)` and `ws_close()`. Events arrive in `update` as
-  `{type text code reason}`; a connection that drops is opened again,
-  waiting longer each time (1 s, 2 s, 4 s... up to 30 s). The policy of the
-  shield (`connect-src 'self'`) lets a page open sockets to its own site;
-  `with_csp(page "connect-src wss://other.example.com")` allows another.
-- A new page of the documentation, WebSocket (English and French, in the
-  menu of the site), and a browser test, `tests/browser/chat.cjs`: two
-  pages chatting in Chromium.
-
-An admin panel, to do what Paquets does:
-
-- **`admin_panel(app {models: [tasks projects auth.users]})`** gives the
-  models an admin panel made from their fields: `GET /admin` (every model
-  with its number of rows), `GET /admin/<table>` (the rows, 25 per page,
-  with `?q=` searching every text field, `?sort=<field>&dir=desc`,
-  `?<bool field>=true` for the filters shown above the table, `?page=`),
-  `GET/POST /admin/<table>/new`, `/admin/<table>/:id` and
-  `/admin/<table>/:id/delete` (after a confirmation). Options: `{models
-  path title per_page allow}`; the tables of the models are created at
-  startup, as with `models`. The function is called `admin_panel` because
-  applications already call an application of theirs `admin`
-  (`mount(app "/admin" admin)`).
-- **Forms** follow the kinds and the rules of the fields: a checkbox for a
-  boolean, number fields with `min` and `max`, a list for `one_of`, a text
-  area for a text without `max` (or with one above 255) and for JSON, date
-  fields, and for a `belongs_to` the list of the rows it may refer to when
-  their table is in the panel (their id to type otherwise). They are
-  checked by the rules `db.insert` and `db.update` apply, and come back
-  (`422`) with what was typed and each message under its field. The key and
-  the timestamps are shown, never changed; a field whose name contains
-  `password`, `secret` or `token` is never shown, searched, sorted,
-  filtered nor written.
-- **Who gets in**: with `auth.accounts`, the users whose `admin` is true
-  (visitors are sent to the login page, other users get `403`); without
-  accounts, only outside production and only the requests of this machine
-  that no proxy relayed (in production nobody, and the server says so when
-  it starts). `allow: fn(req)` decides otherwise.
-- **The pages** are rendered on the server with the built-in theme, in
-  English or French (`settings(app {lang})`), `noindex`, with a
-  Content-Security-Policy of their own and no script, `no-store`, never
-  kept by the cache of pure responses, left out of the API documentation;
-  forms sent by another site are refused as `mw.csrf` does; the service
-  worker of `pwa` keeps no copy of them.
-- **`auth.users` in `models`** lists the users and lets an administrator
-  make someone an administrator, without ever showing a hash or a secret:
-  addresses are kept in lowercase, and the two-factor codes can only be
-  turned off there.
-- **The same list from every database**, which the panel needs and every
-  query gets. **Changed** on PostgreSQL and Nuage DB: `order_by` puts the
-  rows whose field is empty first (they came last), and PostgreSQL sorts
-  texts byte by byte (`COLLATE "C"`: they followed the collation of the
-  database), as SQLite, MySQL, Redis and the database in memory already
-  did. **Changed** on SQLite: `:contains`, `:starts_with`, `:ends_with`,
-  `:ilike` and `search` ignore the case of accented letters too (`É` finds
-  `é`), as the other databases do.
-- A new page of documentation, Admin panel (English and French).
-
-Nuage DB, a key-value store, versioned migrations and seeds, to do what
-Paquets does:
-
-- **Nuage DB**: `app("Blog") |> nuage("data")` keeps the database in the
-  folder `data/` of the project while you develop (Nuage DB's engine, inside
-  `facile`: nothing to install), and on a Nuage DB server in production when
-  `NUAGE_URL` and `NUAGE_TOKEN` are set, with the same code. `NUAGE_URL`
-  (a server's address, or a folder) wins over `DATABASE_URL`, which wins
-  over the folder; `NUAGE_BRANCH` runs the application on a branch of the
-  database, made if it is missing (previews). Models, added columns,
-  validation, `unique`, relations, aggregates, pages, transactions,
-  `resource` and `db.sql` work on it; `health` answers `"kind": "nuage"`.
-  The token is never part of an address nor of a message. The engine is the
-  default feature `nuage` (pure Rust, no asynchronous runtime); a server is
-  reached without it.
-- **`facile nuage create [NAME]`** makes the application's database on a
-  Nuage DB server (`NUAGE_URL`, and `NUAGE_ADMIN_TOKEN` from your terminal)
-  and writes `NUAGE_URL` and `NUAGE_TOKEN` in `.env` (`--print` shows them);
-  `facile nuage list` lists the applications of the server.
-- **A key-value store**: `kv.get(key)`, `kv.set(key value {ttl: 60})`
-  (`{if_absent: true}` for a lock, `{if_present: true}`, `{keep_ttl:
-  true}`), `kv.delete`, `kv.exists`, `kv.incr(key by {ttl: 60})` (a counter
-  and its window in one step), `kv.expire`, `kv.persist`, `kv.ttl`,
-  `kv.keys(prefix)`, `kv.clear()` and `kv.remember(key seconds function)`
-  (a cache in one call). Values are texts, numbers, lists, records. The
-  keys live in the application's store on a Nuage DB server, in Redis
-  itself with `redis://`, in the server's memory with `memory://`, and in a
-  table, `facile_kv`, with the other databases: the same calls answer the
-  same everywhere, counters and locks hold between workers. What reads the
-  store is never kept by the cache of pure responses. From Rust:
-  `facile::kv`.
-- **Versioned migrations**: `migrations(app [migration(1 "create_posts"
-  posts) migration(2 "index_titles" "CREATE INDEX posts_title ON posts
-  (title)")])`.
-  A step is SQL in a text, a model (its table is made or completed), a
-  function that uses `db`, a record with a step for each database
-  (`{sqlite: "..." postgres: "..." default: fn() = ...}`) or a list of
-  steps. Each migration runs once, in the order of its version, in a
-  transaction, when the server starts (before the tables of `models` are
-  made or completed) and with `facile db:migrate`; the
-  table `facile_migrations` remembers them on every database. One that
-  fails keeps nothing and stops the start. `migrations(app "migrations")`
-  reads one migration per file from a folder. `facile db:status` lists
-  them, applied or pending.
-- **Seeds**: `seed(app function)`, run by `facile db:seed` only, never when
-  the server starts.
-- The startup line of `facile serve` and `facile dev` ends with the
-  database the application runs on (`sqlite`, `nuage, local (data)`,
-  `nuage (https://...)`): never an address with a password or a token.
-
-More databases, and more to ask of them, to do what Paquets does:
-
-- **MySQL and MariaDB**: `DATABASE_URL=mysql://user:password@host/base` (or
-  `mariadb://`), with `?sslmode=require` for TLS. Models, added columns,
-  validation, `unique`, relations, aggregates, pages, transactions with
-  savepoints, `db.sql` and `resource` work as on PostgreSQL. Tables are
-  made in `utf8mb4_bin`; a `:text` field that is `unique` or `index` is a
-  `VARCHAR` of its `max` (255 without one).
-- **Redis**: `redis://host:6379/0` (`rediss://` for TLS, `?prefix=name` to
-  share a server). Each row is a JSON object in a hash, unique fields have
-  their own hash, each write is one script that checks what it relies on.
-  A row is read alone by its id; other queries are run on the rows of the
-  table, as `memory://` does.
-- **MongoDB**: `mongodb://host/base`, in a `facile` built with
-  `--features mongodb` (without it, the URL stops the server with the
-  command to install it). A collection per model, filters, sorting,
-  `limit` and `offset` translated to MongoDB.
-- **The in-memory database kept in a file**: `memory://data/app.facile`
-  keeps the tables in memory, shared by the workers, and writes each
-  change to the file, read back at startup. A line cut short by a crash is
-  dropped; the file is written whole again by a rename, never half.
-  `memory://` alone is as before.
-- **Conditions**: `where(q :price :between [10 20])`, real patterns with
-  `:like` and `:ilike` (`%`, `_`, `\%` for the character), `:is_null` and
-  `:not_null`, `where_not(q field operator value)` for the opposite of a
-  condition, and groups in `where_any`: a list of conditions that must all
-  hold, `[:not condition]`. On every database an empty field is neither
-  equal to a value nor different from it. **Changed**: `:like` used to be
-  another name of `:contains`; it now takes a pattern (`:like "%milk%"`).
-- **`db.transaction` runs again on conflicts**: a deadlock or a
-  serialization failure (PostgreSQL 40001 and 40P01, MySQL 1213 and 1205),
-  a busy SQLite database, a Redis table changed by another client. Five
-  attempts in all, then an error; the function may therefore run more
-  than once.
-- **`health`** names the new databases (`"kind": "mysql"`, `"redis"`,
-  `"mongodb"`) and asks each one in its own way (`SELECT 1`, `PING`,
-  `ping`). A MySQL connection the server closed is opened again at the
-  next request.
-- Errors of PostgreSQL now carry what the server said (`db error: ERROR:
-  deadlock detected`), and `db.find` in memory no longer reads every row.
-
-Routes, requests, settings and security, to do what Paquets does:
-
-- **Every method has its shortcut**: `on_head`, `on_options` and `on_any`
-  next to `on_get`... An `OPTIONS` request on a known path without a route
-  of its own is answered `204` with `Allow`. A route that answers `HEAD`
-  itself no longer takes, nor leaves, the kept response of the `GET` route.
-- **Middlewares for one route**: a last argument on `route` and on every
-  `on_*`, a list of functions `fn(req next)` and of middlewares of `mw`:
-  `on_get(app "/stats" stats [only_admins])`,
-  `on_post(app "/api/orders" create [mw.bearer(token) mw.rate_limit(30)])`.
-  Those of `mw` run before the cache, for the route found for the request.
-  `mount` does the same for a group, and its middlewares now guard the
-  prefix and what is below it (`/admin`, `/admin/...`), no longer every path
-  that starts with the same letters (`/administrators`).
-- **Settings**: `settings(app {port: 8080})` (after `--port` and `PORT`),
-  `{quiet: true}` (no startup line, no request log), `{client_ip: ...}`.
-  The settings Facile reads are checked when they are written. A **`.env`
-  file** next to `app.ry` is read by `dev`, `serve`, `check` and `routes`
-  (`KEY=value`, comments, `export`, quotes); the environment wins over it,
-  and `facile dev` reloads when it changes.
-- **The client's address**, changed for safety: `req.ip()` and the rate
-  limits used to read the first address of `X-Forwarded-For`, which any
-  client can write. They now use the address of the connection, unless the
-  application names its proxy: `settings(app {client_ip: :forwarded})` or
-  `:heroku` (the last address of `X-Forwarded-For`, the one the proxy
-  added), `:cloudflare`, `:fly`, or a header's name (`"x-real-ip"`). On
-  Heroku (`DYNO` is set) the router's address is read without any setting.
-  **Behind another proxy, set `client_ip`**, or every visitor has the
-  proxy's address.
-- **`mw.idempotency(options)`**: a `POST` or `PATCH` carrying an
-  `Idempotency-Key` header runs once; sent again it gets the first answer,
-  marked `Idempotent-Replayed: true`, for 24 hours (`{ttl: seconds}`). The
-  same key with another request: `422`; while the first one runs: `409`.
-  Kept in memory within bounds, shared by the workers.
-- **`mw.shield(options)`**: `{preset: :strict}` (HTTPS, automatic bans,
-  150 requests a minute, bodies of 1 MiB that are JSON or forms, the
-  firewall on the headers too, stricter headers, `SameSite=Strict` cookies)
-  and `{preset: :api}` (no CSRF, JSON only, a policy that allows nothing,
-  `no-store`); `{without: [:block_bots]}`, `{rate_limit: 600}`,
-  `{body_limit: 1000000}`, `{csp: "..."}`, and `{log: true}` for a line per
-  refused request (protection, request, status, client address).
-  `mw.shield()` without options is unchanged.
-- **Rate limits are counted by all the workers together**: each worker
-  used to count its own window, so the real limit was the one written times
-  the number of workers.
-- **`resource`** sends the number of rows in `X-Total-Count` on its lists,
-  and answers `409` (it was `422`) when a `unique` value is already taken:
-  `db.insert` and `db.update` give `Err({status: 409 ...})` for it.
-- **Responses**: `send_file(path {download: "invoice.pdf"})` asks the
-  browser to save the file under a name; the documentation lists every
-  kind of response, the five redirections, and how a cookie is deleted.
-- Mounted security headers (`mw.security_headers` in a group or on a route)
-  are now the whole set, like those of the application.
-
-Operations and pages, to do what Paquets does:
-
-- **Health check**: `health(app)` adds `GET /health`, which answers `200`
-  with `{"status": "ok", "database": {"kind": "postgres", "ok": true},
-  "uptime_seconds": 42, "facile": "..."}`, and `503` when the database does
-  not answer. Never kept by the cache.
-- **Metrics**: `metrics(app)` counts every request by status class, with a
-  duration histogram, the requests in flight and the uptime, and serves
-  them at `GET /metrics` in Prometheus' text format (`facile_requests_total`,
-  `facile_request_duration_seconds`, `facile_requests_in_flight`,
-  `facile_uptime_seconds`), to this machine only, or to
-  `Authorization: Bearer $METRICS_TOKEN` when the variable is set. Each
-  worker counts in its own counters; nothing is counted without `metrics`.
-- **API documentation**: `api_docs(app "Tasks API")` serves an OpenAPI 3.1
-  document at `/openapi.json`, built from the routes when the application
-  starts (the routes of each `resource` with a JSON Schema of its model,
-  from the types and the rules of its fields), and Swagger UI at `/docs`,
-  with a Content-Security-Policy of its own. Options: `{path docs version
-  description}`. `describe(app :get "/stats" {summary: "Statistics" tags:
-  ["stats"]})` describes a hand-written route (also `description`, `query`,
-  `body`, `returns`, `responses`, `deprecated`, `hidden`).
-- **An installable application**: `pwa(app {name: "My tasks" theme_color:
-  "#6d4aff"})` serves a web app manifest (`/manifest.webmanifest`) and a
-  service worker (`/sw.js`: pages from the network first, then from the
-  cache; static files from the cache, refreshed behind; REST APIs always
-  from the network), and every `page` links them and registers the worker.
-  `start_url: "/:lang/"` gives each language its manifest.
-- **A built-in theme**: `page({theme: true})` (or `:light`, `:dark`, or
-  `settings(app {theme: true})` for every page), light and dark, with the
-  classes `.hero .card .grid .row .stack .center .muted .button .ghost` and
-  the variables `--accent --bg --fg --muted --line --card --radius --font`,
-  served as a stylesheet whose name changes with its content. Off by
-  default: existing pages do not change.
-- **Faster page changes**: `page({transitions: true prefetch: :hover})`
-  animates the changes of page (View Transitions) and loads the next pages
-  before the click (`prefetch` and `prerender`: `:hover`, `:press`,
-  `:visible`; speculation rules, with a script for the browsers without
-  them). Also `noindex: true` and `nofollow: true`.
-- **The Content-Security-Policy of a page**: a page that writes code itself
-  (the speculation rules, the registration of the service worker, a
-  `<script>` in `head: [...]`) is sent with a policy that allows exactly
-  that code, by its SHA-256 hash, for that response only; the other
-  responses keep the policy written once. A response that carries its own
-  `Content-Security-Policy` keeps it in place of the middlewares' (both
-  were sent before), and `with_csp(res "font-src https://fonts.example.com")`
-  adds sources for one response.
-- A new page of documentation, Operations (English and French), and new
-  sections in Views and SEO, Security and Deploying.
-
-Sessions and accounts, to do what Paquets does:
-
-- **Sessions**: `req.session()` is a record kept for the visitor in a
-  signed cookie (or `{}`), `with_session(response {cart: [1 2]})` writes
-  it, `clear_session(response)` ends it. The cookie (`facile_session`)
-  holds the record as JSON, signed with HMAC-SHA256: `HttpOnly`,
-  `SameSite=Lax`, `Secure` in production, 30 days
-  (`settings(app {session_ttl: seconds})`), 3,800 bytes at most. A response
-  that reads or writes the session is never kept by the cache.
-- **The key** is `APP_KEY`, 32 bytes or more (or `settings(app {secret})`).
-  Without one a random key is drawn at startup, and a warning says so in
-  every mode; `facile dev` keeps it from one reload to the next. After a
-  change, the old keys are still accepted: `APP_KEY_PREVIOUS` (separated by
-  commas) or `{previous_secret: [...]}`. `facile new` asks Heroku for an
-  `APP_KEY` in `app.json`.
-- **Accounts**: `auth.accounts(app options)` adds `GET/POST /register`,
-  `/login` (then `?next=`, a path of the site only, or the home),
-  `POST /logout`, `GET/POST /forgot-password`, `/reset-password?token=`,
-  `GET /account` and `GET/POST /two-factor`, rendered with the built-in
-  theme, in English or French (`settings(app {lang})`), `noindex`, with a
-  Content-Security-Policy of their own, their fields checked with an error
-  under each. Options: `{prefix home name url secret previous_secret
-  registration two_factor admins session_ttl throttle mailer hasher}`;
-  `mailer` is a function that receives `{url user}` (without one the link
-  is printed in the terminal outside production).
-- **In handlers**: `req.user()` is `Some({id email name admin two_factor
-  created_at updated_at})` or `None`. `auth.login_required` sends visitors
-  to the login page and brings them back (`401` for the clients that do not
-  ask for a page), `auth.admin_required` answers `403` to the users who are
-  not administrators: for the whole application, a group (`mount`) or one
-  route (`on_get(app "/dashboard" dashboard [auth.login_required])`).
-- **The users** are rows of a table `users` created at startup through
-  the ORM, on the database of the application (in memory or in a memory
-  file, SQLite, PostgreSQL, MySQL and MariaDB, Redis). `auth.users` is its
-  model, for queries, `resource` and
-  relations: it does not know the columns of the password hash, of the
-  two-factor secret and of the session version, so nothing made from it
-  shows them. `auth.create_user({email name password admin})` and
-  `auth.set_password(id password)` make and change accounts from code.
-- **What protects them**: Argon2id with OWASP's parameters, and an address
-  without an account that takes as long to refuse as a wrong password; 5
-  failures per account and address (logins, reset requests, two-factor
-  codes), then `429` with `Retry-After` for 15 minutes, counted by all the
-  workers together; reset links signed, valid one hour and once; a change
-  of password that ends every login; TOTP two-factor codes (RFC 6238) whose
-  secret is encrypted in the database with XChaCha20-Poly1305, with a key
-  derived from `APP_KEY` and bound to the user's row; forms of another site
-  refused as `mw.csrf` does; a forgotten-password page that answers the
-  same whether the address has an account or not. `{hasher:
-  :fast_for_tests}` hashes without work for tests, and is refused in
-  production.
-- `auth` is now a name of Facile, like `mw` and `db`: an application that
-  defined its own `auth` at the top of a file must rename it.
-- A new page of documentation, Authentication (English and French), and a
-  section in Security.
-
-In step with Rythme, which takes the simplicity of REBOL (`read` for a file
-or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
+Rythme takes the simplicity of REBOL (`read` for a file or a web address,
+`write`, and REBOL's names: `probe`, `ask`, `exists?`...):
 
 - `read` is watched like `read_file`: a response that reads a file or a web
   address is never kept by the cache of pure responses, and a relative path
@@ -557,14 +586,12 @@ or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
   (`read("https://...")`) is left as it is. The REBOL names of the watched
   functions (`write`, `exists?`, `info?`, `delete`, `make_dir`, `probe`,
   `ask`, `wait`) are wrapped with them, like their Ruby names.
-- The site reads its pages with `read`, and the documentation (CLI,
-  requests, views; English and French) shows it.
 - Without commas, as Rythme now writes it (`[1 2 3]`, `f(a b)`,
   `{name: "Ada" age: 36}`): the site, the example, the benchmark, the
   templates of `facile new`, the applications of the tests and every
-  sample of the documentation and of the READMEs are formatted by the new
-  `rythme fmt`; the browser side (`facile.wasm`) is built again with that
-  Rythme, and the islands run the same in Chromium.
+  sample of the documentation and of the READMEs; the browser side
+  (`facile.wasm`) is built with that Rythme, and the islands run the same
+  in Chromium.
 - Signatures are shown as code is written: `route(app method path handler)`
   in `facile reference`, the documentation and the errors, like Rythme's;
   the calls given as examples in the sentences of the documentation and of
@@ -574,6 +601,24 @@ or a web address, `write`, and REBOL's names: `probe`, `ask`, `exists?`...):
   accepted it). The site, the example, the template of `facile new` and the
   documentation are written this way; the pages are the same.
 - Facile depends on the Rythme of `master` that brings them.
+
+### Documentation and the site
+
+- New pages, in English and French, in the menu of the site: Nuage DB, 3D
+  in an island, WebSocket, Authentication, Admin panel, Operations,
+  Generators, Testing. New sections in Views and SEO, Security, Routes,
+  The facile command (serving, HTTPS, what `facile doctor` checks) and
+  Deploying (HTTPS without a proxy: certificates, Let's Encrypt, renewals,
+  HTTP/2 and its limits, HTTP/3, a `Dockerfile` with `--features http3`).
+- The READMEs present what Facile does once, by theme, with samples that
+  `facile check` accepts; the home page of the site presents the same
+  capabilities. The site reads its pages with `read`, and the documentation
+  (CLI, requests, views) shows it.
+- The reference in English gives its examples in English.
+- The continuous integration also runs the ORM, the store, the accounts
+  and the admin panel on MongoDB and on a Nuage DB server, HTTP/3, the 3D
+  workspace, and the tests of a new application and of what the generators
+  write.
 
 ## 0.1.4 — unreleased
 
