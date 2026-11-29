@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+### Security and middlewares
+
+The shield and the middlewares now do what Paquets' shield does.
+
+- **The middlewares of the application see every request.** A middleware
+  written in Rythme and added with `middleware(app m)` now also runs for the
+  static files of `assets` and for the paths without a route (`404`, `405`):
+  a gate of your own guards the files too. For a file, `next(req)` gives its
+  status and headers; returned as it is, the file is sent. The middlewares of
+  a group (`mount`) see what is below its prefix. An application without such
+  a middleware serves its files exactly as before.
+- **`mw.shield` options**: `{csrf: {trusted_origins: ["https://app.example.com"]
+  exempt: ["/auth/callback"]}}` (a front end on another origin allowed to
+  write, paths that are not checked; `mw.csrf` takes the same record),
+  `{error_format: :problem}` (refusals as `application/problem+json` with a
+  `code` and the `request_id`; also `:text` and `:empty`; `{"error": ...}`
+  stays the default), `{on_event: fn(event)}` (called with each refusal:
+  `{guard code status enforced ip method path request_id}`), `{monitor: true}`
+  or `{monitor: [:waf]}` (count and report, refuse nothing), and
+  `{rate_limit: {per_second: 20 burst: 100}}` beside the number per minute
+  (`mw.rate_limit` takes the same record).
+- **New middlewares**: `mw.ip_filter({allow: [...] deny: [...]})` (addresses
+  and CIDR networks, `:private`), `mw.host_filter(["example.com"
+  "*.example.com"])`, `mw.api_key(keys {header query})` (constant time),
+  `mw.maintenance()` (`503` with `Retry-After` while `MAINTENANCE` is set,
+  but for the addresses and paths you name), `mw.etag()` (`ETag` and `304`
+  for the responses of the handlers), `mw.signature(secret {provider:
+  :github})` (HMAC-SHA256 of the body of a webhook, in constant time, with a
+  timestamp tolerance; `:stripe`, `:slack`, `:shopify`, or your own header),
+  and `hmac_sha256(secret text)` to sign what you send.
+- **`mw.idempotency({store: :kv})`** keeps the answers in the key-value
+  store of the application: the servers that share its database share them.
+- **`send_file(req.params.path {root: "uploads"})`** keeps a path that comes
+  from the request inside a folder (`404` for `..` and hidden files).
+- **Static HTML files** of a served folder get a Content-Security-Policy
+  that allows the scripts they write themselves, by hash.
+- `metrics(app)` counts what the middlewares refuse:
+  `facile_refusals_total{guard="waf",mode="refused"}`.
+
+### Changed
+
+- **Hidden files of a served folder are no longer served**: a file or a
+  folder whose name starts with a dot (`/static/.env`, `/static/.git/config`)
+  answers `404`. `.well-known/`, right in the folder, is still served.
+- **A middleware written in Rythme and added to the whole application (or to
+  a group) now runs for static files, `404` and `405`** too. One that refuses
+  visitors (`middleware(app auth.login_required)`) now refuses them the files
+  of `assets` as well; Facile's own files (`/_facile/...`) stay open. Give
+  the middleware to the routes it is for, or let the files through by their
+  path, if they must stay public.
+- **The firewall reads the headers in every preset** (and in `mw.waf()`): an
+  attack in a `User-Agent` or a `Referer` (`${jndi:...}`) is refused with
+  `403` by the default shield and by `{preset: :api}`, as the strict one
+  already did. `Authorization`, `Cookie` and `X-Api-Key` are not read.
+  `mw.waf({headers: false})` reads the path and the query only.
+- **`Permissions-Policy` no longer names `interest-cohort`**, which Chrome
+  no longer knows and reported on every page:
+  `camera=(), microphone=(), geolocation=()`.
+- **A file sent through a middleware written in Rythme keeps its bytes**:
+  `send_file` of an image behind `fn(req next)` used to arrive changed
+  (its content was read as text).
+- The message of an unknown option of `mw.shield`, and of a wrong argument of
+  `mw.rate_limit`, name the new options.
+
+### The database
+
 The database: what the models and the queries of an application can now say.
 
 - **Changed: a `belongs_to` is a foreign key that is kept true**, the same
