@@ -7,7 +7,9 @@ const { chromium } = require("playwright");
   const errors = [];
   const shot = async (name, width, height, path, steps) => {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
-    page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push(`${name}: ${m.text().slice(0, 300)}`); });
+    // The page of a lost address is itself a 404: Chromium says so, which is expected there only.
+    const expected = (m) => name === "404" && m.text().includes("status of 404");
+    page.on("console", (m) => { if ((m.type() === "error" || m.type() === "warning") && !expected(m)) errors.push(`${name}: ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
     await page.goto(base + path, { waitUntil: "networkidle" });
     await page.waitForTimeout(800);
