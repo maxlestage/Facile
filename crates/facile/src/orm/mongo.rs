@@ -236,10 +236,16 @@ fn stored(c: &Cell, kind: Option<Kind>) -> Json {
 
 /// The document of a new row: its id, and its fields that are not empty.
 pub fn document(m: &Model, id: i64, cols: &[String], cells: &[Cell]) -> Json {
+    keyed_document(m, json!(id), cols, cells)
+}
+
+/// The document of a new row whose id is given: a number MongoDB's counter
+/// made, or the text (or UUID) of a model that has such ids.
+pub fn keyed_document(m: &Model, id: Json, cols: &[String], cells: &[Cell]) -> Json {
     let mut o = Map::new();
-    o.insert("_id".into(), json!(id));
+    o.insert("_id".into(), id);
     for (c, v) in cols.iter().zip(cells) {
-        if !matches!(v, Cell::Null) {
+        if c != "id" && !matches!(v, Cell::Null) {
             o.insert(c.clone(), stored(v, m.kind_of(c)));
         }
     }
@@ -365,7 +371,7 @@ mod driver {
     /// How to undo a write, for the transactions MongoDB cannot undo itself.
     enum Undo {
         /// A row was added: removed.
-        Remove(String, i64),
+        Remove(String, Bson),
         /// Rows were changed or removed: put back as they were.
         Restore(String, Vec<Document>),
     }
@@ -586,17 +592,24 @@ mod driver {
         }
 
         fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
-            // The next id of the table: a counter, raised and read at once (outside any transaction: ids are never given twice).
-            let counter = self
-                .db
-                .collection::<Document>(COUNTERS)
-                .find_one_and_update(doc! {"_id": m.table.clone()}, doc! {"$inc": {"seq": 1_i64}})
-                .upsert(true)
-                .return_document(ReturnDocument::After)
-                .run()
-                .map_err(err)?;
-            let id = counter.and_then(|d| d.get("seq").and_then(Bson::as_i64)).ok_or("MongoDB: the counter of ids gave no number")?;
-            let d = document_of(&document(m, id, cols, &cells));
+            let id = match cols.iter().position(|c| c == "id").filter(|_| m.key != Kind::Int) {
+                // An id the row was given (a text, a UUID) is its `_id`.
+                Some(i) => cell_json(&cells[i]),
+                // The next id of the table: a counter, raised and read at once (outside any transaction: ids are never given twice).
+                None => {
+                    let counter = self
+                        .db
+                        .collection::<Document>(COUNTERS)
+                        .find_one_and_update(doc! {"_id": m.table.clone()}, doc! {"$inc": {"seq": 1_i64}})
+                        .upsert(true)
+                        .return_document(ReturnDocument::After)
+                        .run()
+                        .map_err(err)?;
+                    json!(counter.and_then(|d| d.get("seq").and_then(Bson::as_i64)).ok_or("MongoDB: the counter of ids gave no number")?)
+                }
+            };
+            let d = document_of(&keyed_document(m, id, cols, &cells));
+            let id = d.get("_id").cloned().unwrap_or(Bson::Null);
             let row = row_of(m, &d);
             let coll = self.collection(&m.table);
             let action = coll.insert_one(d);

@@ -37,7 +37,7 @@ tasks = model("tasks" {
 app("Projects") |> models([projects tasks])
 ```
 
-Each table has an `id` (an integer made by the database) and, unless `model(... {timestamps: false})`, `created_at` and `updated_at`.
+Each table has an `id` (an integer made by the database) and, unless `model(... {timestamps: false})`, `created_at` and `updated_at`. The `id` can be of another kind: see [Ids that are not numbers](#ids-that-are-not-numbers).
 
 | Kind | Rythme value |
 |---|---|
@@ -64,6 +64,23 @@ memberships = model("memberships" {
 ```
 
 A second row with the same user and team gets `Err({status: 409 ... fields: {user_id: "is already taken" team_id: "is already taken"}})`, on every database (a unique index where the database has them: SQLite, PostgreSQL, MySQL, Nuage DB, MongoDB; kept by Facile on the others). A group is a list of fields, named by themselves or by their relation (`:user` for `user_id`); a row where one of them is empty is never taken. `db.update_where` does not change a field of a `unique` group: change those rows one by one with `db.update`.
+
+### Ids that are not numbers
+
+```rythme
+countries = model("countries" {name: field(:text {required: true})} {id: :text})    # an id you give: "fr"
+orders = model("orders" {total: :float country: belongs_to("countries")} {id: :uuid})   # an id Facile makes
+```
+
+| `id` | A new row | In the database |
+|---|---|---|
+| `:int` (the default) | gets the next number, from the database | an integer primary key |
+| `:uuid` | gets a new UUID (version 4), unless it gives one | a text primary key of 36 characters |
+| `:text` | gives its id (`{id: "fr" name: "France"}`): 255 characters at most, on one line; without one, `422` on `id` | a text primary key |
+
+Everything that takes an id takes these: `db.find(countries "fr")`, `db.update`, `db.delete`, `db.save`, `db.upsert` (which inserts the row when no row has the id), `where(:id :in [...])`, `include` both ways, `resource` (`GET /api/countries/fr`, with the id written as paths write it), and the admin panel. A `belongs_to` to such a model keeps ids of its kind (`country_id` is a text above). An id another row has is refused like a `unique` value (`409`, on `id`); an id never changes once the row is written. Without `order_by`, rows come by their id: as texts, byte by byte.
+
+The kind of `id` is chosen when the table is made: changing it for a table that has rows is a migration of your own.
 
 **Another column name.** `field(:text {column: "e_mail"})` keeps the field in the column `e_mail`: for a table that exists already, or a field you rename without moving its data. Records, queries, `resource` and the admin panel use the name of the field; only `db.sql` and migrations in SQL see the column.
 
@@ -257,7 +274,7 @@ app("API") |> resource("/api/tasks" tasks)
 | When | Status | Body |
 |---|---|---|
 | the body is not a JSON object (nor a form) | `400` | `{"error": "the body must be a JSON object"}` |
-| no row has this `id` (an `id` that is not a number too: no row can have it) | `404` | `{"error": "not found"}` |
+| no row has this `id` (an `id` no row of the model can have too: not a number, not a UUID) | `404` | `{"error": "not found"}` |
 | a `unique` value is already taken | `409` | `{"status": 409, "error": "email is already taken", "fields": {"email": "is already taken"}}` |
 | the rules of the fields refuse the row | `422` | `{"status": 422, "error": "...", "fields": {"title": "is required"}}` |
 | the method has no action (`resource(app path model [:list :show])`) | `405` | with the `Allow` header |

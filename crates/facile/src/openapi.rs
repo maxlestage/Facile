@@ -105,7 +105,16 @@ pub fn schema(m: &Model) -> Json {
     let number = |x: f64| if x.fract() == 0.0 { json!(x as i64) } else { json!(x) };
     let mut properties = Map::new();
     let mut required = Vec::new();
-    properties.insert("id".into(), json!({"type": "integer", "readOnly": true}));
+    match m.key {
+        Kind::Int => properties.insert("id".into(), json!({"type": "integer", "readOnly": true})),
+        // Made when a new row gives none.
+        Kind::Uuid => properties.insert("id".into(), json!({"type": "string", "format": "uuid"})),
+        // Given by the new row.
+        _ => {
+            required.push(json!("id"));
+            properties.insert("id".into(), json!({"type": "string", "maxLength": 255}))
+        }
+    };
     for f in &m.fields {
         let mut p = kind_schema(f.kind);
         let (min, max) = if f.kind == Kind::Text { ("minLength", "maxLength") } else { ("minimum", "maximum") };
@@ -363,7 +372,7 @@ fn document(app: &Value, info: Map<String, Json>, extras: &[Extra]) -> Result<Js
             let action = field(h, "action").and_then(name_of).unwrap_or_default();
             schemas.entry(m.table.clone()).or_insert_with(|| schema(&m));
             op = resource_operation(&m, &action);
-            id_is_integer = true;
+            id_is_integer = m.key == Kind::Int;
         }
         if !params.is_empty() {
             let mut all: Vec<Json> = params

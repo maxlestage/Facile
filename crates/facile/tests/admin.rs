@@ -790,7 +790,7 @@ fn nothing_is_kept_by_the_cache(rt: &mut Runtime) {
 }
 
 fn scenario(database: Option<String>) {
-    with_folder("admin", database, |rt| {
+    with_folder("admin", database.clone(), |rt| {
         who_gets_in_without_accounts(rt);
         the_dashboard(rt);
         let (home, work) = creating_rows(rt);
@@ -801,6 +801,84 @@ fn scenario(database: Option<String>) {
         forms_of_another_site_are_refused(rt);
         nothing_is_kept_by_the_cache(rt);
     });
+    with_folder("admin_ids", database, other_ids);
+}
+
+const COUNTRIES: &str = "/admin/admin_countries";
+const CITIES: &str = "/admin/admin_cities";
+
+/// Models whose ids are texts and UUIDs: a new row is given its id or gets
+/// one, paths carry it, and a row others belong to is not deleted.
+fn other_ids(rt: &mut Runtime) {
+    let mut b = Browser::local();
+    assert_eq!(b.get(rt, "/clear").status, 200);
+    // A text id is asked for in the form of a new row, and checked like a field.
+    let a = b.get(rt, &format!("{COUNTRIES}/new"));
+    assert!(
+        a.status == 200 && a.body.contains("<label for=\"id\">Id<input type=\"text\" name=\"id\" id=\"id\" value=\"\" required"),
+        "{}",
+        a.body
+    );
+    assert_eq!(b.post(rt, &format!("{COUNTRIES}/new"), &[("id", "fr"), ("name", "France")]).status, 303);
+    let a = b.post(rt, &format!("{COUNTRIES}/new"), &[("id", "fr"), ("name", "Encore")]);
+    assert!(a.status == 422 && a.body.contains("is already taken") && a.body.contains("value=\"Encore\""), "{}", a.body);
+    let a = b.post(rt, &format!("{COUNTRIES}/new"), &[("id", " "), ("name", "Nulle part")]);
+    assert!(a.status == 422 && a.body.contains("is required"), "{}", a.body);
+    assert_eq!(b.post(rt, &format!("{COUNTRIES}/new"), &[("id", "côte d'ivoire/1"), ("name", "Côte d'Ivoire")]).status, 303);
+    // Paths write an id as paths do, whatever it holds.
+    let a = b.get(rt, COUNTRIES);
+    let odd = format!("{COUNTRIES}/c%C3%B4te%20d%27ivoire%2F1");
+    assert!(a.body.contains(&format!("href=\"{odd}\"")) && a.body.contains(&format!("href=\"{COUNTRIES}/fr\"")), "{}", a.body);
+    assert_eq!(column(&a.body, "Name"), ["Côte d'Ivoire", "France"]);
+    let a = b.get(rt, &odd);
+    assert!(a.status == 200 && !a.body.contains("name=\"id\"") && a.body.contains(&format!("action=\"{odd}\"")), "{}", a.body);
+    assert_eq!(b.post(rt, &odd, &[("name", "Côte-d'Ivoire")]).status, 303);
+    assert!(b.get(rt, COUNTRIES).body.contains("Côte-d&#39;Ivoire"));
+    assert_eq!(b.get(rt, &format!("{COUNTRIES}/zz")).status, 404);
+    assert_eq!(b.post(rt, &format!("{odd}/delete"), &[]).status, 303);
+
+    // A UUID is made: the form of a new row does not ask for it. The kinds with a shape have their fields.
+    let a = b.get(rt, &format!("{CITIES}/new"));
+    assert!(!a.body.contains("name=\"id\""), "{}", a.body);
+    for input in [
+        "<input type=\"time\" name=\"opens\" id=\"opens\" value=\"\" step=\"1\">",
+        "<input type=\"text\" name=\"badge\" id=\"badge\" value=\"\" placeholder=\"550e8400-e29b-41d4-a716-446655440000\"",
+        "<textarea name=\"photo\" id=\"photo\" rows=\"4\" spellcheck=\"false\"></textarea>",
+        "<option value=\"fr\">fr · France</option>",
+    ] {
+        assert!(a.body.contains(input), "{input}: {}", a.body);
+    }
+    let a = b.post(
+        rt,
+        &format!("{CITIES}/new"),
+        &[("name", "Paris"), ("country_id", "fr"), ("opens", "08:30"), ("photo", "aGk="), ("badge", "nope")],
+    );
+    assert!(a.status == 422 && a.body.contains("must be a UUID"), "{}", a.body);
+    let sent = [("name", "Paris"), ("country_id", "fr"), ("opens", "08:30"), ("photo", "aGk=")];
+    assert_eq!(b.post(rt, &format!("{CITIES}/new"), &sent).status, 303);
+    let row: serde_json::Value = serde_json::from_str(&b.api(rt, "/city?name=Paris").body).unwrap();
+    let id = row["id"].as_str().expect("a UUID").to_string();
+    assert_eq!(
+        (id.len(), row["opens"].as_str(), row["photo"].as_str(), row["country_id"].as_str()),
+        (36, Some("08:30:00"), Some("aGk="), Some("fr"))
+    );
+    let a = b.get(rt, CITIES);
+    assert!(a.body.contains(&format!("href=\"{CITIES}/{id}\"")) && a.body.contains(&format!("href=\"{COUNTRIES}/fr\"")), "{}", a.body);
+    let item = format!("{CITIES}/{id}");
+    let a = b.get(rt, &item);
+    assert!(a.status == 200 && a.body.contains("value=\"08:30:00\"") && a.body.contains(">aGk=</textarea>"), "{}", a.body);
+    assert_eq!(b.post(rt, &item, &[("name", "Paris"), ("country_id", "fr"), ("opens", "09:00:30")]).status, 303);
+    assert!(b.api(rt, "/city?name=Paris").body.contains("\"opens\":\"09:00:30\""));
+    assert_eq!(b.get(rt, &format!("{CITIES}/paris")).status, 404);
+    assert_eq!(b.get(rt, &format!("{CITIES}/12")).status, 404);
+    // A country a city belongs to is kept, and the page says why.
+    let a = b.post(rt, &format!("{COUNTRIES}/fr/delete"), &[]);
+    assert!(a.status == 409 && a.body.contains("<h1>Not deleted</h1>") && a.body.contains("admin_cities"), "{}", a.body);
+    assert_eq!(b.get(rt, &format!("{COUNTRIES}/fr")).status, 200);
+    let a = b.get(rt, &format!("{item}/delete"));
+    assert!(a.status == 200 && a.body.contains(&format!("Delete Admin cities #{id}?")), "{}", a.body);
+    assert_eq!(b.post(rt, &format!("{item}/delete"), &[]).status, 303);
+    assert_eq!(b.post(rt, &format!("{COUNTRIES}/fr/delete"), &[]).status, 303);
 }
 
 /// An address no other test, and no earlier run on the same database, uses.

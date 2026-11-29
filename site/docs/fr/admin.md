@@ -59,7 +59,7 @@ Chaque champ reçoit le contrôle de sa sorte et de ses règles :
 | `:uuid` | une ligne de texte qui prend un UUID ; laissé vide dans une nouvelle ligne, un champ `required` est fait |
 | `:binary` | une zone de texte qui contient les octets en Base64 |
 | `:json` | une zone de texte qui contient du JSON, montré sur plusieurs lignes |
-| `belongs_to("projets")` | la liste des projets (leur id et leur premier champ texte) quand `projets` est l'un des modèles du panneau et a 200 lignes ou moins ; un champ numérique pour l'id sinon |
+| `belongs_to("projets")` | la liste des projets (leur id et leur premier champ texte) quand `projets` est l'un des modèles du panneau et a 200 lignes ou moins ; un champ pour l'id sinon (un nombre, ou une ligne de texte quand les id de `projets` sont des textes ou des UUID) |
 
 Un champ `required` est obligatoire dans le navigateur aussi. Une nouvelle ligne commence avec le `default` de ses champs ; un champ laissé vide est enregistré vide.
 
@@ -67,8 +67,10 @@ Ce qui est envoyé est vérifié **par les règles des champs, comme `db.insert`
 
 Certains champs ne sont pas aux formulaires :
 
-- la clé `id` et les dates `created_at` et `updated_at` sont montrées, jamais modifiées ;
+- la clé `id` et les dates `created_at` et `updated_at` sont montrées, jamais modifiées ; le formulaire d'une **nouvelle** ligne d'un modèle avec `{id: :text}` demande son id, vérifié comme un champ (`est obligatoire`, `est déjà pris`), et un UUID est fait ;
 - **un champ dont le nom contient `password`, `secret` ou `token`** (`password_hash`, `api_token`, `client_secret`...) n'est jamais montré : ce n'est pas une colonne des listes, il ne peut être ni cherché, ni trié, ni filtré, et il n'est pas dans les formulaires. Modifier une ligne le laisse comme il était. Un modèle qui *exige* un tel champ ne peut pas recevoir de nouvelles lignes depuis le panneau : le formulaire le dit, et la ligne est faite par votre code.
+
+Une ligne à laquelle d'autres appartiennent (`belongs_to`, avec `on_delete: :restrict`) n'est pas supprimée : la page dit quelles lignes la retiennent (statut `409`). Avec `:cascade` ou `:set_null` elles la suivent, comme avec `db.delete`.
 
 Les formulaires envoyés par un autre site sont refusés (`403`), comme [`mw.csrf`](/docs/security) les refuse, avec ou sans le bouclier.
 

@@ -400,7 +400,7 @@ pub struct FormView<'a> {
     pub title: String,
     pub action: String,
     /// The row being changed; `None` for a new row.
-    pub id: Option<i64>,
+    pub id: Option<String>,
     pub inputs: Vec<Input<'a>>,
     /// What the form shows without changing it: the id, the timestamps.
     pub fixed: Vec<(String, String)>,
@@ -506,7 +506,8 @@ fn control(i: &Input) -> Value {
             vec![("name", t(name)), ("id", t(name)), ("rows", t("6")), ("spellcheck", t("false")), ("required", required)],
             vec![t(&i.text)],
         ),
-        Kind::Text if f.email || short_text(f) => {
+        // One line: an e-mail, a short text, the id of a row.
+        Kind::Text if f.email || short_text(f) || f.refers.is_some() => {
             let mut attrs = base(if f.email { "email" } else { "text" });
             attrs.extend(f.min.map(|n| ("minlength", number(n))));
             attrs.extend(f.max.map(|n| ("maxlength", number(n))));
@@ -556,9 +557,10 @@ pub fn form(panel: &Panel, viewer: &Viewer, index: usize, view: &FormView) -> St
 }
 
 /// The page that asks before a row is deleted.
-pub fn confirm(panel: &Panel, viewer: &Viewer, index: usize, id: i64) -> String {
+/// The page that asks before a row is deleted: its id as it is shown, and as paths write it.
+pub fn confirm(panel: &Panel, viewer: &Viewer, index: usize, id: &str, in_path: &str) -> String {
     let texts = texts(&panel.lang);
-    let item = format!("{}/{id}", panel.base(index));
+    let item = format!("{}/{in_path}", panel.base(index));
     let name = format!("{} #{id}", panel.models[index].label);
     let content = vec![el(
         "div",

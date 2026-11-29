@@ -432,11 +432,21 @@ fn from_json(j: &Json, kind: Kind) -> Cell {
     c.coerce(kind).unwrap_or(Cell::Null)
 }
 
+/// In the row of a model whose `id` is a text or a UUID: the number the
+/// row is kept by (its `id` is then the text).
+const ROW: &str = "_row";
+
 /// The row of a model as a JSON object, on top of what the object already held.
 fn encode(m: &Model, id: i64, row: &[Cell], base: Option<&str>) -> String {
     let mut o: Map<String, Json> = base.and_then(|b| serde_json::from_str(b).ok()).unwrap_or_default();
-    o.insert("id".into(), Json::from(id));
-    for (name, c) in m.column_names().zip(row).skip(1) {
+    let own_id = if m.key == Kind::Int {
+        o.insert("id".into(), Json::from(id));
+        1
+    } else {
+        o.insert(ROW.into(), Json::from(id));
+        0
+    };
+    for (name, c) in m.column_names().zip(row).skip(own_id) {
         match c {
             Cell::Null => {
                 o.shift_remove(name);
@@ -453,10 +463,10 @@ fn encode(m: &Model, id: i64, row: &[Cell], base: Option<&str>) -> String {
 fn decode(m: &Model, text: &str) -> Option<(i64, Vec<(String, Cell)>)> {
     let j: Json = serde_json::from_str(text).ok()?;
     let o = j.as_object()?;
-    let id = o.get("id")?.as_i64()?;
+    let (id, own_id) = if m.key == Kind::Int { (o.get("id")?.as_i64()?, 1) } else { (o.get(ROW)?.as_i64()?, 0) };
     let cells = m
         .column_names()
-        .skip(1)
+        .skip(own_id)
         .filter_map(|c| o.get(c).map(|v| (c.to_string(), from_json(v, m.kind_of(c).unwrap_or(Kind::Text)))))
         .collect();
     Some((id, cells))
@@ -476,9 +486,11 @@ fn table_of<'a>(m: &Model, rows: impl IntoIterator<Item = &'a str>) -> Table {
 /// What must be unique in a model: each unique field, and each group of
 /// fields that is unique together (named `a+b`).
 fn unique_names(m: &Model) -> Vec<(String, Vec<&str>)> {
+    // An id the application gives is unique like a unique field.
+    let id = (m.key != Kind::Int).then(|| ("id".to_string(), vec!["id"]));
     let single = m.fields.iter().filter(|f| f.unique).map(|f| (f.name.clone(), vec![f.name.as_str()]));
     let groups = m.uniques.iter().map(|g| (g.join("+"), g.iter().map(String::as_str).collect()));
-    single.chain(groups).collect()
+    id.into_iter().chain(single).chain(groups).collect()
 }
 
 /// What separates the values of a group that is unique together.
@@ -771,10 +783,10 @@ impl Backend for Redis {
             if self.conn.call(&[b"EXISTS", key.as_bytes()])?.ok()? != Reply::Int(0) {
                 continue;
             }
-            let rows = self.fetch(m, &Query::default())?;
-            let table = table_of(m, rows.iter().map(String::as_str));
-            for row in table.select(m, &Query::default()) {
-                let Some(Cell::Int(id)) = row.first() else { continue };
+            for text in self.fetch(m, &Query::default())? {
+                // The number each row is kept by, and the row as the model reads it.
+                let Some((id, _)) = decode(m, &text) else { continue };
+                let Some(row) = table_of(m, [text.as_str()]).row(m, id) else { continue };
                 if let Some((_, value)) = uniques(m, &row).into_iter().find(|(c, _)| *c == name) {
                     self.conn.call(&[b"HSETNX", key.as_bytes(), value.as_bytes(), id.to_string().as_bytes()])?.ok()?;
                 }

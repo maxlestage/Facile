@@ -883,6 +883,20 @@ fn prepare(m: &Model, input: &Record, partial: bool, current_id: Option<&Cell>) 
             errors.push((k.to_string(), tr("is not a field of this model", "n'est pas un champ de ce modèle")));
         }
     }
+    // An id that is not a number the database makes: given by the new row
+    // (a text), or made for it (a UUID). It never changes afterwards.
+    if m.key != Kind::Int && !partial {
+        match new_key(m, input.get("id")) {
+            Ok(id) => {
+                if matches!(super::aggregate(m, &by_id(&id), "count", "*"), Ok(Cell::Int(n)) if n > 0) {
+                    errors.push(("id".into(), taken()));
+                }
+                cols.push("id".into());
+                cells.push(id);
+            }
+            Err(e) => errors.push(("id".into(), e)),
+        }
+    }
     for f in &m.fields {
         let relation = f.refers.as_ref().map(|(_, r)| r.as_str());
         let given = input.get(&f.name).or_else(|| relation.and_then(|r| input.get(r)));
@@ -1090,6 +1104,42 @@ fn group_taken(m: &Model, group: &[String], cols: &[String], cells: &[Cell], cur
     }
     let q = Query { filters, ..Query::default() };
     matches!(super::aggregate(m, &q, "count", "*"), Ok(Cell::Int(n)) if n > 0)
+}
+
+/// The longest id a row may be given.
+const LONGEST_ID: usize = 255;
+
+/// The id of a new row of a model whose ids are texts or UUIDs.
+fn new_key(m: &Model, given: Option<&Value>) -> Result<Cell, String> {
+    let given = given.filter(|v| !is_blank(v));
+    match (m.key, given) {
+        (Kind::Uuid, None) => Ok(Cell::Text(new_uuid())),
+        (Kind::Uuid, Some(Value::Text(t))) => uuid_text(t.trim()).map(Cell::Text).ok_or_else(|| {
+            tr(
+                "must be a UUID like 550e8400-e29b-41d4-a716-446655440000 (or left out: one is made)",
+                "doit être un UUID comme 550e8400-e29b-41d4-a716-446655440000 (ou absent : il est fait)",
+            )
+        }),
+        (Kind::Uuid, Some(_)) => Err(tr("must be a UUID, in a text", "doit être un UUID, dans un texte")),
+        (_, None) => {
+            Err(tr("is required: the rows of this model are given their id", "est obligatoire : les lignes de ce modèle reçoivent leur id"))
+        }
+        (_, Some(v)) => {
+            let t = match v {
+                Value::Text(t) => t.to_string(),
+                Value::Int(n) => n.to_string(),
+                Value::Symbol(s) => s.name().to_string(),
+                _ => return Err(tr("must be a text", "doit être un texte")),
+            };
+            if t.chars().count() > LONGEST_ID || t.chars().any(char::is_control) {
+                return Err(tr(
+                    &format!("must be a text of at most {LONGEST_ID} characters, on one line"),
+                    &format!("doit être un texte d'au plus {LONGEST_ID} caractères, sur une ligne"),
+                ));
+            }
+            Ok(Cell::Text(t))
+        }
+    }
 }
 
 /// What is said of a unique field whose value another row has.

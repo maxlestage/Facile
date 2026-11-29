@@ -93,7 +93,13 @@ fn handler(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let req = a[0].clone();
     let m = model_of(&model).map_err(|e| error("resource", e, span))?;
     let id = field(&req, "params").and_then(|p| field(p, "id")).map(|v| v.display());
-    let id_value = |id: &Option<String>| id.as_ref().and_then(|i| i.parse::<i64>().ok()).map(Value::Int);
+    // The id of the path, as the model has them: a number, a text, a UUID.
+    let id_value = |id: &Option<String>| {
+        id.as_ref().and_then(|i| super::host::key_of_text(&m, i)).map(|c| match c {
+            super::Cell::Int(n) => Value::Int(n),
+            c => Value::text(&c.as_text()),
+        })
+    };
     match action.as_str() {
         "list" => {
             let mut q = model.clone();

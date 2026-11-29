@@ -1,0 +1,25 @@
+# The admin panel on models whose ids are not numbers: a text the row is
+# given, a UUID made for it; and the kinds that have a shape of their own.
+
+countries = model("admin_countries" {name: field(:text {required: true max: 80})} {id: :text})
+
+cities = model("admin_cities" {
+  name: field(:text {required: true max: 80})
+  country: belongs_to("admin_countries")
+  opens: :time
+  badge: :uuid
+  photo: :binary
+} {id: :uuid})
+
+fn clear(req)
+  db.delete_where(cities)
+  db.delete_where(countries)
+  "cleared"
+end
+
+fn city(req) = cities |> where(:name req.query.name) |> db.first
+
+app("Admin ids")
+  |> admin_panel({models: [countries cities]})
+  |> on_get("/clear" clear)
+  |> on_get("/city" city)

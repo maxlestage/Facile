@@ -404,6 +404,74 @@ fn sortes(req)
   "ok"
 end
 
+# Ids that are not numbers the database makes: a text the row is given, a
+# UUID made for it. References to such rows hold ids of the same kind.
+pays = model("pays" {
+  nom: field(:text {required: true})
+  villes: has_many("villes" :pays)
+} {id: :text})
+
+villes = model("villes" {
+  nom: :text
+  pays: belongs_to("pays" {on_delete: :cascade})
+  jumelee: belongs_to("villes" {on_delete: :set_null})
+} {id: :uuid})
+
+fn cles(req)
+  db.delete_where(villes)
+  db.delete_where(pays)
+  fr = ok(db.insert(pays {id: "fr" nom: "France"}))
+  assert_eq(fr.id "fr")
+  ok(db.insert_all(pays [{id: "it" nom: "Italie"} {id: "de" nom: "Allemagne"}]))
+  # Without an order, by their id.
+  assert_eq(pays |> db.all |> map(fn(p) = p.id) ["de" "fr" "it"])
+  # The id is the row's to give, once.
+  assert(has(refused(db.insert(pays {nom: "Nulle part"})).fields "id") "an id is required")
+  encore = refused(db.insert(pays {id: "fr" nom: "Encore"}))
+  assert_eq([encore.status has(encore.fields "id")] [409 true])
+  assert_eq(db.count(pays) 3)
+
+  # Found, changed and deleted by a text.
+  assert_eq(db.find(pays "it") |> map(fn(p) = p.nom) Some("Italie"))
+  assert_eq(db.find(pays "xx") None)
+  assert_eq(ok(db.update(pays "it" {nom: "Italia"})).nom "Italia")
+  assert_eq(db.update(pays "xx" {nom: "?"}) Err(:not_found))
+  assert_eq(pays |> where(:id :in ["fr" "it"]) |> order_by(:id :desc) |> db.all |> map(fn(p) = p.nom) ["Italia" "France"])
+  assert_eq(pays |> where(:id ">" "e") |> db.count 2)
+  assert_eq(db.max(pays :id) Some("it"))
+  assert_eq(db.paginate(pays 2 2).items |> map(fn(p) = p.id), ["it"])
+  # Inserted or changed, by the id it gives.
+  assert_eq(ok(db.upsert(pays {id: "es" nom: "Espagne"})).id "es")
+  assert_eq(ok(db.upsert(pays {id: "es" nom: "España"})).nom "España")
+  assert_eq(ok(db.save(pays {id: "de" nom: "Deutschland"})).nom "Deutschland")
+  assert_eq(db.count(pays) 4)
+
+  # A UUID is made for a new row, or given; a reference holds the id of its row, whatever its kind.
+  paris = ok(db.insert(villes {nom: "Paris" pays: fr}))
+  assert(len(paris.id) == 36 "a UUID")
+  assert_eq(paris.pays_id "fr")
+  rome = ok(db.insert(villes {id: "0B6E11D4-0000-4000-8000-000000000001" nom: "Rome" pays_id: "it" jumelee: paris}))
+  assert_eq([rome.id rome.jumelee_id] ["0b6e11d4-0000-4000-8000-000000000001" paris.id])
+  assert(has(refused(db.insert(villes {id: "rome" nom: "Rome"})).fields "id") "not a UUID")
+  assert_eq(refused(db.insert(villes {nom: "Atlantide" pays_id: "at"})).status 409)
+  assert_eq(db.find(villes upper(rome.id)) |> map(fn(v) = v.nom) Some("Rome"))
+  assert_eq(db.find(villes "rome") None)
+
+  # Relations, both ways.
+  assert_eq(villes |> include(:pays) |> where(:id paris.id) |> db.first |> map(fn(v) = v.pays |> map(fn(p) = p.nom)) Some(Some("France")))
+  assert_eq(villes |> include(:jumelee) |> where(:id rome.id) |> db.first |> map(fn(v) = v.jumelee |> map(fn(p) = p.nom)) Some(Some("Paris")))
+  assert_eq(pays |> include(:villes) |> where(:id :in ["fr" "de"]) |> db.all |> map(fn(p) = [p.id len(p.villes)]) [["de" 0] ["fr" 1]])
+
+  # Deleting follows the references too.
+  assert(db.delete(villes paris.id) "deleted")
+  assert_eq(db.find(villes rome.id) |> map(fn(v) = v.jumelee_id) Some(None))
+  assert(db.delete(pays "it") "deleted")
+  assert_eq(db.count(villes) 0)
+  assert(not db.delete(pays "it") "already deleted")
+  assert_eq(db.delete_where(pays |> where(:id "!=" "fr")) 2)
+  "ok"
+end
+
 fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
 
 # Two rows changed in an order the request gives: two requests that take
@@ -450,13 +518,16 @@ fn refus(req) = match req.query.cas
 end
 
 app("ORM")
-  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs rendez_vous])
+  |> models([projets taches comptes auteurs livres chapitres remarques signets adhesions compteurs rendez_vous pays villes])
   |> on_get("/scenario" scenario)
   |> on_get("/references" references)
   |> on_get("/ensemble" ensemble)
   |> on_get("/colonnes" colonnes)
   |> on_get("/ecritures" ecritures)
   |> on_get("/sortes" sortes)
+  |> on_get("/cles" cles)
+  |> resource("/api/pays" pays)
+  |> resource("/api/villes" villes)
   |> resource("/api/rendez-vous" rendez_vous)
   |> on_get("/compte" compte)
   |> on_get("/vues" vues)

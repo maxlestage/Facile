@@ -22,6 +22,9 @@ pub struct Table {
     pub(super) columns: Vec<String>,
     pub(super) next_id: i64,
     pub(super) rows: BTreeMap<i64, Vec<Cell>>,
+    /// For a model whose `id` is a text or a UUID: the column that holds it.
+    /// The rows are still kept by a number of their own, which nothing shows.
+    pub(super) key: Option<usize>,
 }
 
 /// Where a column of a model is in the rows of its table.
@@ -51,7 +54,7 @@ fn row_of(slots: &[Slot], id: i64, r: &[Cell]) -> Row {
 impl Default for Table {
     /// No column, no row; the first row will have the id 1.
     fn default() -> Table {
-        Table { columns: Vec::new(), next_id: 1, rows: BTreeMap::new() }
+        Table { columns: Vec::new(), next_id: 1, rows: BTreeMap::new(), key: None }
     }
 }
 
@@ -78,7 +81,13 @@ impl Table {
     /// Adds the columns of the model the table lacks; whether it added some.
     pub fn add_columns(&mut self, m: &Model) -> bool {
         let before = self.columns.len();
-        for c in m.column_names().skip(1) {
+        // An integer id is the number the row is kept by; another kind of id is a column.
+        let own_id = if m.key == super::model::Kind::Int { 1 } else { 0 };
+        for c in m.column_names().skip(own_id) {
+            if c == "id" {
+                self.position_or_add(c);
+                continue;
+            }
             if !self.columns.iter().any(|x| x == c) {
                 self.columns.push(c.to_string());
             }
@@ -88,7 +97,7 @@ impl Table {
 
     fn slot(&self, column: &str) -> Slot {
         if column == "id" {
-            return Slot::Id;
+            return self.key.map_or(Slot::Id, Slot::At);
         }
         self.columns.iter().position(|c| c == column).map_or(Slot::Missing, Slot::At)
     }
@@ -99,6 +108,9 @@ impl Table {
             Some(i) => i,
             None => {
                 self.columns.push(column.to_string());
+                if column == "id" {
+                    self.key = Some(self.columns.len() - 1);
+                }
                 self.columns.len() - 1
             }
         }
@@ -119,7 +131,8 @@ impl Table {
     pub fn put<'a>(&mut self, id: i64, cells: impl IntoIterator<Item = (&'a str, Cell)>) {
         let mut row = vec![Cell::Null; self.columns.len()];
         for (name, c) in cells {
-            if name == "id" {
+            // An integer id is the number the row is kept by, not a cell of it.
+            if name == "id" && !matches!(c, Cell::Text(_)) {
                 continue;
             }
             let i = self.position_or_add(name);
@@ -152,8 +165,12 @@ impl Table {
                 .map(|(id, _)| *id)
                 .collect(),
         };
-        if !q.order.is_empty() {
-            let order: Vec<(Slot, bool)> = q.order.iter().map(|(c, desc)| (self.slot(c), *desc)).collect();
+        if !q.order.is_empty() || self.key.is_some() {
+            let mut order: Vec<(Slot, bool)> = q.order.iter().map(|(c, desc)| (self.slot(c), *desc)).collect();
+            // Without an order, by their id: the text, not the number they are kept by.
+            if let (true, Some(k)) = (order.is_empty(), self.key) {
+                order.push((Slot::At(k), false));
+            }
             // The row is only looked up for a column other than `id`.
             let get = |id: i64, s: Slot| match s {
                 Slot::Id => Cell::Int(id),

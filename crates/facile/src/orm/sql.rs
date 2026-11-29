@@ -61,10 +61,14 @@ fn name(n: &str, d: Dialect) -> String {
 
 /// `CREATE TABLE IF NOT EXISTS ...`.
 pub(super) fn create_table(m: &Model, d: Dialect) -> String {
-    let mut cols = vec![match d {
-        Dialect::Sqlite => "\"id\" INTEGER PRIMARY KEY AUTOINCREMENT".to_string(),
-        Dialect::Postgres | Dialect::Nuage => "\"id\" BIGSERIAL PRIMARY KEY".to_string(),
-        Dialect::Mysql => "`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY".to_string(),
+    let mut cols = vec![match (m.key, d) {
+        (Kind::Int, Dialect::Sqlite) => "\"id\" INTEGER PRIMARY KEY AUTOINCREMENT".to_string(),
+        (Kind::Int, Dialect::Postgres | Dialect::Nuage) => "\"id\" BIGSERIAL PRIMARY KEY".to_string(),
+        (Kind::Int, Dialect::Mysql) => "`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY".to_string(),
+        // An id the application gives (a text), or that Facile makes (a UUID).
+        (Kind::Uuid, Dialect::Mysql) => "`id` VARCHAR(36) NOT NULL PRIMARY KEY".to_string(),
+        (_, Dialect::Mysql) => format!("`id` VARCHAR({MYSQL_KEY_TEXT}) NOT NULL PRIMARY KEY"),
+        (_, _) => "\"id\" TEXT NOT NULL PRIMARY KEY".to_string(),
     }];
     for f in &m.fields {
         cols.push(format!("{} {}", name(&f.name, d), type_of(m, f, d)));
@@ -1012,9 +1016,12 @@ mod my {
         }
 
         fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
+            // An id the row was given is the one to read it back by; MySQL tells the one it made.
+            let given = cols.iter().position(|c| c == "id").filter(|_| m.key != Kind::Int).map(|i| cells[i].clone());
             let sql = insert_sql(m, cols, cells, Dialect::Mysql);
-            let id = self.run(&sql.text, &sql.params, None)?.last_id;
-            self.select(m, &Query::eq("id", Cell::Int(id)))?.into_iter().next().ok_or_else(|| "no row inserted".into())
+            let made = Mysql::run(self, &sql.text, &sql.params, None)?.last_id;
+            let id = given.unwrap_or(Cell::Int(made));
+            self.select(m, &Query::eq("id", id))?.into_iter().next().ok_or_else(|| "no row inserted".into())
         }
 
         fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {

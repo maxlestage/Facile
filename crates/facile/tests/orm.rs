@@ -62,7 +62,7 @@ fn scenario(url: &str) {
         let (status, body) = get(rt, "/scenario");
         assert_eq!((status, body.as_str()), (200, "ok"), "{body}");
         // What a database must do the same as the others, one part at a time.
-        for part in ["/references", "/ensemble", "/ecritures", "/sortes"] {
+        for part in ["/references", "/ensemble", "/ecritures", "/sortes", "/cles"] {
             let (status, body) = get(rt, part);
             assert_eq!((status, body.as_str()), (200, "ok"), "{part}: {body}");
         }
@@ -85,8 +85,50 @@ fn scenario(url: &str) {
         let (s, _) = get(rt, &format!("/api/taches/{id}"));
         assert_eq!(s, 404);
         kinds_in_json(rt);
+        other_ids(rt);
     });
     counted(url);
+}
+
+/// `resource` on models whose ids are texts and UUIDs: the id of the path is one of theirs.
+fn other_ids(rt: &mut Runtime) {
+    let (s, b) = send(rt, "POST", "/api/pays", r#"{"id": "be", "nom": "Belgique"}"#);
+    assert!(s == 201 && b.contains(r#""id":"be""#), "{s} {b}");
+    let (s, b) = send(rt, "POST", "/api/pays", r#"{"nom": "Sans nom"}"#);
+    assert!(s == 422 && b.contains(r#""id":"#), "{s} {b}");
+    let (s, b) = send(rt, "POST", "/api/pays", r#"{"id": "be", "nom": "Encore"}"#);
+    assert!(s == 409 && b.contains(r#""id":"#), "{s} {b}");
+    let (s, b) = get(rt, "/api/pays/be");
+    assert!(s == 200 && b.contains("Belgique"), "{s} {b}");
+    assert_eq!(get(rt, "/api/pays/zz").0, 404);
+    let (s, b) = send(rt, "PATCH", "/api/pays/be", r#"{"nom": "België"}"#);
+    assert!(s == 200 && b.contains("België"), "{s} {b}");
+    let (s, b) = send(rt, "PUT", "/api/pays/be", r#"{"nom": "Belgien"}"#);
+    assert!(s == 200 && b.contains("Belgien") && b.contains(r#""id":"be""#), "{s} {b}");
+    // An id that is not plain letters: written as paths write it.
+    let (s, b) = send(rt, "POST", "/api/pays", r#"{"id": "côte d'ivoire", "nom": "Côte d'Ivoire"}"#);
+    assert_eq!(s, 201, "{b}");
+    let (s, b) = get(rt, "/api/pays/c%C3%B4te%20d'ivoire");
+    assert!(s == 200 && b.contains("Ivoire"), "{s} {b}");
+    assert_eq!(send(rt, "DELETE", "/api/pays/c%C3%B4te%20d'ivoire", "").0, 204);
+    let (s, b) = get(rt, "/api/pays?order=-id&limit=1");
+    assert!(s == 200 && b.contains(r#""id":"fr""#), "{s} {b}");
+
+    let (s, b) = send(rt, "POST", "/api/villes", r#"{"nom": "Bruges", "pays_id": "be"}"#);
+    assert_eq!(s, 201, "{b}");
+    let row: serde_json::Value = serde_json::from_str(&b).unwrap();
+    let id = row["id"].as_str().expect("a UUID").to_string();
+    assert_eq!((id.len(), row["pays_id"].as_str()), (36, Some("be")), "{b}");
+    let (s, b) = get(rt, &format!("/api/villes/{}", id.to_uppercase()));
+    assert!(s == 200 && b.contains("Bruges"), "{s} {b}");
+    assert_eq!(get(rt, "/api/villes/bruges").0, 404);
+    assert_eq!(get(rt, "/api/villes/12").0, 404);
+    let (s, b) = send(rt, "POST", "/api/villes", r#"{"nom": "Nulle part", "pays_id": "nulle-part"}"#);
+    assert!(s == 409 && b.contains("pays_id"), "{s} {b}");
+    // The country goes, and its cities with it.
+    assert_eq!(send(rt, "DELETE", "/api/pays/be", "").0, 204);
+    assert_eq!(get(rt, &format!("/api/villes/{id}")).0, 404);
+    assert_eq!(send(rt, "DELETE", "/api/pays/be", "").0, 404);
 }
 
 /// The kinds that have a shape, through `resource`: JSON in, JSON out.

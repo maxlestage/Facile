@@ -54,10 +54,30 @@ type Messages = Vec<(String, String)>;
 const MAX_CHOICES: usize = 200;
 
 /// A model of the panel.
+/// The field of the form of a new row that takes its id, for a model whose rows are given their id.
+fn id_field() -> Field {
+    Field { name: "id".into(), kind: Kind::Text, required: true, max: Some(255.0), ..Field::default() }
+}
+
+/// An id in a path of the panel: one segment, whatever the id holds.
+fn id_path(id: &Cell) -> String {
+    let text = id.as_text();
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 pub struct Managed {
     pub model: Rc<Model>,
     /// The table's name, as a title: `Blog posts` for `blog_posts`.
     pub label: String,
+    /// The field of the form of a new row that takes its id, when the rows of the model are given theirs.
+    pub id: Option<Field>,
 }
 
 /// What `admin_panel(app {...})` asked.
@@ -117,7 +137,7 @@ pub fn prepare(app: &Value) -> Result<(), String> {
     if let Some(Value::List(l)) = field(options, "models") {
         for v in l.iter() {
             let model = model_of(v)?;
-            models.push(Managed { label: label_of(&model.table), model });
+            models.push(Managed { label: label_of(&model.table), id: (model.key == Kind::Text).then(id_field), model });
         }
     }
     let text = |k: &str| field(options, k).map(|v| v.display());
@@ -311,9 +331,10 @@ impl Opened {
     }
 }
 
-/// The id the path names (`/admin/<table>/:id`).
-fn id_of(a: &[Value]) -> Option<i64> {
-    a.first().and_then(|req| field(req, "params")).and_then(|p| field(p, "id")).and_then(|id| id.display().parse().ok())
+/// The id the path names (`/admin/<table>/:id`), as the model has them.
+fn id_of(m: &Model, a: &[Value]) -> Option<Cell> {
+    let id = a.first().and_then(|req| field(req, "params")).and_then(|p| field(p, "id"))?;
+    crate::orm::host::key_of_text(m, &id.display())
 }
 
 // ----- the columns ----------------------------------------------------------
@@ -384,8 +405,8 @@ fn shorten(text: &str) -> String {
 }
 
 /// The row of an id.
-fn find(m: &Model, id: i64) -> Result<Option<orm::Row>, String> {
-    Ok(orm::select(m, &Query { limit: Some(1), ..Query::eq("id", Cell::Int(id)) })?.into_iter().next())
+fn find(m: &Model, id: &Cell) -> Result<Option<orm::Row>, String> {
+    Ok(orm::select(m, &Query { limit: Some(1), ..Query::eq("id", id.clone()) })?.into_iter().next())
 }
 
 fn count(m: &Model, q: &Query) -> Result<i64, String> {
@@ -521,7 +542,7 @@ pub fn list(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let rows = found
         .iter()
         .map(|row| {
-            let id = row.first().map(|c| c.as_text()).unwrap_or_default();
+            let id = row.first().map(id_path).unwrap_or_default();
             columns
                 .iter()
                 .map(|c| {
@@ -530,7 +551,7 @@ pub fn list(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
                     let href = match c.field.and_then(|f| f.refers.as_ref()) {
                         _ if c.name == "id" => Some(format!("{base}/{id}")),
                         // The row a `belongs_to` refers to, when the panel has its table.
-                        Some((table, _)) if !text.is_empty() => tables(table).map(|i| format!("{}/{text}", panel.base(i))),
+                        Some((table, _)) if !text.is_empty() => tables(table).map(|i| format!("{}/{}", panel.base(i), id_path(cell))),
                         _ => None,
                     };
                     Shown { text, href }
@@ -664,7 +685,7 @@ fn record_of(it: &Interp, panel: &Panel, m: &Model, form: &[(String, String)]) -
 fn form_page(
     o: &Opened,
     index: usize,
-    target: Option<(i64, &orm::Row)>,
+    target: Option<(&Cell, &orm::Row)>,
     text: &dyn Fn(&Field) -> String,
     errors: Messages,
     general: Option<String>,
@@ -675,6 +696,10 @@ fn form_page(
     let m = &*managed.model;
     let texts = pages::texts(&panel.lang);
     let mut inputs = Vec::new();
+    // A new row of a model whose ids are texts is given its id.
+    if let (None, Some(f)) = (id, &managed.id) {
+        inputs.push(Input { locked: false, choices: None, label: field_label(f), text: text(f), field: f });
+    }
     for f in editable(m) {
         let value = text(f);
         inputs.push(Input {
@@ -697,7 +722,7 @@ fn form_page(
     let status = if errors.is_empty() && general.is_none() { 200 } else { 422 };
     let fixed = columns(m)
         .iter()
-        .filter(|c| c.field.is_none())
+        .filter(|c| c.field.is_none() && !inputs.iter().any(|i| i.field.name == c.name))
         .map(|c| {
             let shown = match row {
                 Some(row) => row.get(c.at).map(|cell| cell.as_text()).unwrap_or_default(),
@@ -709,14 +734,14 @@ fn form_page(
     let base = panel.base(index);
     let view = FormView {
         title: match id {
-            Some(id) => format!("{} #{id}", managed.label),
+            Some(id) => format!("{} #{}", managed.label, id.as_text()),
             None => format!("{}: {}", managed.label, texts.new_row),
         },
         action: match id {
-            Some(id) => format!("{base}/{id}"),
+            Some(id) => format!("{base}/{}", id_path(id)),
             None => format!("{base}/new"),
         },
-        id,
+        id: id.map(Cell::as_text),
         inputs,
         fixed,
         errors,
@@ -773,6 +798,9 @@ pub fn create(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let Some(index) = o.model() else { return Ok(o.not_found()) };
     let m = o.panel.models[index].model.clone();
     let (mut record, mut errors) = record_of(it, &o.panel, &m, &o.s.form);
+    if let Some(f) = &o.panel.models[index].id {
+        record.set(Rc::from("id"), Value::text(sent(f, &o.s.form).trim()));
+    }
     if is_accounts(&m) && m.field("two_factor").is_some() {
         // Only the user turns the two-factor codes on, with a secret.
         record.set(Rc::from("two_factor"), Value::Bool(false));
@@ -798,10 +826,10 @@ pub fn create(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
 }
 
 /// The row the path names, or the page that says there is none.
-fn row_of(o: &Opened, index: usize, a: &[Value], span: Span) -> Fallible<Result<(i64, orm::Row), Value>> {
+fn row_of(o: &Opened, index: usize, a: &[Value], span: Span) -> Fallible<Result<(Cell, orm::Row), Value>> {
     let m = &o.panel.models[index].model;
-    let Some(id) = id_of(a) else { return Ok(Err(o.not_found())) };
-    Ok(match find(m, id).map_err(database(span))? {
+    let Some(id) = id_of(m, a) else { return Ok(Err(o.not_found())) };
+    Ok(match find(m, &id).map_err(database(span))? {
         Some(row) => Ok((id, row)),
         None => Err(o.not_found()),
     })
@@ -823,7 +851,7 @@ pub fn edit_page(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         let at = names.iter().position(|n| *n == f.name);
         form_text(at.and_then(|at| row.get(at)).unwrap_or(&Cell::Null), f.kind)
     };
-    form_page(&o, index, Some((id, &row)), &held, Vec::new(), None, span)
+    form_page(&o, index, Some((&id, &row)), &held, Vec::new(), None, span)
 }
 
 pub fn save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -852,22 +880,22 @@ pub fn save(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     }
     let again = |f: &Field| sent(f, &o.s.form);
     if !errors.is_empty() {
-        also(&mut errors, rule_errors(&m, &record, Some(&Cell::Int(id))));
+        also(&mut errors, rule_errors(&m, &record, Some(&id)));
     }
     if errors.is_empty() {
-        match update_checked(&m, &Cell::Int(id), &record) {
+        match update_checked(&m, &id, &record) {
             Ok(()) => return done(see_other(&format!("{}?notice=saved", o.panel.base(index)))),
             Err(Refused::Missing) => return Ok(o.not_found()),
             Err(refused) => {
                 let (fields, general) = refusal(&o, refused, span)?;
                 errors.extend(fields);
                 if let Some(general) = general {
-                    return form_page(&o, index, Some((id, &row)), &again, errors, Some(general), span);
+                    return form_page(&o, index, Some((&id, &row)), &again, errors, Some(general), span);
                 }
             }
         }
     }
-    form_page(&o, index, Some((id, &row)), &again, errors, None, span)
+    form_page(&o, index, Some((&id, &row)), &again, errors, None, span)
 }
 
 pub fn confirm(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -880,7 +908,7 @@ pub fn confirm(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         Ok((id, _)) => id,
         Err(answer) => return Ok(answer),
     };
-    done(page(200, pages::confirm(&o.panel, &o.viewer, index, id)))
+    done(page(200, pages::confirm(&o.panel, &o.viewer, index, &id.as_text(), &id_path(&id))))
 }
 
 pub fn delete(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
@@ -889,9 +917,9 @@ pub fn delete(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
         Err(answer) => return Ok(answer),
     };
     let Some(index) = o.model() else { return Ok(o.not_found()) };
-    let Some(id) = id_of(a) else { return Ok(o.not_found()) };
     let m = &o.panel.models[index].model;
-    match orm::delete_checked(m, &Query::eq("id", Cell::Int(id))) {
+    let Some(id) = id_of(m, a) else { return Ok(o.not_found()) };
+    match orm::delete_checked(m, &Query::eq("id", id)) {
         Ok(0) => return Ok(o.not_found()),
         Ok(_) => {}
         // Rows of another model still belong to it: said, and nothing is deleted.

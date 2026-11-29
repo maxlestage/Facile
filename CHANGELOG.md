@@ -34,6 +34,12 @@ The database: what the models and the queries of an application can now say.
   (`08:30:00`). They are checked like the other kinds, have their fields
   in the admin panel and their types in `facile make:model` (`token:uuid`,
   `photo:binary?`, `opens:time`).
+- **Added: ids that are not numbers.** `model("countries" {...} {id:
+  :text})` has ids its rows give (`"fr"`), `{id: :uuid}` ids Facile makes.
+  `db.find`, `db.update`, `db.delete`, `db.upsert`, `include`, `resource`
+  (`GET /api/countries/fr`) and the admin panel take them, and a
+  `belongs_to` to such a model keeps ids of its kind. Integer ids are as
+  fast as they were.
 - **Added: a field kept under another column name**: `field(:text
   {column: "e_mail"})`, for a table that exists already or a field renamed
   without moving its data.

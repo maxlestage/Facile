@@ -604,6 +604,10 @@ pub fn write_where(sql: &mut Sql, q: &Query) {
 pub fn write_order_limit(sql: &mut Sql, q: &Query, m: &Model) {
     if q.order.is_empty() {
         sql.push(" ORDER BY ").ident("id");
+        // Ids that are texts, byte by byte as everywhere else.
+        if sql.dialect == Dialect::Postgres && m.key != Kind::Int {
+            sql.push(" COLLATE \"C\"");
+        }
     } else {
         for (i, (c, desc)) in q.order.iter().enumerate() {
             sql.push(if i == 0 { " ORDER BY " } else { ", " });

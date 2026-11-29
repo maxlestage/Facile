@@ -37,7 +37,7 @@ taches = model("taches" {
 app("Projets") |> models([projets taches])
 ```
 
-Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {timestamps: false})`, `created_at` et `updated_at`.
+Chaque table a un `id` (entier, généré par la base) et, sauf `model(... {timestamps: false})`, `created_at` et `updated_at`. L'`id` peut être d'une autre sorte : voir [Des id qui ne sont pas des nombres](#des-id-qui-ne-sont-pas-des-nombres).
 
 | Sorte | Valeur Rythme |
 |---|---|
@@ -64,6 +64,23 @@ adhesions = model("adhesions" {
 ```
 
 Une deuxième ligne avec le même membre et la même équipe reçoit `Err({status: 409 ... fields: {membre_id: "est déjà pris" equipe_id: "est déjà pris"}})`, sur chaque base (un index unique là où la base en a : SQLite, PostgreSQL, MySQL, Nuage DB, MongoDB ; tenu par Facile sur les autres). Un groupe est une liste de champs, nommés par eux-mêmes ou par leur relation (`:membre` pour `membre_id`) ; une ligne où l'un d'eux est vide n'est jamais prise. `db.update_where` ne change pas un champ d'un groupe `unique` : changez ces lignes une à une avec `db.update`.
+
+### Des id qui ne sont pas des nombres
+
+```rythme
+pays = model("pays" {nom: field(:text {required: true})} {id: :text})              # un id que vous donnez : "fr"
+commandes = model("commandes" {total: :float pays: belongs_to("pays")} {id: :uuid})   # un id que fait Facile
+```
+
+| `id` | Une nouvelle ligne | Dans la base |
+|---|---|---|
+| `:int` (par défaut) | reçoit le nombre suivant, de la base | une clé primaire entière |
+| `:uuid` | reçoit un nouvel UUID (version 4), sauf si elle en donne un | une clé primaire texte de 36 caractères |
+| `:text` | donne son id (`{id: "fr" nom: "France"}`) : 255 caractères au plus, sur une ligne ; sans lui, `422` sur `id` | une clé primaire texte |
+
+Tout ce qui prend un id prend ceux-là : `db.find(pays "fr")`, `db.update`, `db.delete`, `db.save`, `db.upsert` (qui insère la ligne quand aucune n'a cet id), `where(:id :in [...])`, `include` dans les deux sens, `resource` (`GET /api/pays/fr`, l'id écrit comme les chemins l'écrivent), et le panneau d'administration. Un `belongs_to` vers un tel modèle garde des id de sa sorte (`pays_id` est un texte ci-dessus). Un id qu'une autre ligne a déjà est refusé comme une valeur `unique` (`409`, sur `id`) ; un id ne change plus une fois la ligne écrite. Sans `order_by`, les lignes viennent selon leur id : en textes, octet par octet.
+
+La sorte de `id` se choisit quand la table est faite : la changer pour une table qui a des lignes est une migration à vous.
 
 **Un autre nom de colonne.** `field(:text {column: "e_mail"})` garde le champ dans la colonne `e_mail` : pour une table qui existe déjà, ou un champ que vous renommez sans déplacer ses données. Les enregistrements, les requêtes, `resource` et le panneau d'administration emploient le nom du champ ; seuls `db.sql` et les migrations en SQL voient la colonne.
 
@@ -257,7 +274,7 @@ app("API") |> resource("/api/taches" taches)
 | Quand | Statut | Corps |
 |---|---|---|
 | le corps n'est pas un objet JSON (ni un formulaire) | `400` | `{"error": "le corps doit être un objet JSON"}` |
-| aucune ligne n'a cet `id` (un `id` qui n'est pas un nombre aussi : aucune ligne ne peut l'avoir) | `404` | `{"error": "not found"}` |
+| aucune ligne n'a cet `id` (un `id` qu'aucune ligne du modèle ne peut avoir aussi : pas un nombre, pas un UUID) | `404` | `{"error": "not found"}` |
 | une valeur `unique` est déjà prise | `409` | `{"status": 409, "error": "courriel est déjà pris", "fields": {"courriel": "est déjà pris"}}` |
 | les règles des champs refusent la ligne | `422` | `{"status": 422, "error": "...", "fields": {"titre": "est obligatoire"}}` |
 | la méthode n'a pas d'action (`resource(app chemin modele [:list :show])`) | `405` | avec l'en-tête `Allow` |

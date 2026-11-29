@@ -59,7 +59,7 @@ Each field gets the control of its kind and its rules:
 | `:uuid` | a line of text that takes a UUID; left empty in a new row, a `required` one is made |
 | `:binary` | a text area holding the bytes in Base64 |
 | `:json` | a text area holding JSON, shown on several lines |
-| `belongs_to("projects")` | the list of the projects (their id and their first text field) when `projects` is one of the panel's models and has 200 rows or fewer; a number field for the id otherwise |
+| `belongs_to("projects")` | the list of the projects (their id and their first text field) when `projects` is one of the panel's models and has 200 rows or fewer; a field for the id otherwise (a number, or a line of text when the ids of `projects` are texts or UUIDs) |
 
 A `required` field is required in the browser too. A new row starts with the `default` of its fields; a field left empty is saved empty.
 
@@ -67,8 +67,10 @@ What is sent is checked **by the rules of the fields, as `db.insert` and `db.upd
 
 Some fields are not the forms' to change:
 
-- the key `id` and the timestamps `created_at` and `updated_at` are shown, never changed;
+- the key `id` and the timestamps `created_at` and `updated_at` are shown, never changed; the form of a **new** row of a model with `{id: :text}` asks for its id, checked like a field (`is required`, `is already taken`), and a UUID is made;
 - **a field whose name contains `password`, `secret` or `token`** (`password_hash`, `api_token`, `client_secret`...) is never shown: it is not a column of the lists, cannot be searched, sorted nor filtered, and is not in the forms. Changing a row leaves it as it was. A model that *requires* such a field cannot get new rows from the panel: the form says so, and the row is made by your code.
+
+A row that others belong to (`belongs_to`, with `on_delete: :restrict`) is not deleted: the page says which rows hold it (status `409`). With `:cascade` or `:set_null` they follow it, as they do with `db.delete`.
 
 Forms sent by another site are refused (`403`), the way [`mw.csrf`](/en/docs/security) refuses them, with or without the shield.
 
