@@ -559,3 +559,111 @@ fn a_host_that_is_not_a_name_is_not_sent_anywhere() {
         assert_eq!(location(host), (400, None), "{host}");
     }
 }
+
+#[test]
+fn settings_that_are_not_a_certificate_say_what_to_write() {
+    let app = |tls: &str| format!("fn home(req) = \"ok\"\napp(\"Wrong\") |> on_get(\"/\" home) |> settings({{tls: {tls}}})\n");
+    for (name, tls, expected) in [
+        ("tls-text", "\"cert.pem\"", "`tls` gives the certificate and its private key, two PEM files"),
+        ("tls-true", "true", "`{tls: {cert: \"cert.pem\" key: \"key.pem\"}}`"),
+        ("tls-no-key", "{cert: \"cert.pem\"}", "`tls` needs both the certificate and its private key"),
+        ("tls-no-cert", "{key: \"key.pem\"}", "`tls` needs both the certificate and its private key"),
+        ("tls-number", "{cert: 1 key: \"key.pem\"}", "`tls` names two PEM files, as texts"),
+        ("tls-empty", "{cert: \"\" key: \"key.pem\"}", "`tls` names two PEM files, as texts"),
+        ("tls-http2", "{cert: \"c\" key: \"k\" http2: :yes}", "`http2` is `true`"),
+        ("tls-redirect", "{cert: \"c\" key: \"k\" redirect: 0}", "`redirect` is the port that answers plain HTTP"),
+        ("tls-redirect-text", "{cert: \"c\" key: \"k\" redirect: \"80\"}", "`{redirect: 80}`"),
+        ("tls-challenges", "{cert: \"c\" key: \"k\" challenges: true}", "`challenges` is the folder a certificate tool writes in"),
+        ("tls-unknown", "{cert: \"c\" key: \"k\" certificate: \"c\"}", "`tls` has no `certificate`: it takes `cert`, `key`, `http2`, `redirect` and `challenges`"),
+    ] {
+        let said = support::load_error(name, &[("app.ry", &app(tls))]);
+        assert!(said.contains(expected), "{name}: {said}");
+    }
+    // What is well written is read as written; the files are only opened when the server starts.
+    support::with_app(
+        "tls-settings",
+        &[("app.ry", &app("{cert: \"certs/fullchain.pem\" key: \"certs/privkey.pem\" http2: false redirect: 8080 challenges: \"acme\"}"))],
+        |rt| {
+            let tls = rt.settings.tls.clone().expect("the settings of TLS");
+            assert_eq!((tls.cert.as_str(), tls.key.as_str()), ("certs/fullchain.pem", "certs/privkey.pem"));
+            assert_eq!((tls.http2, tls.redirect, tls.challenges.as_deref()), (false, Some(8080), Some("acme")));
+        },
+    );
+    support::with_app("tls-defaults", &[("app.ry", &app("{cert: \"c.pem\" key: \"k.pem\"}"))], |rt| {
+        let tls = rt.settings.tls.clone().unwrap();
+        assert_eq!((tls.http2, tls.redirect, tls.challenges), (true, None, None));
+    });
+    support::with_app("tls-none", &[("app.ry", "fn home(req) = \"ok\"\napp(\"Plain\") |> on_get(\"/\" home)\n")], |rt| {
+        assert!(rt.settings.tls.is_none());
+    });
+}
+
+/// A server whose connections may stay silent for a second, and whose requests must arrive within a second.
+fn impatient(name: &str, keep_alive: u64) -> (sockets::Server, Certificate) {
+    secure::serve_with(name, APP, 1, true, move |config| {
+        config.keep_alive = Duration::from_secs(keep_alive);
+        config.read_timeout = Duration::from_secs(1);
+    })
+}
+
+#[test]
+fn silent_connections_are_closed_as_tls_and_http_2_close() {
+    let (server, cert) = impatient("idle", 1);
+    // HTTP/1.1: TLS says goodbye (the client reads a clean end, not a cut).
+    let mut h1 = connect(server.port, &cert, &["http/1.1"]);
+    h1.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut chunk = [0u8; 4096];
+    let n = h1.read(&mut chunk).unwrap();
+    assert!(String::from_utf8_lossy(&chunk[..n]).ends_with("bonjour"));
+    // HTTP/2: the client is told which requests were handled, then the same goodbye.
+    let mut h2 = H2::connect(server.port, &cert);
+    h2.request(1, "GET", "/", &[]);
+    assert_eq!(h2.response(1).body, "bonjour");
+    let started = std::time::Instant::now();
+    assert_eq!(h1.read(&mut chunk).expect("the goodbye of TLS"), 0);
+    let goaway = loop {
+        let frame = h2.next().expect("a GOAWAY before the end");
+        if frame.kind == GOAWAY {
+            break frame;
+        }
+    };
+    assert_eq!(goaway.payload, [0, 0, 0, 1, 0, 0, 0, 0]);
+    assert_eq!(h2.stream.read(&mut chunk).expect("the goodbye of TLS"), 0);
+    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_request_that_does_not_arrive_is_given_up_alone() {
+    let (server, cert) = impatient("slow-body", 60);
+    let mut h2 = H2::connect(server.port, &cert);
+    let post = block(&[(":method", "POST"), (":scheme", "https"), (":path", "/echo")]);
+    h2.send(HEADERS, END_HEADERS, 1, &post);
+    h2.send(DATA, 0, 1, b"the beginning");
+    let reset = h2.next_of_a_stream().expect("the stream is reset");
+    // CANCEL: this request was given up; the connection is not.
+    assert_eq!((reset.kind, reset.stream, reset.payload), (RST_STREAM, 1, vec![0, 0, 0, 8]));
+    h2.request(3, "GET", "/", &[]);
+    assert_eq!(h2.response(3).body, "bonjour");
+    // The same patience in HTTP/1.1 over TLS: there, the connection is the request.
+    let mut h1 = connect(server.port, &cert, &["http/1.1"]);
+    h1.write_all(b"POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\nthe beginning").unwrap();
+    let started = std::time::Instant::now();
+    assert!(read_all(&mut h1).is_empty());
+    assert!(started.elapsed() < Duration::from_secs(8));
+}
+
+#[test]
+fn a_handshake_that_does_not_end_is_given_up() {
+    let (server, cert) = secure::serve("slow-handshake", APP, 1, true);
+    let mut silent = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    silent.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    // The beginning of a handshake, and nothing more.
+    silent.write_all(&[0x16, 0x03, 0x01]).unwrap();
+    let started = std::time::Instant::now();
+    let mut rest = Vec::new();
+    let _ = silent.read_to_end(&mut rest);
+    let waited = started.elapsed();
+    // Ten seconds, counted by a clock that looks once a second.
+    assert!(waited > Duration::from_secs(8) && waited < Duration::from_secs(14), "{waited:?}");
+    assert_eq!(https(server.port, &cert, "GET", "/", &[], "").body, "bonjour");
+}

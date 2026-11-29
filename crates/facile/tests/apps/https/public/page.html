@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>HTTPS</title></head>
+<body>
+<p id="out">...</p>
+<script>
+// Which protocol brought the page and its requests, and whether a socket opens.
+var out = document.getElementById("out");
+var result = { page: performance.getEntriesByType("navigation")[0].nextHopProtocol };
+var socket = new WebSocket("wss://" + location.host + "/ws");
+socket.onopen = function () { socket.send("hello"); };
+socket.onerror = function () { result.socket = "error"; out.textContent = JSON.stringify(result); };
+socket.onmessage = function (e) {
+  result.socket = e.data;
+  socket.close();
+  fetch("/echo", { method: "POST", body: JSON.stringify({ a: 1 }) })
+    .then(function (r) { return r.text(); })
+    .then(function (text) {
+      result.fetch = text;
+      result.fetched = performance.getEntriesByType("resource").filter(function (r) { return r.name.endsWith("/echo"); })[0].nextHopProtocol;
+      out.dataset.done = "yes";
+      out.textContent = JSON.stringify(result);
+    });
+};
+</script>
+</body>
+</html>

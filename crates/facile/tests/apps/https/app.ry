@@ -1,0 +1,16 @@
+# What tests/browser/https.cjs opens in Chromium over HTTPS: a page, a
+# request made by its script, and a WebSocket.
+fn echo(req) = match req.json()
+  Ok(v) -> json({received: v})
+  Err(e) -> problem(400 e)
+end
+
+fn talk(event) = match event.type
+  :message -> [ws.send("echo: {event.text}")]
+  _ -> []
+end
+
+app("Https")
+  |> assets("/static" "public")
+  |> on_post("/echo" echo)
+  |> on_ws("/ws" talk)
