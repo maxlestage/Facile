@@ -1760,6 +1760,71 @@ mod tests {
         assert!(!waf_refuses("/static/style.css"));
     }
 
+    fn with_headers(headers: &[(&str, &str)]) -> Request {
+        crate::testing::request("GET", "/", headers, "")
+    }
+
+    #[test]
+    fn the_firewall_reads_headers_and_leaves_browsers_alone() {
+        // What browsers, robots of search engines and proxies really send.
+        let usual = [
+            ("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+            ("user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"),
+            ("user-agent", "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0"),
+            ("user-agent", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+            ("user-agent", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"),
+            ("user-agent", "curl/8.5.0"),
+            ("referer", "https://www.example.com/search?q=chaussures+de+course&page=2#resultats"),
+            ("origin", "https://app.example.com"),
+            ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
+            ("accept-language", "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7"),
+            ("accept-encoding", "gzip, deflate, br, zstd"),
+            ("sec-ch-ua", "\"Chromium\";v=\"126\", \"Not.A/Brand\";v=\"8\""),
+            ("sec-fetch-dest", "document"),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-site", "same-origin"),
+            ("sec-purpose", "prefetch;prerender"),
+            ("priority", "u=0, i"),
+            ("cache-control", "max-age=0"),
+            ("upgrade-insecure-requests", "1"),
+            ("x-requested-with", "XMLHttpRequest"),
+            ("x-forwarded-for", "203.0.113.7, 10.0.0.1"),
+            ("forwarded", "for=192.0.2.60;proto=https;by=203.0.113.43"),
+            ("via", "1.1 vegur"),
+            ("range", "bytes=0-1023"),
+            ("if-none-match", "\"813ace3f746840eecf91\""),
+            ("content-type", "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW"),
+            ("idempotency-key", "8e03978e-40d5-43e8-bc93-6894a57f9324"),
+            ("x-hub-signature-256", "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"),
+        ];
+        assert!(!waf(&with_headers(&usual), true));
+        for h in usual {
+            assert!(!waf(&with_headers(&[h]), true), "{h:?}");
+        }
+        // An attack in any header that is read.
+        for attack in [
+            ("user-agent", "${jndi:ldap://x/a}"),
+            ("User-Agent", "Mozilla/5.0 ${JNDI:ldap://x/a}"),
+            ("referer", "https://x.example/?q=<script>alert(1)</script>"),
+            ("x-forwarded-for", "1.2.3.4' OR '1'='1"),
+            ("x-api-version", "1 UNION SELECT 2"),
+            ("x-file", "..%2f..%2fetc/passwd"),
+            ("x-cmd", "a;cat /etc/hosts"),
+        ] {
+            assert!(waf(&with_headers(&[attack]), true), "{attack:?}");
+            assert!(!waf(&with_headers(&[attack]), false), "{attack:?}");
+        }
+        // Secrets are not read: what they hold is not for the firewall to see, nor to refuse.
+        for secret in [
+            ("authorization", "Bearer ../<script>"),
+            ("Proxy-Authorization", "Basic ${jndi:x}"),
+            ("cookie", "note=<script>; a=' or '1'='1"),
+            ("X-Api-Key", "k_../<script>_0123456789"),
+        ] {
+            assert!(!waf(&with_headers(&[secret]), true), "{secret:?}");
+        }
+    }
+
     #[test]
     fn robots_are_the_same() {
         // `starts_with_lower` reads the paths as written: in lowercase.
@@ -1982,6 +2047,96 @@ mod tests {
         assert!(lines(API_CSP, Level::Api, false).contains("cache-control: no-store\r\n"));
         // A policy that would start another header is left out, not written.
         assert!(!lines("x\r\nset-cookie: a=b", Level::Recommended, false).contains("set-cookie"));
+    }
+
+    #[test]
+    fn a_rate_with_a_burst() {
+        let id = next_limiter() + (1 << 41);
+        let (hour, burst) = (Duration::from_secs(3600), 3);
+        // Three at once; the fourth waits for the hour its turn takes, and costs nothing.
+        for n in 0..burst {
+            assert_eq!(over_rate(id, hour, burst, "1.2.3.4"), None, "{n}");
+        }
+        for _ in 0..3 {
+            let wait = over_rate(id, hour, burst, "1.2.3.4").expect("over the rate");
+            assert!((3590..=3600).contains(&wait), "{wait}");
+        }
+        // Each address, and each limit, has its own.
+        assert_eq!(over_rate(id, hour, burst, "5.6.7.8"), None);
+        assert_eq!(over_rate(id + 1, hour, burst, "1.2.3.4"), None);
+        // A fast rate lets a request in again as soon as its interval has passed.
+        let (short, id) = (Duration::from_millis(20), id + 2);
+        assert_eq!((over_rate(id, short, 1, "1.2.3.4"), over_rate(id, short, 1, "1.2.3.4")), (None, Some(1)));
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(over_rate(id, short, 1, "1.2.3.4"), None);
+        // What the options say.
+        let record = |fields: Vec<(&str, i64)>| facile_core::util::record(fields.into_iter().map(|(k, n)| (k, Value::Int(n))).collect());
+        assert_eq!(limit_of(Some(&Value::Int(600))), Some(Limit::PerMinute(600)));
+        assert_eq!(
+            limit_of(Some(&record(vec![("per_second", 20), ("burst", 100)]))),
+            Some(Limit::Bucket { interval: Duration::from_millis(50), burst: 100 })
+        );
+        assert_eq!(
+            limit_of(Some(&record(vec![("per_minute", 600)]))),
+            Some(Limit::Bucket { interval: Duration::from_millis(100), burst: 600 })
+        );
+        assert_eq!(limit_of(Some(&record(vec![("burst", 5)]))), None);
+        assert_eq!(limit_of(None), None);
+    }
+
+    #[test]
+    fn refusals_in_each_format() {
+        let body = |r: &Response| String::from_utf8_lossy(r.body.as_slice()).into_owned();
+        let r = Refusal::of(&WAF_BLOCKED).response(Format::Json, None);
+        assert_eq!(
+            (r.status, r.header("content-type"), body(&r).as_str()),
+            (403, Some("application/json"), "{\"error\":\"request refused by the firewall\"}")
+        );
+        let r = RATE_LIMITED.with("retry-after", "7".into()).response(Format::Problem, Some("abc-1"));
+        assert_eq!((r.status, r.header("content-type"), r.header("retry-after")), (429, Some("application/problem+json"), Some("7")));
+        assert_eq!(
+            body(&r),
+            "{\"type\":\"about:blank\",\"title\":\"Too Many Requests\",\"status\":429,\"code\":\"rate_limited\",\"detail\":\"Too many requests, slow down.\",\"request_id\":\"abc-1\"}"
+        );
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        let r = Refusal::of(&CSRF_REJECTED).response(Format::Problem, None);
+        assert!(!body(&r).contains("request_id") && body(&r).ends_with("\"detail\":\"Cross-site request rejected.\"}"), "{}", body(&r));
+        let r = Refusal::of(&CSRF_REJECTED).response(Format::Text, None);
+        assert_eq!(
+            (r.header("content-type"), body(&r).as_str()),
+            (Some("text/plain; charset=utf-8"), "403 Forbidden: Cross-site request rejected.")
+        );
+        let r = Refusal::of(&INVALID_HOST).response(Format::Empty, None);
+        assert_eq!((r.status, r.header("content-type"), body(&r).as_str()), (421, None, ""));
+        // A robot is told what a missing page tells, whatever the format.
+        let r = Refusal::of(&BOT_BLOCKED).response(Format::Json, None);
+        assert_eq!((r.status, r.header("content-type"), body(&r).as_str()), (404, Some("text/plain; charset=utf-8"), "Not Found"));
+        let r = Refusal::of(&BOT_BLOCKED).response(Format::Problem, None);
+        assert!(body(&r).contains("\"status\":404,\"code\":\"not_found\"") && !body(&r).contains("bot"), "{}", body(&r));
+        // Every sentence goes into JSON as it is.
+        for k in [
+            &WAF_BLOCKED,
+            &BOT_BLOCKED,
+            &CSRF_REJECTED,
+            &RATE_LIMITED,
+            &BANNED,
+            &BODY_TOO_LARGE,
+            &UNSUPPORTED_TYPE,
+            &BASIC_REQUIRED,
+            &UNAUTHORIZED,
+            &API_KEY_REQUIRED,
+            &IP_BLOCKED,
+            &INVALID_HOST,
+            &MISSING_HOST,
+            &INVALID_SIGNATURE,
+        ] {
+            for text in [k.error, k.detail, k.code] {
+                assert!(!text.contains(['"', '\\']) && !text.chars().any(char::is_control), "{text}");
+            }
+            let parsed: serde_json::Value =
+                serde_json::from_slice(Refusal::of(k).response(Format::Problem, Some("id")).body.as_slice()).unwrap();
+            assert_eq!(parsed["status"].as_u64(), Some(u64::from(k.status)));
+        }
     }
 
     #[test]
