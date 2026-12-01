@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the ready-to-use `facile` program for Linux, macOS and Windows when a
+# Builds the ready-to-use `facile` program for Linux and macOS when a
 # version tag (like v0.2.0) is pushed, or when started by hand (Actions →
 # Release → Run workflow, for the version of Cargo.toml), and puts it on
 # Cloudflare R2, in the bucket `rythme`, under facile/<tag>/ and
@@ -62,9 +62,6 @@ jobs:
           - os: macos-latest
             target: x86_64-apple-darwin
             archive: facile-macos-x86_64.tar.gz
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive: facile-windows-x86_64.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -73,13 +70,10 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked -p facile --target ${{ matrix.target }}
-      - name: Package (Linux, macOS)
-        if: runner.os != 'Windows'
+      # The server of Facile uses what Linux and macOS give (signals, SO_REUSEPORT):
+      # on Windows, it runs in WSL.
+      - name: Package
         run: tar -czf ${{ matrix.archive }} -C target/${{ matrix.target }}/release facile
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Compress-Archive -Path target/${{ matrix.target }}/release/facile.exe -DestinationPath ${{ matrix.archive }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}

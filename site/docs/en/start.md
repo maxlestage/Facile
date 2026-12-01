@@ -4,7 +4,7 @@ Facile is the web framework of the [Rythme](https://github.com/maxlestage/Rythme
 
 ## Install
 
-Facile is installed with Rythme, as a ready-to-use program: no Rust, no Cargo. If Rythme is not there yet, its installer puts it first (on Windows: `irm https://raw.githubusercontent.com/maxlestage/Rythme/master/install.ps1 | iex`):
+Facile is installed with Rythme, as a ready-to-use program: no Rust, no Cargo. If Rythme is not there yet, its installer puts it first. Facile runs on Linux and macOS; on Windows, in WSL:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh

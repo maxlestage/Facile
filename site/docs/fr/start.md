@@ -4,7 +4,7 @@ Facile est le framework web du langage [Rythme](https://github.com/maxlestage/Ry
 
 ## Installer
 
-Facile s'installe avec Rythme, en programme prêt à l'emploi : ni Rust ni Cargo. Si Rythme n'est pas encore là, son installeur le pose d'abord (sous Windows : `irm https://raw.githubusercontent.com/maxlestage/Rythme/master/install.ps1 | iex`) :
+Facile s'installe avec Rythme, en programme prêt à l'emploi : ni Rust ni Cargo. Si Rythme n'est pas encore là, son installeur le pose d'abord. Facile tourne sous Linux et macOS ; sous Windows, dans WSL :
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh
