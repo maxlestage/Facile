@@ -76,11 +76,11 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    # Both Mac processors on one runner: macOS runners are scarce, and a second macOS
-    # job was often never given one.
+    # Both Mac processors on one Intel runner (it builds for Apple chips too): the arm64
+    # macOS runners were often never given to a job.
     name: Build (macOS arm64 and x86_64)
     needs: version
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
