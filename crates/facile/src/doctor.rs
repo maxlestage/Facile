@@ -240,10 +240,7 @@ pub fn checks(file: &Path, port: Option<u16>, production: bool) -> Vec<Check> {
                     &format!("islands: {components} component(s) in client/, but this facile has no WebAssembly runtime"),
                     &format!("îlots : {components} composant(s) dans client/, mais ce facile n'a pas de runtime WebAssembly"),
                 ),
-                tr(
-                    "install it again: `cargo install --git https://github.com/maxlestage/Facile facile --locked`",
-                    "réinstallez-le : `cargo install --git https://github.com/maxlestage/Facile facile --locked`",
-                ),
+                tr("install it again: `rythme install facile`", "réinstallez-le : `rythme install facile`"),
             ));
         }
     }

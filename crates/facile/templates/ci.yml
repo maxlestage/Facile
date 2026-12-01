@@ -16,9 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo install --git https://github.com/maxlestage/Facile facile --locked
+      # Rythme with its installer, then Facile with Rythme: no Rust needed.
+      - run: curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: rythme install facile
       - run: facile check .
       - run: facile test .
 

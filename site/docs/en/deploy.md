@@ -8,7 +8,7 @@ facile serve my-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` writes a two-stage `Dockerfile`: building `facile` (`cargo install`, where `--features http3` or `--features mongodb` are added when the application needs [HTTP/3](#http-3) or [MongoDB](#databases)), then a light image that holds only the binary and the application, run by a user that is not root (`app`, uid 10001), who owns `/app/data` and may write nowhere else.
+`facile new` writes a `Dockerfile` for a light image: Rythme's installer, then `rythme install facile`, put the ready-to-use programs in it (no Rust), with the application, run by a user that is not root (`app`, uid 10001), who owns `/app/data` and may write nowhere else. [HTTP/3](#http-3) and [MongoDB](#databases) need Facile built from its source, in a build stage (below).
 
 ```sh
 docker build -t my-app .
@@ -196,7 +196,7 @@ Facile · Shop · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · prod
 - **One UDP socket per worker.** The system gives all the datagrams of one client address to the same worker. A client whose address changes (a phone leaving Wi-Fi) is not followed: it connects again, as it would over TCP.
 - **WebSocket** stays on TCP (`wss://`), as with HTTP/2: browsers do this by themselves.
 
-**With Docker**, the feature goes on the `cargo install` line of the `Dockerfile` that `facile new` writes (a comment marks the place), and the image opens the UDP port next to the TCP one:
+**With Docker**, the ready-to-use program has no HTTP/3: build Facile from its source in a first stage, with the feature, and open the UDP port next to the TCP one:
 
 ```dockerfile
 FROM rust:1-bookworm AS build
@@ -246,7 +246,7 @@ release: bin/facile db:migrate site
 web: exec bin/facile serve site
 ```
 
-`facile` holds SQLite, PostgreSQL, MySQL/MariaDB, Redis and Nuage DB. MongoDB is added when it is built, because its driver is large: in the `Dockerfile` that `facile new` writes, add `--features mongodb` to the `cargo install` (or `cargo build`) line. A `mongodb://` URL given to a `facile` built without it stops the server at startup, with the command to install it.
+`facile` holds SQLite, PostgreSQL, MySQL/MariaDB, Redis and Nuage DB. MongoDB is added when it is built, because its driver is large: build Facile from its source with `--features mongodb`, in a build stage of the `Dockerfile` as for HTTP/3 above. A `mongodb://` URL given to a `facile` built without it stops the server at startup, with the command to install it.
 
 ## Health checks and metrics
 

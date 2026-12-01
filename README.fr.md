@@ -64,7 +64,8 @@ chaque requête.
 ## Démarrer
 
 ```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked
+curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh   # Rythme, s'il n'est pas déjà là
+rythme install facile
 facile new mon-app
 cd mon-app && facile dev
 ```

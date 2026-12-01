@@ -4,14 +4,15 @@ Facile is the web framework of the [Rythme](https://github.com/maxlestage/Rythme
 
 ## Install
 
-Facile installs with Cargo (Rust 1.89 or newer):
+Facile is installed with Rythme, as a ready-to-use program: no Rust, no Cargo. If Rythme is not there yet, its installer puts it first (on Windows: `irm https://raw.githubusercontent.com/maxlestage/Rythme/master/install.ps1 | iex`):
 
 ```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked
+curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh
+rythme install facile
 facile version
 ```
 
-The `facile` command holds everything, in one program of about 32 MB: the HTTP engine (with HTTPS, HTTP/2 and WebSocket), the Rythme interpreter, the ORM with its databases (in memory, SQLite, PostgreSQL, MySQL and MariaDB, Redis, Nuage DB), and the WebAssembly modules it serves to browsers. Two things are only compiled when asked, because they bring many dependencies: MongoDB (`--features mongodb`) and HTTP/3 (`--features http3`), added at the end of the `cargo install` line.
+The `facile` command holds everything, in one program of about 32 MB: the HTTP engine (with HTTPS, HTTP/2 and WebSocket), the Rythme interpreter, the ORM with its databases (in memory, SQLite, PostgreSQL, MySQL and MariaDB, Redis, Nuage DB), and the WebAssembly modules it serves to browsers. Two things are only compiled when asked, because they bring many dependencies: MongoDB (`--features mongodb`) and HTTP/3 (`--features http3`), which need Facile built from its source: `cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb`.
 
 ## A first application
 

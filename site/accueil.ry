@@ -55,8 +55,8 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
         a({class: "btn btn-primary" href: textes.lien(lang "/docs/start") "data-magnetic": true} [t.lire_guide icones.fleche])
         a({class: "btn" href: mise_en_page.depot rel: "noopener"} [icones.github t.voir_code])
       ])
-      div({class: "terminal" "data-reveal": 4 "data-copy": "cargo install --git https://github.com/maxlestage/Facile facile\nfacile new mon-app && facile dev mon-app"} [
-        div([span({class: "prompt"} "$ ") span({class: "cmd"} "cargo install --git …/Facile facile")])
+      div({class: "terminal" "data-reveal": 4 "data-copy": "rythme install facile\nfacile new mon-app && facile dev mon-app"} [
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "rythme install facile")])
         div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app && facile dev mon-app")])
         div({class: "comment"} "→ http://localhost:3000")
       ])
@@ -201,7 +201,7 @@ fn appel(t lang) = section({class: "section"} [
     div({class: "final" "data-reveal": 0} [
       h2([t.final_titre])
       p([t.final_texte])
-      div({class: "terminal" "data-copy": "cargo install --git https://github.com/maxlestage/Facile facile\nfacile new mon-app\nfacile dev mon-app"} [
+      div({class: "terminal" "data-copy": "rythme install facile\nfacile new mon-app\nfacile dev mon-app"} [
         div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app")])
         div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile dev mon-app")])
         div({class: "comment"} "✓ Facile · mon-app · http://localhost:3000")

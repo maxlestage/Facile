@@ -63,7 +63,8 @@ Rythme compiled to WebAssembly, and a security shield in front of every request.
 ## Getting started
 
 ```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked
+curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh   # Rythme, if not there yet
+rythme install facile
 facile new my-app
 cd my-app && facile dev
 ```

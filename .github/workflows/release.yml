@@ -1,0 +1,114 @@
+name: Release
+
+# Builds the ready-to-use `facile` program for Linux, macOS and Windows when a
+# version tag (like v0.2.0) is pushed, and puts it on Cloudflare R2, in the
+# bucket `rythme`, under facile/<tag>/ and facile/latest/, with SHA256SUMS.
+# `rythme install facile` downloads it from there and checks the checksum:
+# no Rust or cargo needed. Needs the secrets R2_ACCESS_KEY_ID and
+# R2_SECRET_ACCESS_KEY (an R2 API token with Object Read & Write on the
+# bucket); without them, the files stay as the artifact `facile-release` of
+# the run.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  R2_ENDPOINT: https://9e894b0318427c33504d675c5d225006.r2.cloudflarestorage.com
+  R2_BUCKET: rythme
+
+jobs:
+  version:
+    name: Tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          crate="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "v$crate" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME does not match the version $crate of Cargo.toml"
+            exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu runner: the program then works with older glibc too.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive: facile-linux-x86_64.tar.gz
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: facile-linux-arm64.tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: facile-macos-arm64.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive: facile-macos-x86_64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: facile-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked -p facile --target ${{ matrix.target }}
+      - name: Package (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: tar -czf ${{ matrix.archive }} -C target/${{ matrix.target }}/release facile
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path target/${{ matrix.target }}/release/facile.exe -DestinationPath ${{ matrix.archive }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish on Cloudflare R2
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum facile-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: facile-release
+          path: dist
+      - name: No R2 secrets
+        if: env.AWS_ACCESS_KEY_ID == ''
+        run: |
+          echo "::notice::No R2_ACCESS_KEY_ID secret: the files are in the artifact facile-release; put them on R2 under facile/<tag>/ and facile/latest/ by hand."
+      - name: Upload to R2 (facile/<tag>/, then facile/latest/)
+        if: env.AWS_ACCESS_KEY_ID != '' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          for dest in "facile/$GITHUB_REF_NAME" facile/latest; do
+            age=31536000; [ "$dest" = facile/latest ] && age=300
+            aws s3 cp dist "s3://$R2_BUCKET/$dest/" --recursive --endpoint-url "$R2_ENDPOINT" \
+              --cache-control "public, max-age=$age" --only-show-errors
+          done
+          curl -fsS "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/facile/latest/SHA256SUMS"

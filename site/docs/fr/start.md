@@ -4,14 +4,15 @@ Facile est le framework web du langage [Rythme](https://github.com/maxlestage/Ry
 
 ## Installer
 
-Facile s'installe avec Cargo (Rust 1.89 ou plus récent) :
+Facile s'installe avec Rythme, en programme prêt à l'emploi : ni Rust ni Cargo. Si Rythme n'est pas encore là, son installeur le pose d'abord (sous Windows : `irm https://raw.githubusercontent.com/maxlestage/Rythme/master/install.ps1 | iex`) :
 
 ```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked
+curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh
+rythme install facile
 facile version
 ```
 
-La commande `facile` contient tout, dans un seul programme d'environ 32 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Deux choses ne sont compilées que sur demande, parce qu'elles apportent beaucoup de dépendances : MongoDB (`--features mongodb`) et HTTP/3 (`--features http3`), ajoutés à la fin de la ligne `cargo install`.
+La commande `facile` contient tout, dans un seul programme d'environ 32 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Deux choses ne sont compilées que sur demande, parce qu'elles apportent beaucoup de dépendances : MongoDB (`--features mongodb`) et HTTP/3 (`--features http3`), qui demandent de compiler Facile depuis sa source : `cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb`.
 
 ## Une première application
 

@@ -1,15 +1,12 @@
-# Builds Facile, then a small image with the binary and the application,
-# run by a user that is not root.
-FROM rust:1-bookworm AS build
-RUN rustup target add wasm32-unknown-unknown
-# What is only compiled when asked goes at the end of this line:
-# `--features http3` (HTTP/3), `--features mongodb`, or `--features "http3 mongodb"`.
-RUN cargo install --git https://github.com/maxlestage/Facile facile --locked
-
+# A small image with Facile and the application, run by a user that is not
+# root. Rythme is installed by its installer, then Facile by Rythme: ready-to-
+# use programs, no Rust. (HTTP/3 or MongoDB need Facile built from its source,
+# in a `rust:1-bookworm` stage: see the deployment guide.)
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app app
-COPY --from=build /usr/local/cargo/bin/facile /usr/local/bin/facile
+RUN curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh -s -- --dir /usr/local/bin \
+    && rythme install facile --dir /usr/local/bin
 WORKDIR /app
 COPY . .
 # Without NUAGE_URL or DATABASE_URL the database is kept in /app/data, on the

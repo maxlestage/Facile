@@ -8,7 +8,7 @@ facile serve mon-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` écrit un `Dockerfile` en deux étapes : la compilation de `facile` (`cargo install`, où s'ajoutent `--features http3` ou `--features mongodb` quand l'application a besoin de [HTTP/3](#http-3) ou de [MongoDB](#bases-de-donnees)), puis une image légère qui ne contient que le binaire et l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs.
+`facile new` écrit un `Dockerfile` pour une image légère : l'installeur de Rythme, puis `rythme install facile`, y posent les programmes prêts à l'emploi (sans Rust), avec l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs. [HTTP/3](#http-3) et [MongoDB](#bases-de-donnees) demandent Facile compilé depuis sa source, dans une étape de compilation (plus bas).
 
 ```sh
 docker build -t mon-app .
@@ -196,7 +196,7 @@ Facile · Boutique · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · 
 - **Un socket UDP par worker.** Le système donne tous les datagrammes d'une adresse de client au même worker. Un client dont l'adresse change (un téléphone qui quitte le Wi-Fi) n'est pas suivi : il se reconnecte, comme il le ferait en TCP.
 - **WebSocket** reste sur TCP (`wss://`), comme avec HTTP/2 : les navigateurs le font d'eux-mêmes.
 
-**Avec Docker**, la fonctionnalité va sur la ligne `cargo install` du `Dockerfile` qu'écrit `facile new` (un commentaire marque l'endroit), et l'image ouvre le port UDP à côté du port TCP :
+**Avec Docker**, le programme prêt à l'emploi n'a pas HTTP/3 : compilez Facile depuis sa source dans une première étape, avec la fonctionnalité, et ouvrez le port UDP à côté du port TCP :
 
 ```dockerfile
 FROM rust:1-bookworm AS build
@@ -246,7 +246,7 @@ release: bin/facile db:migrate site
 web: exec bin/facile serve site
 ```
 
-`facile` contient SQLite, PostgreSQL, MySQL/MariaDB, Redis et Nuage DB. MongoDB s'ajoute à la compilation, parce que son pilote est gros : dans le `Dockerfile` qu'écrit `facile new`, ajoutez `--features mongodb` à la ligne `cargo install` (ou `cargo build`). Une URL `mongodb://` donnée à un `facile` compilé sans lui arrête le serveur au démarrage, avec la commande pour l'installer.
+`facile` contient SQLite, PostgreSQL, MySQL/MariaDB, Redis et Nuage DB. MongoDB s'ajoute à la compilation, parce que son pilote est gros : compilez Facile depuis sa source avec `--features mongodb`, dans une étape de compilation du `Dockerfile` comme pour HTTP/3 plus haut. Une URL `mongodb://` donnée à un `facile` compilé sans lui arrête le serveur au démarrage, avec la commande pour l'installer.
 
 ## Bilan de santé et métriques
 

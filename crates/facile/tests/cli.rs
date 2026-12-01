@@ -344,6 +344,10 @@ fn a_new_application_is_checked_tested_and_formatted() {
         docker.contains("useradd --system --uid 10001") && docker.contains("RUN mkdir -p data && chown app data\nUSER app\n"),
         "{docker}"
     );
+    // Facile comes from Rythme, as a ready-to-use program: no Rust in the image or the CI.
+    assert!(docker.contains("rythme install facile") && !docker.contains("cargo"), "{docker}");
+    let ci = read(&app, ".github/workflows/ci.yml");
+    assert!(ci.contains("rythme install facile") && !ci.contains("cargo install"), "{ci}");
     assert!(read(&app, "README.md").contains("HEROKU_API_KEY"));
     assert!(!read(&app, "README.md").contains("{{"));
     // English all through: the names of the code as well as its comments and what the page says.
