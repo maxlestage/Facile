@@ -56,12 +56,6 @@ jobs:
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             archive: facile-linux-arm64.tar.gz
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            archive: facile-macos-arm64.tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            archive: facile-macos-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -81,9 +75,40 @@ jobs:
           path: ${{ matrix.archive }}
           if-no-files-found: error
 
+  build-macos:
+    # Both Mac processors on one runner: macOS runners are scarce, and a second macOS
+    # job was often never given one.
+    name: Build (macOS arm64 and x86_64)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Build
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p facile --features "http3 mongodb" --target "$target"
+          done
+      - name: Package
+        run: |
+          tar -czf facile-macos-arm64.tar.gz -C target/aarch64-apple-darwin/release facile
+          tar -czf facile-macos-x86_64.tar.gz -C target/x86_64-apple-darwin/release facile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: facile-macos-arm64.tar.gz
+          path: facile-macos-arm64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: facile-macos-x86_64.tar.gz
+          path: facile-macos-x86_64.tar.gz
+          if-no-files-found: error
+
   publish:
     name: Publish on Cloudflare R2
-    needs: [version, build]
+    needs: [version, build, build-macos]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.version.outputs.tag }}
