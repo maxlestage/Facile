@@ -5,7 +5,7 @@
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app app
-RUN curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh -s -- --dir /usr/local/bin \
+RUN curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh -s -- --dir /usr/local/bin \
     && rythme install facile --dir /usr/local/bin
 WORKDIR /app
 COPY . .

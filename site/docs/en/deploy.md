@@ -174,13 +174,7 @@ When the server stops (`SIGTERM`), each HTTP/2 client is told which requests wer
 
 ### HTTP/3
 
-A `facile` built with HTTP/3 also serves it, over QUIC, on the UDP port of the same number as its HTTPS port. HTTP/3 is only compiled when asked, like MongoDB: add `--features http3` to the `cargo install` (or `cargo build`) line.
-
-```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
-```
-
-Then say it in the settings:
+The `facile` installed by `rythme install facile` also serves HTTP/3, over QUIC, on the UDP port of the same number as its HTTPS port. Say it in the settings:
 
 ```rythme
 settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" http3: true redirect: 80}})
@@ -196,22 +190,7 @@ Facile · Shop · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · prod
 - **One UDP socket per worker.** The system gives all the datagrams of one client address to the same worker. A client whose address changes (a phone leaving Wi-Fi) is not followed: it connects again, as it would over TCP.
 - **WebSocket** stays on TCP (`wss://`), as with HTTP/2: browsers do this by themselves.
 
-**With Docker**, the ready-to-use program has no HTTP/3: build Facile from its source in a first stage, with the feature, and open the UDP port next to the TCP one:
-
-```dockerfile
-FROM rust:1-bookworm AS build
-RUN rustup target add wasm32-unknown-unknown
-RUN cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
-
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=build /usr/local/cargo/bin/facile /usr/local/bin/facile
-WORKDIR /app
-COPY . .
-ENV PORT=443
-EXPOSE 443/tcp 443/udp 80/tcp
-CMD ["facile", "serve", "."]
-```
+**With Docker**, the image that `facile new` writes already has HTTP/3: open the UDP port next to the TCP one (`EXPOSE 443/tcp 443/udp 80/tcp`, and `-p 443:443/udp` when it runs).
 
 ```sh
 docker build -t my-app .
@@ -246,7 +225,7 @@ release: bin/facile db:migrate site
 web: exec bin/facile serve site
 ```
 
-`facile` holds SQLite, PostgreSQL, MySQL/MariaDB, Redis and Nuage DB. MongoDB is added when it is built, because its driver is large: build Facile from its source with `--features mongodb`, in a build stage of the `Dockerfile` as for HTTP/3 above. A `mongodb://` URL given to a `facile` built without it stops the server at startup, with the command to install it.
+`facile` holds SQLite, PostgreSQL, MySQL/MariaDB, Redis and Nuage DB. MongoDB too, in the program `rythme install facile` installs.
 
 ## Health checks and metrics
 

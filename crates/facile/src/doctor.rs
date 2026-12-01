@@ -333,8 +333,8 @@ fn https(t: &TlsSettings, port: u16, where_to_look: impl Fn() -> String, out: &m
         out.push(problem(
             tr(&format!("HTTP/3: {e}"), &format!("HTTP/3 : {e}")),
             tr(
-                "`cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3` builds it in",
-                "`cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3` l'ajoute",
+                "`rythme install facile` gives the ready-made program, which has it",
+                "`rythme install facile` donne le programme prêt à l'emploi, qui l'a",
             ),
         ));
     }

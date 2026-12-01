@@ -524,11 +524,5 @@ Une ligne demandée par son id est lue seule. Toute autre requête lit les ligne
 
 ### MongoDB
 
-Le pilote de MongoDB amène un grand arbre de crates : il n'est donc pas dans le `facile` installé par défaut :
-
-```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb
-```
-
-Sans lui, une URL `mongodb://` arrête l'application au démarrage en donnant cette commande. Chaque modèle est une collection, chaque ligne un document dont le `_id` est l'`id` de la ligne ; un champ vide n'est pas dans le document, et un champ `:json` est la valeur elle-même. Les filtres, le tri, `limit` et `offset` s'exécutent dans MongoDB. Sur un replica set (MongoDB Atlas), `db.transaction` est une transaction de MongoDB ; sur un serveur seul, qui n'en a pas, ce que la fonction a écrit est défait écriture par écriture quand elle échoue.
+Le `facile` qu'installe `rythme install facile` a le pilote de MongoDB. Un `facile` compilé depuis sa source sans la fonctionnalité `mongodb` s'arrête au démarrage sur une URL `mongodb://`, et le dit. Chaque modèle est une collection, chaque ligne un document dont le `_id` est l'`id` de la ligne ; un champ vide n'est pas dans le document, et un champ `:json` est la valeur elle-même. Les filtres, le tri, `limit` et `offset` s'exécutent dans MongoDB. Sur un replica set (MongoDB Atlas), `db.transaction` est une transaction de MongoDB ; sur un serveur seul, qui n'en a pas, ce que la fonction a écrit est défait écriture par écriture quand elle échoue.
 

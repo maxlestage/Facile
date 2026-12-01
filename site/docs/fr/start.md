@@ -7,12 +7,12 @@ Facile est le framework web du langage [Rythme](https://github.com/maxlestage/Ry
 Facile s'installe avec Rythme, en programme prêt à l'emploi : ni Rust ni Cargo. Si Rythme n'est pas encore là, son installeur le pose d'abord. Facile tourne sous Linux et macOS ; sous Windows, dans WSL :
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh
 rythme install facile
 facile version
 ```
 
-La commande `facile` contient tout, dans un seul programme d'environ 32 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Deux choses ne sont compilées que sur demande, parce qu'elles apportent beaucoup de dépendances : MongoDB (`--features mongodb`) et HTTP/3 (`--features http3`), qui demandent de compiler Facile depuis sa source : `cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb`.
+La commande `facile` contient tout, dans un seul programme d'environ 32 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Le programme qu'installe `rythme install facile` a aussi MongoDB et HTTP/3.
 
 ## Une première application
 

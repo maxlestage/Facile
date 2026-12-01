@@ -69,7 +69,8 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: Build
-        run: cargo build --release --locked -p facile --target ${{ matrix.target }}
+        # The ready-made program has everything: HTTP/3 and MongoDB too.
+        run: cargo build --release --locked -p facile --features "http3 mongodb" --target ${{ matrix.target }}
       # The server of Facile uses what Linux and macOS give (signals, SO_REUSEPORT):
       # on Windows, it runs in WSL.
       - name: Package

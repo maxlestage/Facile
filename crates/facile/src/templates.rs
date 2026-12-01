@@ -241,7 +241,7 @@ pub fn prepare(_: &std::path::Path) -> Result<(), String> {
 #[cfg(not(feature = "templates"))]
 pub fn render(_: &str, _: &rythme::value::Value) -> Result<String, String> {
     Err(facile_core::util::tr(
-        "this build of facile has no templates: install it with `cargo install --git https://github.com/maxlestage/Facile facile --features templates`",
-        "cette version de facile n'a pas les modèles : installez-la avec `cargo install --git https://github.com/maxlestage/Facile facile --features templates`",
+        "this build of facile has no templates: `rythme install facile` gives the ready-made program, which has them",
+        "cette version de facile n'a pas les modèles : `rythme install facile` donne le programme prêt à l'emploi, qui les a",
     ))
 }

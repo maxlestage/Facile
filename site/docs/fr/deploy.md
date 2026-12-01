@@ -174,13 +174,7 @@ Les routes **WebSocket** fonctionnent telles quelles sur le HTTPS du serveur (`w
 
 ### HTTP/3
 
-Un `facile` compilé avec HTTP/3 le sert aussi, sur QUIC, sur le port UDP du même numéro que son port HTTPS. HTTP/3 n'est compilé que sur demande, comme MongoDB : ajoutez `--features http3` à la ligne `cargo install` (ou `cargo build`).
-
-```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
-```
-
-Dites-le ensuite dans les réglages :
+Le `facile` qu'installe `rythme install facile` sert aussi HTTP/3, sur QUIC, sur le port UDP du même numéro que son port HTTPS. Dites-le dans les réglages :
 
 ```rythme
 settings(app {port: 443 tls: {cert: "/etc/facile/fullchain.pem" key: "/etc/facile/privkey.pem" http3: true redirect: 80}})
@@ -196,22 +190,7 @@ Facile · Boutique · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · 
 - **Un socket UDP par worker.** Le système donne tous les datagrammes d'une adresse de client au même worker. Un client dont l'adresse change (un téléphone qui quitte le Wi-Fi) n'est pas suivi : il se reconnecte, comme il le ferait en TCP.
 - **WebSocket** reste sur TCP (`wss://`), comme avec HTTP/2 : les navigateurs le font d'eux-mêmes.
 
-**Avec Docker**, le programme prêt à l'emploi n'a pas HTTP/3 : compilez Facile depuis sa source dans une première étape, avec la fonctionnalité, et ouvrez le port UDP à côté du port TCP :
-
-```dockerfile
-FROM rust:1-bookworm AS build
-RUN rustup target add wasm32-unknown-unknown
-RUN cargo install --git https://github.com/maxlestage/Facile facile --locked --features http3
-
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=build /usr/local/cargo/bin/facile /usr/local/bin/facile
-WORKDIR /app
-COPY . .
-ENV PORT=443
-EXPOSE 443/tcp 443/udp 80/tcp
-CMD ["facile", "serve", "."]
-```
+**Avec Docker**, l'image qu'écrit `facile new` a déjà HTTP/3 : ouvrez le port UDP à côté du port TCP (`EXPOSE 443/tcp 443/udp 80/tcp`, et `-p 443:443/udp` au lancement).
 
 ```sh
 docker build -t mon-app .
@@ -246,7 +225,7 @@ release: bin/facile db:migrate site
 web: exec bin/facile serve site
 ```
 
-`facile` contient SQLite, PostgreSQL, MySQL/MariaDB, Redis et Nuage DB. MongoDB s'ajoute à la compilation, parce que son pilote est gros : compilez Facile depuis sa source avec `--features mongodb`, dans une étape de compilation du `Dockerfile` comme pour HTTP/3 plus haut. Une URL `mongodb://` donnée à un `facile` compilé sans lui arrête le serveur au démarrage, avec la commande pour l'installer.
+`facile` contient SQLite, PostgreSQL, MySQL/MariaDB, Redis et Nuage DB. MongoDB aussi, dans le programme qu'installe `rythme install facile`.
 
 ## Bilan de santé et métriques
 

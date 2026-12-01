@@ -882,7 +882,7 @@ fn the_doctor_reads_the_certificate_as_the_server_does() {
         ran.fails()
             .says("go together (HTTP/1.1, HTTP/2)\n")
             .says("  ✗ HTTP/3: this `facile` was built without HTTP/3: build it with `--features http3`")
-            .says("--locked --features http3` builds it in");
+            .says("`rythme install facile` gives the ready-made program, which has it");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

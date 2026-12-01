@@ -524,10 +524,4 @@ A row asked for by its id is read alone. Any other query reads the rows of its t
 
 ### MongoDB
 
-The driver of MongoDB brings a large tree of crates, so it is not in the `facile` you install by default:
-
-```sh
-cargo install --git https://github.com/maxlestage/Facile facile --locked --features mongodb
-```
-
-Without it, a `mongodb://` URL stops the application at startup with this very command. Each model is a collection, each row a document whose `_id` is the row's `id`; an empty field is left out of the document, and a `:json` field is the value itself. Filters, sorting, `limit` and `offset` run in MongoDB. On a replica set (MongoDB Atlas), `db.transaction` is a transaction of MongoDB; on a single server, which has none, what the function wrote is undone write by write when it fails.
+The `facile` installed by `rythme install facile` has the driver of MongoDB. A `facile` built from its source without the feature `mongodb` stops at startup on a `mongodb://` URL, and says so. Each model is a collection, each row a document whose `_id` is the row's `id`; an empty field is left out of the document, and a `:json` field is the value itself. Filters, sorting, `limit` and `offset` run in MongoDB. On a replica set (MongoDB Atlas), `db.transaction` is a transaction of MongoDB; on a single server, which has none, what the function wrote is undone write by write when it fails.

@@ -794,7 +794,7 @@ fn addresses_of_databases() {
     #[cfg(not(feature = "mongodb"))]
     {
         let e = facile::orm::connect("mongodb://localhost/x").err().expect("not compiled in");
-        assert!(e.contains("has no MongoDB") && e.contains("--features mongodb"), "{e}");
+        assert!(e.contains("has no MongoDB") && e.contains("rythme install facile"), "{e}");
     }
 }
 

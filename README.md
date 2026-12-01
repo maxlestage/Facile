@@ -63,7 +63,7 @@ Rythme compiled to WebAssembly, and a security shield in front of every request.
 ## Getting started
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh   # Rythme, if not there yet
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # Rythme, if not there yet
 rythme install facile
 facile new my-app
 cd my-app && facile dev

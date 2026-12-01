@@ -134,8 +134,8 @@ pub fn open(url: &str) -> Result<Nuage, String> {
     #[cfg(not(feature = "nuage"))]
     {
         Err(tr(
-            "this build of facile has no Nuage DB in a folder: install it with `cargo install --git https://github.com/maxlestage/Facile facile --features nuage`, or give the address of a Nuage DB server in NUAGE_URL",
-            "cette version de facile n'a pas Nuage DB dans un dossier : installez-la avec `cargo install --git https://github.com/maxlestage/Facile facile --features nuage`, ou donnez l'adresse d'un serveur Nuage DB dans NUAGE_URL",
+            "this build of facile has no Nuage DB in a folder: `rythme install facile` gives the ready-made program, which has it, or give the address of a Nuage DB server in NUAGE_URL",
+            "cette version de facile n'a pas Nuage DB dans un dossier : `rythme install facile` donne le programme prêt à l'emploi, qui l'a, ou donnez l'adresse d'un serveur Nuage DB dans NUAGE_URL",
         ))
     }
 }

@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Rythme with its installer, then Facile with Rythme: no Rust needed.
-      - run: curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh
+      - run: curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: rythme install facile
       - run: facile check .

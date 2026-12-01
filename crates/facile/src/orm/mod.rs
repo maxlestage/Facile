@@ -248,10 +248,10 @@ pub fn opened_url() -> Option<&'static str> {
 fn not_compiled(name: &str, feature: &str) -> String {
     tr(
         &format!(
-            "this build of facile has no {name}: install it with `cargo install --git https://github.com/maxlestage/Facile facile --features {feature}`"
+            "this build of facile has no {name} (feature `{feature}`): `rythme install facile` gives the ready-made program, which has it"
         ),
         &format!(
-            "cette version de facile n'a pas {name} : installez-la avec `cargo install --git https://github.com/maxlestage/Facile facile --features {feature}`"
+            "cette version de facile n'a pas {name} (fonctionnalité `{feature}`) : `rythme install facile` donne le programme prêt à l'emploi, qui l'a"
         ),
     )
 }

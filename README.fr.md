@@ -64,7 +64,7 @@ chaque requête.
 ## Démarrer
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/maxlestage/Rythme/master/install.sh | sh   # Rythme, s'il n'est pas déjà là
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # Rythme, s'il n'est pas déjà là
 rythme install facile
 facile new mon-app
 cd mon-app && facile dev
