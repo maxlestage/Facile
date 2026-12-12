@@ -22,7 +22,7 @@ app("Tâches") |> health("/healthz")  # un autre chemin
 `GET /health` répond `200` avec
 
 ```json
-{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.2.0"}
+{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.3.0"}
 ```
 
 et `503`, avec `"status": "error"` et `"ok": false`, quand la base ne répond pas : le worker qui reçoit la requête interroge sa propre connexion (`SELECT 1` sur SQLite, PostgreSQL, MySQL et Nuage DB dans un dossier, `PING` sur Redis, `ping` sur MongoDB, `GET /v1/ping` sur un serveur Nuage DB). `kind` vaut `memory`, `sqlite`, `postgres`, `mysql`, `redis`, `mongodb` ou `nuage`. Sans base, ou avec celle en mémoire (gardée dans un fichier ou non), rien ne peut échouer : `"kind": "memory"`, `"ok": true`.

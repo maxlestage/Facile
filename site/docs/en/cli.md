@@ -129,7 +129,7 @@ One line per route: its method, its path, and what it does when something says i
 
 ```sh
 facile doctor
-# facile 0.2.0 (Rythme 1.0.0)
+# facile 0.3.0 (Rythme 1.2.0)
 #
 #   ✓ the application loads: Blog, 14 route(s)
 #   ✓ the database answers: nuage, local (data)

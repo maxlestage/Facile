@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-12
 
 A simpler start. `facile new` writes a small application that reads in ten
 seconds, and everything else is one command away; nothing was removed, and
