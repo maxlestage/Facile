@@ -1,18 +1,20 @@
 # Générateurs
 
-`facile make:*` écrit le code que vous écririez à la main (un modèle, son API REST, une page, une migration, un test, les comptes, un panneau d'administration) et ajoute ses lignes à `app.ry`. Le code généré est du Rythme ordinaire : lisez-le, changez-le, il est à vous.
+`facile add GENRE` (ou `facile make:GENRE`, la même commande) écrit le code que vous écririez à la main (une page, un modèle, son API REST, un îlot, les comptes, un panneau d'administration, une migration, un test) et ajoute ses lignes à `app.ry`. Le code généré est du Rythme ordinaire : lisez-le, changez-le, il est à vous.
 
 | Commande | Écrit | Ajoute à `app.ry` |
 |---|---|---|
-| `facile make:model Post title:string body:text` | `models/post.ry` | `use models/post`, `post.posts` dans `models([...])` |
-| `facile make:api Post title:string` | le modèle, et `tests/posts_api_test.ry` | aussi `resource("/api/posts" post.posts)` |
-| `facile make:page about` | `pages/about.ry`, `tests/about_test.ry` | `use pages/about`, `on_get("/about" about.show)` |
-| `facile make:migration add_slug` | `migrations/0001_add_slug.ry` | `migrations("migrations")` |
-| `facile make:test checkout` | `tests/checkout_test.ry` | rien |
-| `facile make:auth` | `tests/accounts_test.ry` | `auth.accounts()` |
-| `facile make:admin Post Comment` | rien | les modèles dans `admin_panel({models: [...]})` |
+| `facile add page about` | `pages/about.ry`, `tests/about_test.ry` | `use pages/about`, `on_get("/about" about.show)` |
+| `facile add model Post title:string body:text` | `models/post.ry` | `use models/post`, `post.posts` dans `models([...])` ; `nuage("data")` quand l'application n'a pas encore de base |
+| `facile add api Post title:string` | le modèle, et `tests/posts_api_test.ry` | aussi `resource("/api/posts" post.posts)` |
+| `facile add island counter` | `client/counter.ry`, `tests/counter_test.ry` | `use client/counter`, une page sur `/counter` qui le montre |
+| `facile add auth` | `tests/accounts_test.ry` | `auth.accounts()` (et `nuage("data")` quand il n'y a pas encore de base) |
+| `facile add admin Post Comment` | rien | les modèles dans `admin_panel({models: [...]})` |
+| `facile add migration add_slug` | `migrations/0001_add_slug.ry` | `migrations("migrations")` |
+| `facile add test checkout` | `tests/checkout_test.ry` | rien |
+| `facile deploy heroku` (`make:deploy`) | les fichiers d'un déploiement : voir [la commande](/docs/cli#deployer) | rien |
 
-`make:model` prend aussi `--api` (comme `make:api`) et `--admin` (le modèle va dans le [panneau d'administration](/docs/admin)). `facile make` liste les générateurs.
+`add model` prend aussi `--api` (comme `add api`) et `--admin` (le modèle va dans le [panneau d'administration](/docs/admin)). `facile make` (ou `facile help make`) liste les générateurs.
 
 Lancez-les dans le dossier de l'application. Ils suivent trois règles :
 
@@ -85,6 +87,19 @@ fn show(req) = page({title: "Pricing" description: "Pricing." theme: true} main(
 ```
 
 `pricing_plans` est servie sur `/pricing-plans`. Voir [Vues et SEO](/docs/views).
+
+## Îlots
+
+`facile add island counter` écrit `client/counter.ry`, un composant calculé sur le serveur puis vivant dans le navigateur : `init` donne son premier état, `update` l'état après un message (un clic), `view` le dessine. Le générateur le montre sur une page à lui, sur `/counter`, avec un test qui la demande :
+
+```rythme
+use client/counter
+
+app("Blog")
+  |> on_get("/counter" fn(req) = page({title: "Counter" theme: true} main(island(counter.component {start: 0}))))
+```
+
+Mettez aussi `island(counter.component {start: 0})` dans n'importe quelle autre page. Voir [Îlots WebAssembly](/docs/islands).
 
 ## Migrations
 

@@ -50,8 +50,8 @@ fr = {
     ["loupe" "Pages et SEO" "Titre, description, URL canonique, Open Graph, JSON-LD, hreflang : `page(\{...\})` écrit tout le `<head>`. Avec un thème intégré, des transitions entre les pages, des modèles Jinja si vous préférez, et `pwa()` pour une application installable."]
     ["pouls" "Prêt pour l'exploitation" "`health()`, `metrics()` pour Prometheus et `api_docs()` : un bilan de santé, des métriques et une documentation OpenAPI faite à partir de vos routes, chacun en une ligne."]
     ["coche" "Des tests écrits en Rythme" "`facile test` lance vos tests contre l'application, en mémoire, sans ouvrir de port : `client.get`, `client.post`, `client.login`. Chaque test part d'une base vide."]
-    ["terminal" "Une commande pour le reste" "`facile new`, des générateurs (`make:model`, `make:api`, `make:page`, `make:auth`...), `routes`, `db:migrate`, et `doctor`, qui vérifie ce dont le projet a besoin."]
-    ["fusee" "Déploiement en un clic" "Un Dockerfile, `heroku.yml`, `app.json`, et une CI qui fusionne les branches vertes puis déploie sur Heroku, même depuis un téléphone : `facile new` crée une application prête à partir en production."]
+    ["terminal" "Une commande pour chaque chose" "`facile new` écrit une page et ses tests, rien de plus. Puis `facile add page`, `add api`, `add island`, `add auth`... ajoutent le reste, avec `routes`, `db:migrate` et `doctor`, qui vérifie ce dont le projet a besoin."]
+    ["fusee" "Déploiement en un clic" "`facile deploy heroku` écrit un Dockerfile, `heroku.yml` et `app.json` ; `facile deploy github`, une CI qui fusionne les branches vertes puis déploie sur Heroku, même depuis un téléphone."]
   ]
   pile_eyebrow: "La pile"
   pile_titre: "Six faces, un seul framework."
@@ -94,7 +94,7 @@ fr = {
   eco_titre: "La famille de Rythme."
   eco_lead: "Facile s'appuie sur le langage Rythme et partage ses idées avec les frameworks Rust de la même famille."
   final_titre: "Votre première application, en trente secondes."
-  final_texte: "Installez Facile, créez une application, et ouvrez votre navigateur."
+  final_texte: "Installez Facile, créez une application, ouvrez votre navigateur ; une commande de plus la met en ligne."
   copier: "Copier"
   footer_texte: "Le framework full-stack du langage Rythme : rapide, sûr, et écrit dans une seule langue du serveur au navigateur."
   footer_produit: "Produit"
@@ -174,8 +174,8 @@ en = {
     ["loupe" "Pages and SEO" "Title, description, canonical URL, Open Graph, JSON-LD, hreflang: `page(\{...\})` writes the whole `<head>`. With a built-in theme, transitions between pages, Jinja templates if you like them, and `pwa()` for an installable application."]
     ["pouls" "Ready for operations" "`health()`, `metrics()` for Prometheus and `api_docs()`: a health check, metrics and an OpenAPI documentation built from your routes, one line each."]
     ["coche" "Tests written in Rythme" "`facile test` runs your tests against the application, in memory, without a port: `client.get`, `client.post`, `client.login`. Each test starts on an empty database."]
-    ["terminal" "One command for the rest" "`facile new`, generators (`make:model`, `make:api`, `make:page`, `make:auth`...), `routes`, `db:migrate`, and `doctor`, which checks what the project needs."]
-    ["fusee" "One-click deploys" "A Dockerfile, `heroku.yml`, `app.json`, and a CI that merges the green branches and deploys them to Heroku, even from a phone: `facile new` creates an application ready for production."]
+    ["terminal" "One command for each thing" "`facile new` writes a page and its tests, nothing more. Then `facile add page`, `add api`, `add island`, `add auth`... add the rest, with `routes`, `db:migrate` and `doctor`, which checks what the project needs."]
+    ["fusee" "One-click deploys" "`facile deploy heroku` writes a Dockerfile, `heroku.yml` and `app.json`; `facile deploy github`, a CI that merges the green branches and deploys them to Heroku, even from a phone."]
   ]
   pile_eyebrow: "The stack"
   pile_titre: "Six faces, one framework."
@@ -218,7 +218,7 @@ en = {
   eco_titre: "The family of Rythme."
   eco_lead: "Facile builds on the Rythme language and shares its ideas with the Rust frameworks of the same family."
   final_titre: "Your first application, in thirty seconds."
-  final_texte: "Install Facile, create an application, and open your browser."
+  final_texte: "Install Facile, create an application, open your browser; one more command puts it online."
   copier: "Copy"
   footer_texte: "The full-stack framework of the Rythme language: fast, safe, and written in one language from the server to the browser."
   footer_produit: "Product"

@@ -103,6 +103,9 @@ jobs:
           ./target/release/facile new /tmp/essai-minimal --minimal
           ./target/release/facile check /tmp/essai-minimal
           ./target/release/facile test /tmp/essai-minimal
+          ./target/release/facile new /tmp/essai-full --full
+          ./target/release/facile check /tmp/essai-full
+          ./target/release/facile test /tmp/essai-full
       - name: The generators write an application that is checked and tested
         run: |
           cd /tmp/essai
@@ -110,6 +113,8 @@ jobs:
           $GITHUB_WORKSPACE/target/release/facile make:page about
           $GITHUB_WORKSPACE/target/release/facile make:migration add_slug
           $GITHUB_WORKSPACE/target/release/facile make:auth
+          $GITHUB_WORKSPACE/target/release/facile add island counter
+          $GITHUB_WORKSPACE/target/release/facile deploy github
           $GITHUB_WORKSPACE/target/release/facile check .
           $GITHUB_WORKSPACE/target/release/facile test .
           $GITHUB_WORKSPACE/target/release/facile doctor

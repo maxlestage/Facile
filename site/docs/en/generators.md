@@ -1,18 +1,20 @@
 # Generators
 
-`facile make:*` writes the code you would write by hand (a model, its REST API, a page, a migration, a test, accounts, an admin panel) and adds its lines to `app.ry`. The generated code is ordinary Rythme: read it, change it, it is yours.
+`facile add KIND` (or `facile make:KIND`, the same command) writes the code you would write by hand (a page, a model, its REST API, an island, accounts, an admin panel, a migration, a test) and adds its lines to `app.ry`. The generated code is ordinary Rythme: read it, change it, it is yours.
 
 | Command | Writes | Adds to `app.ry` |
 |---|---|---|
-| `facile make:model Post title:string body:text` | `models/post.ry` | `use models/post`, `post.posts` in `models([...])` |
-| `facile make:api Post title:string` | the model, and `tests/posts_api_test.ry` | also `resource("/api/posts" post.posts)` |
-| `facile make:page about` | `pages/about.ry`, `tests/about_test.ry` | `use pages/about`, `on_get("/about" about.show)` |
-| `facile make:migration add_slug` | `migrations/0001_add_slug.ry` | `migrations("migrations")` |
-| `facile make:test checkout` | `tests/checkout_test.ry` | nothing |
-| `facile make:auth` | `tests/accounts_test.ry` | `auth.accounts()` |
-| `facile make:admin Post Comment` | nothing | the models in `admin_panel({models: [...]})` |
+| `facile add page about` | `pages/about.ry`, `tests/about_test.ry` | `use pages/about`, `on_get("/about" about.show)` |
+| `facile add model Post title:string body:text` | `models/post.ry` | `use models/post`, `post.posts` in `models([...])`; `nuage("data")` when the application has no database yet |
+| `facile add api Post title:string` | the model, and `tests/posts_api_test.ry` | also `resource("/api/posts" post.posts)` |
+| `facile add island counter` | `client/counter.ry`, `tests/counter_test.ry` | `use client/counter`, a page at `/counter` that shows it |
+| `facile add auth` | `tests/accounts_test.ry` | `auth.accounts()` (and `nuage("data")` when there is no database yet) |
+| `facile add admin Post Comment` | nothing | the models in `admin_panel({models: [...]})` |
+| `facile add migration add_slug` | `migrations/0001_add_slug.ry` | `migrations("migrations")` |
+| `facile add test checkout` | `tests/checkout_test.ry` | nothing |
+| `facile deploy heroku` (`make:deploy`) | the files of a deployment: see [the command](/en/docs/cli#deploying) | nothing |
 
-`make:model` also takes `--api` (the same as `make:api`) and `--admin` (the model goes in the [admin panel](/en/docs/admin)). `facile make` lists the generators.
+`add model` also takes `--api` (the same as `add api`) and `--admin` (the model goes in the [admin panel](/en/docs/admin)). `facile make` (or `facile help make`) lists the generators.
 
 Run them in the folder of the application. They follow three rules:
 
@@ -85,6 +87,19 @@ fn show(req) = page({title: "Pricing" description: "Pricing." theme: true} main(
 ```
 
 `pricing_plans` is routed at `/pricing-plans`. See [Views and SEO](/en/docs/views).
+
+## Islands
+
+`facile add island counter` writes `client/counter.ry`, a component computed on the server and then alive in the browser: `init` gives its first state, `update` the state after a message (a click), `view` draws it. The generator shows it on a page of its own, at `/counter`, with a test that asks for it:
+
+```rythme
+use client/counter
+
+app("Blog")
+  |> on_get("/counter" fn(req) = page({title: "Counter" theme: true} main(island(counter.component {start: 0}))))
+```
+
+Put `island(counter.component {start: 0})` in any other page as well. See [WebAssembly islands](/en/docs/islands).
 
 ## Migrations
 

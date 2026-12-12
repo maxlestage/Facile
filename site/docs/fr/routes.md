@@ -220,7 +220,7 @@ NOM_DU_SITE="Ma boutique"
 export API_JETON='0123456789abcdef0123'
 ```
 
-Un `CLE=valeur` par ligne ; `#` commence un commentaire ; `export` est permis ; les valeurs peuvent être entre guillemets. Une variable que l'environnement a déjà **garde sa valeur** : en production ce sont les réglages de l'hébergeur qui comptent, pas le fichier. `facile new` met `.env` dans `.gitignore`, et écrit `.env.example`, la liste des réglages à copier : gardez les secrets hors de Git.
+Un `CLE=valeur` par ligne ; `#` commence un commentaire ; `export` est permis ; les valeurs peuvent être entre guillemets. Une variable que l'environnement a déjà **garde sa valeur** : en production ce sont les réglages de l'hébergeur qui comptent, pas le fichier. `facile new` met `.env` dans `.gitignore`, et `facile deploy` écrit `.env.example`, la liste des réglages à copier : gardez les secrets hors de Git.
 
 ### La langue
 

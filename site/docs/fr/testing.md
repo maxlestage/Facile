@@ -27,7 +27,7 @@ facile test
 # 1 fichier(s), 2 test(s) : 2 réussi(s), 0 échoué(s) (12 ms)
 ```
 
-`facile new` écrit un premier fichier de tests, `tests/app_test.ry`, et `facile make:test checkout` un autre (voir [Générateurs](/docs/generators)).
+`facile new` écrit un premier fichier de tests, `tests/app_test.ry`, et `facile add test checkout` un autre (voir [Générateurs](/docs/generators)).
 
 ## Lancer les tests
 
@@ -240,7 +240,7 @@ La limite de débit compte les requêtes d'un test, toutes de la même adresse :
 
 ## En intégration continue
 
-Le workflow qu'écrit `facile new` (`.github/workflows/ci.yml`) lance `facile check .` puis `facile test .` à chaque envoi. Aucun des deux n'a besoin d'une base ni d'une clé.
+Le workflow qu'écrit `facile deploy github` (`.github/workflows/ci.yml`) lance `facile check .` puis `facile test .` à chaque envoi. Aucun des deux n'a besoin d'une base ni d'une clé.
 
 ## Ensuite
 

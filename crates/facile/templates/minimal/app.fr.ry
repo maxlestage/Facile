@@ -1,0 +1,21 @@
+# {{name}} : une application web écrite en Rythme avec Facile.
+# `facile dev` la sert sur http://localhost:3000 et la recharge à chaque changement.
+
+# La page d'accueil : `page` écrit tout le document HTML.
+fn accueil(req) = page({title: "{{name}}" lang: "fr" theme: true} main([
+  h1("{{name}}")
+  p("Modifiez app.ry : cette page se recharge toute seule.")
+  p(a({href: "/bonjour/Ada"} "Dire bonjour à Ada"))
+]))
+
+# Une page avec un paramètre dans son chemin : /bonjour/Ada, /bonjour/Bob...
+fn bonjour(req) = page({title: "Bonjour" lang: "fr" theme: true} main([
+  h1("Bonjour, {req.params.nom} !")
+  p(a({href: "/"} "Retour à l'accueil"))
+]))
+
+# L'application : une route par ligne. `facile add page about` y ajoute la sienne.
+app("{{name}}")
+  |> on_get("/" accueil)
+  |> on_get("/bonjour/:nom" bonjour)
+  |> middleware(mw.shield())  # en-têtes de sécurité, contrôle CSRF, limite de débit

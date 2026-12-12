@@ -284,9 +284,9 @@ fn an_application_that_writes_sql_is_tested_on_sqlite_in_memory() {
 // ----- facile new -----------------------------------------------------------
 
 #[test]
-fn a_new_application_is_checked_tested_and_formatted() {
+fn a_full_application_is_checked_tested_and_formatted() {
     let dir = folder("new");
-    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (14 files).").says("Database: Nuage DB, in data/");
+    facile(&dir, &["new", "my-app", "--full"]).ok().says("✓ my-app created (14 files).").says("Database: Nuage DB, in data/");
     let app = dir.join("my-app");
     for file in [
         "app.ry",
@@ -385,7 +385,7 @@ fn a_new_application_is_checked_tested_and_formatted() {
             .says(&format!("`{wrong}` is not a valid name: use letters, digits, `-` and `_`, starting with a letter"));
         assert!(!dir.join(wrong).exists(), "{wrong} was made");
     }
-    facile(&dir, &["new", "sites/Blog_2", "--minimal"]).ok().says("✓ Blog_2 created (11 files).");
+    facile(&dir, &["new", "sites/Blog_2", "--minimal"]).ok().says("✓ Blog_2 created (4 files).");
     assert!(read(&dir.join("sites/Blog_2"), "app.ry").contains("app(\"Blog_2\")"));
     facile(&dir, &["new"]).fails().says("give the name of the application");
     let _ = std::fs::remove_dir_all(&dir);
@@ -431,7 +431,7 @@ fn a_new_application_gets_its_git_repository() {
     std::fs::create_dir_all(&nowhere).unwrap();
     facile_with(&dir, &["new", "plain"], &[("PATH", nowhere.to_str().unwrap())])
         .ok()
-        .says("✓ plain created (14 files).")
+        .says("✓ plain created (4 files).")
         .does_not_say("Git");
     assert!(dir.join("plain/app.ry").is_file() && !dir.join("plain/.git").exists());
     if !has_git() {
@@ -447,7 +447,7 @@ fn a_new_application_gets_its_git_repository() {
         let _ = std::fs::remove_dir_all(&dir);
         return;
     }
-    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (14 files).").says(said);
+    facile(&dir, &["new", "my-app"]).ok().says("✓ my-app created (4 files).").says(said);
     let app = dir.join("my-app");
     assert!(app.join(".git").is_dir());
     assert_eq!(read(&app, ".git/HEAD").trim(), "ref: refs/heads/main");
@@ -467,30 +467,121 @@ fn a_new_application_gets_its_git_repository() {
     assert!(!status.contains(".env\n") && !status.contains("data/"), "{status}");
     // The application is checked and tested as before, repository or not.
     facile(&app, &["check"]).ok().does_not_say("warning");
-    facile(&app, &["test"]).ok().says("4 passed, 0 failed");
+    facile(&app, &["test"]).ok().says("2 passed, 0 failed");
     // In a folder of a repository, the application belongs to that repository: no second one inside.
-    facile(&app, &["new", "inner", "--minimal"]).ok().says("✓ inner created (11 files).").does_not_say("Git");
+    facile(&app, &["new", "inner", "--full"]).ok().says("✓ inner created (14 files).").does_not_say("Git");
     assert!(app.join("inner/app.ry").is_file() && !app.join("inner/.git").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What `facile new` writes by default: one page with a route that takes a
+/// parameter, its tests, a README and a .gitignore; nothing else. The rest
+/// is one command each, and the application stays checked and tested.
 #[test]
-fn a_minimal_application_has_nothing_in_the_browser() {
-    let dir = folder("minimal");
-    facile(&dir, &["new", "petite", "--minimal"]).ok().says("✓ petite created (11 files).");
+fn a_new_application_is_small_and_grows_one_command_at_a_time() {
+    let dir = folder("start");
+    facile(&dir, &["new", "petite"])
+        .ok()
+        .says("✓ petite created (4 files).")
+        .says("facile add page about")
+        .says("facile deploy heroku")
+        .does_not_say("Database");
     let app = dir.join("petite");
-    assert!(!app.join("client").exists() && !app.join("public").exists() && !app.join("models").exists());
-    assert!(app.join(".env.example").is_file() && app.join("Dockerfile").is_file() && app.join(".github/workflows/ci.yml").is_file());
+    let mut files: Vec<String> = rythme_files(&app).into_iter().map(|(p, _)| p).collect();
+    for other in ["README.md", ".gitignore"] {
+        assert!(app.join(other).is_file(), "{other} is missing");
+        files.push(other.to_string());
+    }
+    files.sort();
+    assert_eq!(files, [".gitignore", "README.md", "app.ry", "tests/app_test.ry"]);
+    for absent in ["client", "public", "models", ".env.example", "Dockerfile", "heroku.yml", "app.json", ".github", ".dockerignore"] {
+        assert!(!app.join(absent).exists(), "{absent} should not be there");
+    }
     assert_formatted(&app);
-    assert!(!read(&app, "README.md").contains("client/counter.ry"));
-    facile(&app, &["check"]).ok().says("2 route(s)");
-    facile(&app, &["test"]).ok().says("2 test(s): 2 passed, 0 failed");
-    // The generators work there as in a whole application.
-    facile(&app, &["make:api", "Post", "title:string"]).ok();
-    facile(&app, &["make:page", "about"]).ok();
-    facile(&app, &["check"]).ok().says("9 route(s)");
-    facile(&app, &["test"]).ok().says("3 file(s), 5 test(s): 5 passed, 0 failed");
+    let main = read(&app, "app.ry");
+    assert!(main.lines().count() <= 25, "app.ry is short:\n{main}");
+    assert!(main.contains("app(\"petite\")\n  |> on_get(\"/\" home)\n  |> on_get(\"/hello/:name\" hello)\n"), "{main}");
+    assert!(!main.contains("nuage(") && !main.contains("models("), "no database before a model:\n{main}");
+    let readme = read(&app, "README.md");
+    for line in ["facile dev", "facile test", "facile deploy heroku"] {
+        assert!(readme.contains(line), "the README has no `{line}`:\n{readme}");
+    }
+    assert!(readme.lines().count() <= 12 && !readme.contains("{{"), "{readme}");
+    facile(&app, &["check"]).ok().says("✓ petite: no problems found, 2 route(s)").does_not_say("warning");
+    facile(&app, &["test"]).ok().says("1 file(s), 2 test(s): 2 passed, 0 failed");
+
+    // `facile add KIND` is `facile make:KIND`; the first model gives the application its database.
+    facile(&app, &["add", "page", "about"]).ok().says("✓ pages/about.ry").says("|> on_get(\"/about\" about.show)");
+    facile(&app, &["add", "api", "Post", "title:string"])
+        .ok()
+        .says("    use models/post\n    |> nuage(\"data\")\n    |> models([post.posts])\n")
+        .says("the data is kept by Nuage DB in the folder data/");
+    facile(&app, &["add", "model", "Tag", "name:string"]).ok().does_not_say("nuage(");
+    facile(&app, &["add", "island", "counter"])
+        .ok()
+        .says("✓ client/counter.ry")
+        .says("✓ tests/counter_test.ry")
+        .says("    use client/counter\n")
+        .says("http://localhost:3000/counter");
+    assert!(read(&app, "client/counter.ry").ends_with("component = {name: \"counter\" init update view}\n"));
+    facile(&app, &["add", "auth"]).ok().says("|> auth.accounts()");
+    facile(&app, &["add", "admin", "Post"]).ok().says("admin_panel");
+    facile(&app, &["add", "nothing"]).fails().says("unknown generator `make:nothing`");
+    facile(&app, &["add"]).ok().says("facile make:island counter");
+    let main = read(&app, "app.ry");
+    assert!(
+        main.contains("app(\"petite\")\n  |> nuage(\"data\")\n  |> models([post.posts tag.tags])\n  |> resource(\"/api/posts\" post.posts)\n  |> auth.accounts()\n  |> admin_panel({models: [post.posts]})\n  |> on_get(\"/\" home)\n  |> on_get(\"/hello/:name\" hello)\n  |> on_get(\"/about\" about.show)\n  |> on_get(\"/counter\" "),
+        "{main}"
+    );
     assert_formatted(&app);
+    facile(&app, &["check"]).ok().does_not_say("warning");
+    facile(&app, &["test"]).ok().says("5 file(s), 8 test(s): 8 passed, 0 failed");
+    assert!(!app.join("data").exists());
+
+    // The files of a deployment, when they are wanted; those that exist are kept.
+    facile(&app, &["deploy"]).ok().says("facile deploy heroku");
+    facile(&app, &["deploy", "docker"]).ok().says("✓ Dockerfile\n✓ .dockerignore\n✓ .env.example\n").says("docker build -t petite .");
+    facile(&app, &["deploy", "heroku"])
+        .ok()
+        .says("= Dockerfile (already there, kept)")
+        .says("✓ heroku.yml\n✓ app.json\n")
+        .says("heroku addons:create heroku-postgresql")
+        .says("git push heroku main");
+    assert!(read(&app, "app.json").contains("\"name\": \"petite\"") && read(&app, "app.json").contains("heroku-postgresql"));
+    facile(&app, &["make:deploy", "github"])
+        .ok()
+        .says("✓ .github/workflows/ci.yml\n✓ .github/workflows/heroku.yml\n")
+        .says("HEROKU_API_KEY");
+    assert!(read(&app, ".github/workflows/ci.yml").contains("- run: facile test ."));
+    facile(&app, &["deploy", "mars"]).fails().says("`mars` is not a place `facile deploy` knows");
+    facile(&dir, &["deploy", "heroku"]).fails().says("no app.ry here");
+    facile(&app, &["check"]).ok();
+    facile(&app, &["test"]).ok().says("8 passed, 0 failed");
+    assert!(!app.join("data").exists());
+
+    // An application without data gets no database on Heroku.
+    facile(&dir, &["new", "plain"]).ok();
+    facile(&dir.join("plain"), &["deploy", "heroku"]).ok().does_not_say("addons");
+    let json = read(&dir.join("plain"), "app.json");
+    assert!(!json.contains("addons") && json.contains("\"stack\": \"container\",\n  \"env\""), "{json}");
+
+    // `--lang fr`: the comments and the texts in French, checked and tested the same.
+    let french = |dir: &Path, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_facile")).current_dir(dir).args(args).args(["--lang", "fr"]).output().unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert!(french(&dir, &["new", "francaise"]).contains("✓ francaise est créée (4 fichiers)."));
+    let fr = dir.join("francaise");
+    let main = read(&fr, "app.ry");
+    assert!(main.contains("# L'application : une route par ligne.") && main.contains("lang: \"fr\""), "{main}");
+    assert!(read(&fr, "README.md").contains("rechargée à chaque changement"));
+    assert_formatted(&fr);
+    assert!(french(&fr, &["check"]).contains("2 route(s)"));
+    assert!(french(&fr, &["test"]).contains("2 réussi(s), 0 échoué(s)"));
+    // The language of the messages alone (`LANG`) does not change what is written: English unless `--lang` says so.
+    facile_with(&dir, &["new", "english"], &[("LANG", "fr_FR.UTF-8")]).ok();
+    assert!(read(&dir.join("english"), "app.ry").contains("fn home(req)"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -519,7 +610,7 @@ fn the_generators_know_uuids_bytes_and_times() {
 #[test]
 fn the_generators_write_rythme_and_add_it_to_the_application() {
     let dir = folder("make");
-    facile(&dir, &["new", "blog"]).ok();
+    facile(&dir, &["new", "blog", "--full"]).ok();
     let app = dir.join("blog");
     let make = |args: &[&str]| facile(&app, args);
 
@@ -691,7 +782,7 @@ fn routes_say_what_they_do() {
 #[test]
 fn the_doctor_checks_what_a_project_needs() {
     let dir = folder("doctor");
-    facile(&dir, &["new", "shop"]).ok();
+    facile(&dir, &["new", "shop", "--full"]).ok();
     let app = dir.join("shop");
     // A port nobody listens on (taken, then given back).
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
@@ -891,7 +982,7 @@ fn the_doctor_reads_the_certificate_as_the_server_does() {
 fn there_is_nothing_to_build() {
     let dir = folder("build");
     facile(&dir, &["build"]).fails().says("there is nothing to build").says("`facile check`").says("`facile test`");
-    facile(&dir, &["help"])
+    facile(&dir, &["help", "all"])
         .ok()
         .says("facile test [APP]")
         .says("facile doctor [APP]")
@@ -903,9 +994,26 @@ fn there_is_nothing_to_build() {
 #[test]
 fn help_lists_every_command() {
     let dir = folder("help");
-    let help = facile(&dir, &["help"]).ok().out.clone();
+    // First the few commands of a first application, one line each.
+    for short in [facile(&dir, &["help"]).ok().out.clone(), facile(&dir, &["--help"]).ok().out.clone(), facile(&dir, &[]).ok().out.clone()]
+    {
+        for command in
+            ["facile new NAME", "facile dev", "facile test", "facile check", "facile add page", "facile deploy heroku", "facile help all"]
+        {
+            assert!(short.contains(command), "`facile help` does not list `{command}`:\n{short}");
+        }
+        assert!(short.lines().count() <= 12 && !short.contains("db:migrate"), "`facile help` is short:\n{short}");
+    }
+    facile(&dir, &["nothing"]).fails().says("unknown command `nothing`").says("facile help all");
+    facile(&dir, &["help", "make"]).ok().says("facile make:island counter");
+    facile(&dir, &["help", "deploy"]).ok().says("facile deploy github");
+    let help = facile(&dir, &["help", "all"]).ok().out.clone();
     for command in [
         "facile new",
+        "--full",
+        "facile add",
+        "make:island",
+        "facile deploy docker|heroku|github",
         "facile dev",
         "facile serve",
         "facile check",

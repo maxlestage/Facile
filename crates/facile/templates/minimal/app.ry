@@ -1,23 +1,21 @@
-# {{name}}: an application written in Rythme with Facile.
-#   facile dev        http://localhost:3000, reloaded at each change
-#   facile check      checks everything, without running it
-#   facile test       runs the tests of tests/, in memory
-#   facile make:page about      and the other generators: `facile help`
+# {{name}}: a web application written in Rythme with Facile.
+# `facile dev` serves it on http://localhost:3000 and reloads it at each change.
 
-fn home(req) = page({
-  title: "{{name}}"
-  description: "A Facile application, written in Rythme."
-  lang: "en"
-  theme: true
-} main([
+# The home page: `page` writes the whole HTML document.
+fn home(req) = page({title: "{{name}}" theme: true} main([
   h1("{{name}}")
-  p("This page is rendered by the server. Change app.ry: it reloads.")
+  p("Edit app.ry: this page reloads by itself.")
+  p(a({href: "/hello/Ada"} "Say hello to Ada"))
 ]))
 
-# The application: each line adds something to it. The generators
-# (`facile make:model`, `make:page`...) add their lines here.
+# A page with a parameter in its path: /hello/Ada, /hello/Bob...
+fn hello(req) = page({title: "Hello" theme: true} main([
+  h1("Hello, {req.params.name}!")
+  p(a({href: "/"} "Back home"))
+]))
+
+# The application: one route per line. `facile add page about` adds its own here.
 app("{{name}}")
-  |> nuage("data")
   |> on_get("/" home)
-  |> health()
-  |> middleware(mw.shield())
+  |> on_get("/hello/:name" hello)
+  |> middleware(mw.shield())  # security headers, CSRF checks, a rate limit

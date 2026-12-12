@@ -1,0 +1,7 @@
+# La base de données pendant le développement : Nuage DB, dans un dossier
+/data
+*.db
+*.db-shm
+*.db-wal
+# Les réglages de cet ordinateur (APP_KEY, NUAGE_TOKEN...) : jamais commités
+.env

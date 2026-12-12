@@ -9,6 +9,7 @@ use facile::runtime::{self, Global, Runtime};
 use facile::server;
 
 mod commands;
+mod deploy;
 mod doctor;
 mod make;
 mod scaffold;
@@ -22,13 +23,42 @@ fn tr(en: &str, fr: &str) -> String {
     facile_core::util::tr(en, fr)
 }
 
+/// What `facile`, `facile help` and `facile --help` show: the few commands a
+/// first application needs. `facile help all` gives every one.
+fn short_usage() -> String {
+    tr(
+        "Facile: web applications written in Rythme.
+
+  facile new NAME        create an application in the folder NAME
+  facile dev             serve it on http://localhost:3000, reloaded at each change
+  facile test            run its tests
+  facile check           find its mistakes, without running it
+  facile add page NAME   add a page; also `add model`, `add api`, `add island`, `add auth`...
+  facile deploy heroku   write the files a deployment needs; also `docker`, `github`
+
+Every command and option: facile help all",
+        "Facile : des applications web écrites en Rythme.
+
+  facile new NOM         crée une application dans le dossier NOM
+  facile dev             la sert sur http://localhost:3000, rechargée à chaque changement
+  facile test            lance ses tests
+  facile check           trouve ses erreurs, sans la lancer
+  facile add page NOM    ajoute une page ; aussi `add model`, `add api`, `add island`, `add auth`...
+  facile deploy heroku   écrit les fichiers d'un déploiement ; aussi `docker`, `github`
+
+Toutes les commandes et les options : facile help all",
+    )
+}
+
+/// `facile help all`: every command.
 fn usage() -> String {
     tr(
         "Facile: web applications written in Rythme.
 
 Usage:
-  facile new NAME          create an application (a folder NAME); --minimal: one page,
-                           nothing in the browser
+  facile new NAME          create an application (a folder NAME): one page and its tests;
+                           --full: a page, a model and its REST API, an island, the files
+                           of a deployment (--minimal: the default)
   facile dev [APP]         serve with live reload and detailed errors
   facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL,
                            TLS_CERT and TLS_KEY for HTTPS)
@@ -37,8 +67,12 @@ Usage:
   facile routes [APP]      list the routes, with what each one does
   facile doctor [APP]      check what the project needs: the application, the database,
                            APP_KEY, the certificate of HTTPS, the port...
-  facile make:model, make:api, make:page, make:migration, make:test, make:auth, make:admin
-                           generators: `facile make` lists them
+  facile add KIND ...      the same as `facile make:KIND ...`: `facile add page about`
+  facile make:model, make:api, make:page, make:island, make:migration, make:test, make:auth,
+  make:admin, make:deploy  generators: `facile make` lists them
+  facile deploy docker|heroku|github
+                           write the files of a deployment (Dockerfile, heroku.yml, app.json,
+                           GitHub Actions workflows): `facile help deploy`
   facile db:migrate [APP]  run the migrations that have not run yet
   facile db:status [APP]   list the migrations, and which ones ran
   facile db:seed [APP]     run the functions given to `seed(app ...)`
@@ -55,8 +89,9 @@ Options: --port N, --workers N, --lang fr|en|es|de|pt|zh",
         "Facile : des applications web écrites en Rythme.
 
 Utilisation :
-  facile new NOM           crée une application (un dossier NOM) ; --minimal : une page,
-                           rien dans le navigateur
+  facile new NOM           crée une application (un dossier NOM) : une page et ses tests ;
+                           --full : une page, un modèle et son API REST, un îlot, les fichiers
+                           d'un déploiement (--minimal : le choix par défaut)
   facile dev [APP]         sert avec rechargement et erreurs détaillées
   facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL,
                            TLS_CERT et TLS_KEY pour HTTPS)
@@ -65,8 +100,12 @@ Utilisation :
   facile routes [APP]      liste les routes, avec ce que fait chacune
   facile doctor [APP]      vérifie ce dont le projet a besoin : l'application, la base,
                            APP_KEY, le certificat de HTTPS, le port...
-  facile make:model, make:api, make:page, make:migration, make:test, make:auth, make:admin
-                           générateurs : `facile make` les liste
+  facile add GENRE ...     la même chose que `facile make:GENRE ...` : `facile add page about`
+  facile make:model, make:api, make:page, make:island, make:migration, make:test, make:auth,
+  make:admin, make:deploy  générateurs : `facile make` les liste
+  facile deploy docker|heroku|github
+                           écrit les fichiers d'un déploiement (Dockerfile, heroku.yml, app.json,
+                           workflows GitHub Actions) : `facile help deploy`
   facile db:migrate [APP]  exécute les migrations qui ne sont pas encore passées
   facile db:status [APP]   liste les migrations, et celles qui sont passées
   facile db:seed [APP]     exécute les fonctions données à `seed(app ...)`
@@ -94,8 +133,11 @@ struct Options {
     workers: Option<usize>,
     /// `--print`: `facile nuage create` shows the variables instead of writing them.
     print: bool,
-    /// `--minimal`: `facile new` without the browser's side.
-    minimal: bool,
+    /// `--full`: `facile new` with a model, an island and the files of a
+    /// deployment (`--minimal`, the default, is still read).
+    full: bool,
+    /// The language `--lang` gave: `facile new --lang fr` writes French comments.
+    lang: Option<String>,
     /// `--api` and `--admin`: what `facile make:model` adds to the model.
     api: bool,
     admin: bool,
@@ -124,12 +166,16 @@ fn parse_args() -> Result<Options, String> {
             "--lang" => {
                 let l = args.next().unwrap_or_default();
                 match rythme::lang::parse(&l) {
-                    Some(l) => rythme::lang::set(l),
+                    Some(lang) => {
+                        rythme::lang::set(lang);
+                        o.lang = Some(rythme::lang::code().to_string());
+                    }
                     None => return Err(tr(&format!("unknown language `{l}`"), &format!("langue inconnue `{l}`"))),
                 }
             }
             "--print" => o.print = true,
-            "--minimal" => o.minimal = true,
+            "--minimal" => o.full = false,
+            "--full" => o.full = true,
             "--api" => o.api = true,
             "--admin" => o.admin = true,
             "--sqlite" => o.sqlite = true,
@@ -143,7 +189,7 @@ fn parse_args() -> Result<Options, String> {
             _ if o.command.is_empty() => o.command = a,
             _ if o.command.starts_with("make:") => o.rest.push(a),
             _ if o.target.is_none() => o.target = Some(a),
-            _ if o.command == "nuage" || o.command == "test" => o.rest.push(a),
+            _ if matches!(o.command.as_str(), "nuage" | "test" | "add") => o.rest.push(a),
             _ => return Err(tr(&format!("unexpected argument `{a}`"), &format!("argument inattendu `{a}`"))),
         }
     }
@@ -197,7 +243,12 @@ fn main() -> ExitCode {
     };
     let result = match o.command.as_str() {
         "" | "help" => {
-            println!("{}", usage());
+            match o.target.as_deref() {
+                None => println!("{}", short_usage()),
+                Some("make" | "add") => println!("{}", make::usage()),
+                Some("deploy") => println!("{}", deploy::usage()),
+                Some(_) => println!("{}", usage()),
+            }
             Ok(())
         }
         "version" => {
@@ -205,7 +256,9 @@ fn main() -> ExitCode {
             Ok(())
         }
         "new" => match o.target.as_deref() {
-            Some(name) => scaffold::create(name, o.minimal),
+            Some(name) => {
+                scaffold::create(name, if o.full { scaffold::Kind::Full } else { scaffold::Kind::Start }, o.lang.as_deref() == Some("fr"))
+            }
             None => {
                 Err(tr("give the name of the application: `facile new my-app`", "donnez le nom de l'application : `facile new mon-app`"))
             }
@@ -227,6 +280,15 @@ fn main() -> ExitCode {
             Ok(())
         }
         make if make.starts_with("make:") => make::run(make, &o.rest, o.api, o.admin),
+        // `facile add page about` is `facile make:page about`.
+        "add" => match o.target.as_deref() {
+            None => {
+                println!("{}", make::usage());
+                Ok(())
+            }
+            Some(kind) => make::run(&format!("make:{kind}"), &o.rest, o.api, o.admin),
+        },
+        "deploy" => deploy::run(o.target.as_deref()),
         "build" => Err(nothing_to_build()),
         "db:migrate" => database(o.target.as_deref(), commands::Db::Migrate),
         "db:status" => database(o.target.as_deref(), commands::Db::Status),
@@ -242,7 +304,10 @@ fn main() -> ExitCode {
             serve(&o, false)
         }
         "dev" => dev(&o),
-        other => Err(tr(&format!("unknown command `{other}`\n\n{}", usage()), &format!("commande inconnue `{other}`\n\n{}", usage()))),
+        other => Err(tr(
+            &format!("unknown command `{other}`\n\n{}", short_usage()),
+            &format!("commande inconnue `{other}`\n\n{}", short_usage()),
+        )),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

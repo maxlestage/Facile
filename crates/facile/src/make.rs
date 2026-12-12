@@ -1,6 +1,7 @@
 //! The generators, `facile make:*`: they write the Rythme you would write by
-//! hand (a model, its REST API, a page, a migration, a test, accounts, an
-//! admin panel) and add its lines to `app.ry`.
+//! hand (a model, its REST API, a page, an island, a migration, a test,
+//! accounts, an admin panel) and add its lines to `app.ry`. `facile add page
+//! about` is `facile make:page about`.
 //!
 //! A generator never overwrites a file. What it writes is formatted as
 //! `rythme fmt` formats it, and the application is loaded afterwards: when
@@ -15,33 +16,45 @@ fn tr(en: &str, fr: &str) -> String {
 
 pub fn usage() -> String {
     tr(
-        "  facile make:model Post title:string body:text published:bool \"views:int?\" slug:string:unique
+        "`facile add KIND ...` is `facile make:KIND ...`: `facile add page about`, `facile add api Post title:string`.
+
+  facile make:page about   a page (pages/about.ry), its route /about and a test
+  facile make:model Post title:string body:text published:bool \"views:int?\" slug:string:unique
                            a model (models/post.ry), added to the application;
                            --api adds its REST API, --admin puts it in the admin panel
   facile make:api Post title:string
                            the model, its REST API at /api/posts and a test of it
-  facile make:page about   a page (pages/about.ry), its route /about and a test
-  facile make:migration add_slug
-                           a versioned migration (migrations/0001_add_slug.ry)
-  facile make:test checkout    a test file (tests/checkout_test.ry)
+  facile make:island counter
+                           a component that lives in the browser (client/counter.ry),
+                           shown at /counter, and a test
   facile make:auth         accounts: sign-up, login, password resets, two-factor codes
   facile make:admin Post Comment
                            the models in the admin panel, at /admin
+  facile make:migration add_slug
+                           a versioned migration (migrations/0001_add_slug.ry)
+  facile make:test checkout    a test file (tests/checkout_test.ry)
+  facile make:deploy heroku    the files of a deployment: `facile deploy` (docker, heroku, github)
 
 Field kinds: string, text, int, float, bool, date, datetime, json, belongs_to.
 `?` after the kind makes the field optional; `:unique` and `:index` follow it.",
-        "  facile make:model Post title:string body:text published:bool \"views:int?\" slug:string:unique
+        "`facile add GENRE ...` est `facile make:GENRE ...` : `facile add page about`, `facile add api Post title:string`.
+
+  facile make:page about   une page (pages/about.ry), sa route /about et un test
+  facile make:model Post title:string body:text published:bool \"views:int?\" slug:string:unique
                            un modèle (models/post.ry), ajouté à l'application ;
                            --api ajoute son API REST, --admin le met dans le panneau d'administration
   facile make:api Post title:string
                            le modèle, son API REST sur /api/posts et un test de celle-ci
-  facile make:page about   une page (pages/about.ry), sa route /about et un test
-  facile make:migration add_slug
-                           une migration versionnée (migrations/0001_add_slug.ry)
-  facile make:test checkout    un fichier de tests (tests/checkout_test.ry)
+  facile make:island counter
+                           un composant qui vit dans le navigateur (client/counter.ry),
+                           montré sur /counter, et un test
   facile make:auth         les comptes : inscription, connexion, mots de passe oubliés, codes à deux facteurs
   facile make:admin Post Comment
                            les modèles dans le panneau d'administration, sur /admin
+  facile make:migration add_slug
+                           une migration versionnée (migrations/0001_add_slug.ry)
+  facile make:test checkout    un fichier de tests (tests/checkout_test.ry)
+  facile make:deploy heroku    les fichiers d'un déploiement : `facile deploy` (docker, heroku, github)
 
 Genres de champs : string, text, int, float, bool, date, datetime, json, belongs_to.
 `?` après le genre rend le champ facultatif ; `:unique` et `:index` le suivent.",
@@ -367,6 +380,38 @@ impl AppFile {
         found
     }
 
+    /// Adds `|> step` as the first step of the application, right after
+    /// `app("name")`; at the end when it has no step on a line of its own.
+    fn add_first_step(&mut self, step: &str) {
+        let Some(last) = self.last_line() else {
+            return self.add_step(step, &[]);
+        };
+        // The first line of the steps of the last expression.
+        let mut first = None;
+        let mut i = last;
+        loop {
+            let line = &self.lines[i];
+            if line.trim_start().starts_with("|>") {
+                first = Some(i);
+            } else if !line.starts_with([' ', '\t', ')', ']', '}', '#']) && !line.trim().is_empty() {
+                break;
+            }
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+        }
+        match first {
+            Some(at) => {
+                let line = &self.lines[at];
+                let indent = line[..line.len() - line.trim_start().len()].to_string();
+                self.lines.insert(at, format!("{indent}|> {step}"));
+                self.added.push(format!("|> {step}"));
+            }
+            None => self.add_step(step, &[]),
+        }
+    }
+
     /// Adds `|> step` to the application: after the last step that calls one
     /// of `after`, or at the end.
     fn add_step(&mut self, step: &str, after: &[&str]) {
@@ -501,6 +546,20 @@ fn model_variable(root: &Path, name: &str) -> Result<String, String> {
         })
 }
 
+/// An application that keeps data and says nowhere where: it keeps it with
+/// Nuage DB in the folder `data/` (without it, the data would be in memory,
+/// gone at each start). `NUAGE_URL` or `DATABASE_URL` still win in production.
+fn keep_data(plan: &mut Plan) {
+    if plan.app.has("nuage(") || plan.app.has("database(") {
+        return;
+    }
+    plan.app.add_first_step("nuage(\"data\")");
+    plan.next.push(tr(
+        "the data is kept by Nuage DB in the folder data/ (`nuage(\"data\")`); in production, set NUAGE_URL and NUAGE_TOKEN, or DATABASE_URL",
+        "les données sont gardées par Nuage DB dans le dossier data/ (`nuage(\"data\")`) ; en production, donnez NUAGE_URL et NUAGE_TOKEN, ou DATABASE_URL",
+    ));
+}
+
 /// `make:model` and `make:api`.
 fn model(plan: &mut Plan, args: &[String], api: bool, admin: bool) -> Result<(), String> {
     let name = named(args.first(), "facile make:model Post title:string")?;
@@ -537,6 +596,7 @@ fn model(plan: &mut Plan, args: &[String], api: bool, admin: bool) -> Result<(),
     }
     plan.files.push((PathBuf::from(format!("models/{name}.ry")), code));
     plan.app.add_use("models", &name)?;
+    keep_data(plan);
     let value = format!("{name}.{table}");
     if !plan.app.add_to_list("models", "models([", &value) {
         plan.app.add_step(&format!("models([{value}])"), &["models", "database", "nuage"]);
@@ -659,6 +719,36 @@ fn page(plan: &mut Plan, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `make:island counter`: a component in `client/`, shown on a page of its own.
+fn island(plan: &mut Plan, args: &[String]) -> Result<(), String> {
+    let name = named(args.first(), "facile make:island counter")?;
+    let path = format!("/{}", name.replace('_', "-"));
+    let shown = title(&name);
+    plan.files.push((
+        PathBuf::from(format!("client/{name}.ry")),
+        format!(
+            "# An island: a component computed on the server, then alive in the browser\n# (Rythme compiled to WebAssembly). Each click sends a message to `update`,\n# which returns the new state; `view` draws it.\n\nfn init(props) = {{n: props.start}}\n\nfn update(state message) = match message\n  :plus -> {{..state n: state.n + 1}}\n  :minus -> {{..state n: state.n - 1}}\nend\n\nfn view(state) = div({{style: \"display: flex; gap: 1rem; align-items: center\"}} [\n  button({{on_click: :minus \"aria-label\": \"minus\"}} [\"−\"])\n  strong([state.n])\n  button({{on_click: :plus \"aria-label\": \"plus\"}} [\"+\"])\n])\n\ncomponent = {{name: \"{name}\" init update view}}\n"
+        ),
+    ));
+    plan.files.push((
+        PathBuf::from(format!("tests/{name}_test.ry")),
+        format!(
+            "# The island {name} (client/{name}.ry), tested by `facile test`: its first view\n# is computed on the server, in the page.\n\ntest \"GET {path} shows the island\"\n  response = client.get(\"{path}\")\n  assert_eq(response.status 200)\n  assert(response.body.contains(\"data-component=\\\"{name}\\\"\") \"the island is in the page\")\nend\n"
+        ),
+    ));
+    plan.app.add_use("client", &name)?;
+    plan.app.add_step(
+        &format!("on_get(\"{path}\" fn(req) = page({{title: \"{shown}\" theme: true}} main(island({name}.component {{start: 0}}))))"),
+        &["on_get", "resource", "models"],
+    );
+    plan.route = Some(("GET", path.clone()));
+    plan.next.push(tr(
+        &format!("the island: http://localhost:3000{path}; put `island({name}.component {{start: 0}})` in any page"),
+        &format!("l'îlot : http://localhost:3000{path} ; mettez `island({name}.component {{start: 0}})` dans n'importe quelle page"),
+    ));
+    Ok(())
+}
+
 fn test_file(plan: &mut Plan, args: &[String]) -> Result<(), String> {
     let name = named(args.first(), "facile make:test checkout")?;
     let name = name.strip_suffix("_test").unwrap_or(&name).to_string();
@@ -715,6 +805,7 @@ fn auth(plan: &mut Plan) -> Result<(), String> {
             "l'application a déjà des comptes (`auth.accounts` dans app.ry)",
         ));
     }
+    keep_data(plan);
     plan.app.add_step("auth.accounts()", &["resource", "models", "database", "nuage"]);
     plan.route = Some(("GET", "/login".to_string()));
     plan.files.push((
@@ -742,6 +833,9 @@ fn say(line: &str) {
 
 /// Runs a generator in the current folder, which holds `app.ry`.
 pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result<(), String> {
+    if command == "make:deploy" {
+        return crate::deploy::run(args.first().map(String::as_str));
+    }
     let root = PathBuf::from(".");
     let app_path = root.join("app.ry");
     let Ok(original) = std::fs::read_to_string(&app_path) else {
@@ -760,6 +854,7 @@ pub fn run(command: &str, args: &[String], api: bool, admin_too: bool) -> Result
         "make:model" => model(&mut plan, args, api, admin_too)?,
         "make:api" => model(&mut plan, args, true, admin_too)?,
         "make:page" => page(&mut plan, args)?,
+        "make:island" => island(&mut plan, args)?,
         "make:test" => test_file(&mut plan, args)?,
         "make:migration" => migration(&mut plan, args, &root, &versions)?,
         "make:auth" => auth(&mut plan)?,
@@ -902,6 +997,21 @@ mod tests {
         assert!(!app.add_to_list("models", "models([", "a.b"));
         app.add_step("models([a.b])", &["models"]);
         assert_eq!(app.text(), "# A comment.\n\nuse pages/about\n\nx = 1\n\napp(\"x\")\n  |> models([a.b])\n");
+    }
+
+    #[test]
+    fn the_database_comes_first() {
+        let mut app = AppFile::new("# A.\n\napp(\"x\")\n  |> on_get(\"/\" home)\n  |> middleware(mw.shield())  # the shield\n");
+        app.add_first_step("nuage(\"data\")");
+        app.add_step("models([a.b])", &["models", "database", "nuage"]);
+        assert_eq!(
+            app.text(),
+            "# A.\n\napp(\"x\")\n  |> nuage(\"data\")\n  |> models([a.b])\n  |> on_get(\"/\" home)\n  |> middleware(mw.shield())  # the shield\n"
+        );
+        // On one line: at the end.
+        let mut app = AppFile::new("app(\"x\") |> on_get(\"/\" home)\n");
+        app.add_first_step("nuage(\"data\")");
+        assert_eq!(app.text(), "app(\"x\") |> on_get(\"/\" home)\n  |> nuage(\"data\")\n");
     }
 
     #[test]

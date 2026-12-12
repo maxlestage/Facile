@@ -46,14 +46,14 @@ Facile does what [Paquets](https://github.com/maxlestage/Paquets) does, with the
 | `req.session()`, sessions in a store | `req.session()`, `with_session(res record)`; on the server with `settings(app {session: {store: :kv}})` |
 | `app.ws(path, handler)` | `on_ws(app path handler)` |
 | `app.test().await`, `client.get(uri).await` | `facile test`, and in `tests/*_test.ry`: `client.get(path)` |
-| `paquets new`, `dev`, `routes`, `make:*`, `db:migrate`, `db:seed`, `nuage create` | `facile new`, `dev`, `routes`, `make:*`, `db:migrate`, `db:seed`, `nuage create` (and `check`, `test`, `db:status`, `reference`) |
+| `paquets new`, `dev`, `routes`, `make:*`, `db:migrate`, `db:seed`, `nuage create` | `facile new` (one page; `--full` for more), `dev`, `routes`, `make:*` (or `add`), `db:migrate`, `db:seed`, `nuage create` (and `check`, `test`, `db:status`, `deploy`, `reference`) |
 
 ## What is not the same by default
 
-- **The shield is not on by itself**: `middleware(app mw.shield())` turns it on (`facile new` writes it); without it, no security header is sent.
+- **The shield is not on by itself**: `middleware(app mw.shield())` turns it on (`facile new` writes it, in each application); without it, no security header is sent.
 - **No request log** without `middleware(app mw.logger())`; `settings(app {quiet: true})` silences the startup line too.
 - **No theme** without `theme: true` (or `settings(app {theme: true})`): a page gets Facile's base stylesheet.
-- **`public/` is not served by itself**: `assets(app "/static" "public")` serves it (`facile new` writes it, at `/static`).
+- **`public/` is not served by itself**: `assets(app "/static" "public")` serves it (`facile new --full` writes it, at `/static`).
 - **The largest body is 8 MiB** (Paquets: 2 MiB): `settings(app {body_limit: 2097152})`.
 - **The shield's rate limit is 300 requests a minute per address** (Paquets: 20 a second, bursts of 100): `mw.shield({rate_limit: {per_second: 20 burst: 100}})` gives Paquets'.
 - **`redirect(url)` is a `303`** (Paquets' `Redirect::to` is a `302`).

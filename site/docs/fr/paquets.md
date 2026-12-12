@@ -46,14 +46,14 @@ Facile fait ce que fait [Paquets](https://github.com/maxlestage/Paquets), avec l
 | `req.session()`, des sessions dans un stockage | `req.session()`, `with_session(res enregistrement)` ; sur le serveur avec `settings(app {session: {store: :kv}})` |
 | `app.ws(chemin, handler)` | `on_ws(app chemin handler)` |
 | `app.test().await`, `client.get(uri).await` | `facile test`, et dans `tests/*_test.ry` : `client.get(chemin)` |
-| `paquets new`, `dev`, `routes`, `make:*`, `db:migrate`, `db:seed`, `nuage create` | `facile new`, `dev`, `routes`, `make:*`, `db:migrate`, `db:seed`, `nuage create` (et `check`, `test`, `db:status`, `reference`) |
+| `paquets new`, `dev`, `routes`, `make:*`, `db:migrate`, `db:seed`, `nuage create` | `facile new` (une page ; `--full` pour davantage), `dev`, `routes`, `make:*` (ou `add`), `db:migrate`, `db:seed`, `nuage create` (et `check`, `test`, `db:status`, `deploy`, `reference`) |
 
 ## Ce qui n'est pas pareil par défaut
 
-- **Le bouclier ne se met pas tout seul** : `middleware(app mw.shield())` l'active (`facile new` l'écrit) ; sans lui, aucun en-tête de sécurité n'est envoyé.
+- **Le bouclier ne se met pas tout seul** : `middleware(app mw.shield())` l'active (`facile new` l'écrit, dans chaque application) ; sans lui, aucun en-tête de sécurité n'est envoyé.
 - **Pas de journal des requêtes** sans `middleware(app mw.logger())` ; `settings(app {quiet: true})` fait taire aussi la ligne de démarrage.
 - **Pas de thème** sans `theme: true` (ou `settings(app {theme: true})`) : une page reçoit la feuille de style de base de Facile.
-- **`public/` n'est pas servi tout seul** : `assets(app "/static" "public")` le sert (`facile new` l'écrit, sous `/static`).
+- **`public/` n'est pas servi tout seul** : `assets(app "/static" "public")` le sert (`facile new --full` l'écrit, sous `/static`).
 - **Le plus gros corps fait 8 Mio** (Paquets : 2 Mio) : `settings(app {body_limit: 2097152})`.
 - **La limite de débit du bouclier est de 300 requêtes par minute et par adresse** (Paquets : 20 par seconde, par rafales de 100) : `mw.shield({rate_limit: {per_second: 20 burst: 100}})` donne celle de Paquets.
 - **`redirect(url)` est un `303`** (le `Redirect::to` de Paquets est un `302`).

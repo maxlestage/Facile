@@ -1,0 +1,12 @@
+# Les tests de {{name}}, lancés par `facile test` : contre l'application, en
+# mémoire, sans ouvrir de port.
+
+test "la page d'accueil répond"
+  reponse = client.get("/")
+  assert_eq(reponse.status 200)
+  assert(reponse.body.contains("<h1>{{name}}</h1>") "la page a son titre")
+end
+
+test "la page bonjour dit le nom de son chemin"
+  assert(client.get("/bonjour/Ada").body.contains("Bonjour, Ada !") "le nom est sur la page")
+end

@@ -8,7 +8,7 @@ app("Blog")
   |> models([articles])
 ```
 
-Les modèles, les requêtes, les relations, les agrégats, les pages, les transactions, `resource`, `db.sql`, les migrations et le stockage clé-valeur y fonctionnent comme sur les autres bases (voir [ORM](/docs/orm)). Une application créée par `facile new` démarre ainsi ; ses tests (`facile test`) n'ouvrent jamais le dossier : chacun tourne sur une base vide en mémoire.
+Les modèles, les requêtes, les relations, les agrégats, les pages, les transactions, `resource`, `db.sql`, les migrations et le stockage clé-valeur y fonctionnent comme sur les autres bases (voir [ORM](/docs/orm)). Une application reçoit cette ligne de son premier modèle (`facile add model`), ou de `facile new --full` ; ses tests (`facile test`) n'ouvrent jamais le dossier : chacun tourne sur une base vide en mémoire.
 
 ## Pourquoi Nuage DB
 

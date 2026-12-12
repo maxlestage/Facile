@@ -8,18 +8,18 @@ facile serve my-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` writes a `Dockerfile` for a light image: Rythme's installer, then `rythme install facile`, put the ready-to-use programs in it (no Rust), with the application, run by a user that is not root (`app`, uid 10001), who owns `/app/data` and may write nowhere else. [HTTP/3](#http-3) and [MongoDB](#databases) need Facile built from its source, in a build stage (below).
+`facile deploy docker` (or `heroku`, `github`; `facile new --full` too) writes a `Dockerfile` for a light image: Rythme's installer, then `rythme install facile`, put the ready-to-use programs in it (no Rust), with the application, run by a user that is not root (`app`, uid 10001), who owns `/app/data` and may write nowhere else. [HTTP/3](#http-3) and [MongoDB](#databases) need Facile built from its source, in a build stage (below).
 
 ```sh
 docker build -t my-app .
 docker run -p 3000:3000 -v my-app-data:/app/data my-app
 ```
 
-A new application keeps its data with [Nuage DB](/en/docs/nuage) in the folder `data/` (`/app/data` in the image): mount it as a volume, as above, or name another database (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` keeps your own `data/` and `.env` out of the image.
+An application with models keeps its data with [Nuage DB](/en/docs/nuage) in the folder `data/` (`/app/data` in the image): mount it as a volume, as above, or name another database (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` keeps your own `data/` and `.env` out of the image.
 
 ## Heroku
 
-The new application holds `heroku.yml` and `app.json`:
+`facile deploy heroku` writes `heroku.yml` and `app.json` next to the `Dockerfile`. Commit them, then (the add-on only for an application with models or accounts; `facile deploy heroku` prints these lines):
 
 ```sh
 heroku create my-app --stack container
@@ -36,7 +36,7 @@ WebSockets (`on_ws`) work on Heroku as they are, with `wss://` and the applicati
 
 ### From GitHub, even from a phone
 
-A new application also holds two GitHub workflows, which put it online without the Heroku CLI nor a computer: every step below works in a phone's browser.
+`facile deploy github` writes, with the files of Heroku, two GitHub workflows, which put the application online without the Heroku CLI nor a computer: every step below works in a phone's browser.
 
 | File | Name in the Actions tab | Runs | Does |
 |---|---|---|---|
@@ -190,7 +190,7 @@ Facile · Shop · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · prod
 - **One UDP socket per worker.** The system gives all the datagrams of one client address to the same worker. A client whose address changes (a phone leaving Wi-Fi) is not followed: it connects again, as it would over TCP.
 - **WebSocket** stays on TCP (`wss://`), as with HTTP/2: browsers do this by themselves.
 
-**With Docker**, the image that `facile new` writes already has HTTP/3: open the UDP port next to the TCP one (`EXPOSE 443/tcp 443/udp 80/tcp`, and `-p 443:443/udp` when it runs).
+**With Docker**, the image of the `Dockerfile` that `facile deploy` writes already has HTTP/3: open the UDP port next to the TCP one (`EXPOSE 443/tcp 443/udp 80/tcp`, and `-p 443:443/udp` when it runs).
 
 ```sh
 docker build -t my-app .

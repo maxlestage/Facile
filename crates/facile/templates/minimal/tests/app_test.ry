@@ -1,13 +1,12 @@
-# The tests of {{name}}: `facile test` runs them against the application, in
-# memory. No port is opened, each test starts on an empty database, and the
-# data of data/ is never touched.
+# The tests of {{name}}, run by `facile test`: against the application, in
+# memory, without opening a port.
 
 test "the home page answers"
   response = client.get("/")
   assert_eq(response.status 200)
-  assert(response.body.contains("<h1>") "the page has a title")
+  assert(response.body.contains("<h1>{{name}}</h1>") "the page has its title")
 end
 
-test "the server says it is well"
-  assert_eq(client.get("/health").json.status "ok")
+test "the hello page says the name of its path"
+  assert(client.get("/hello/Ada").body.contains("Hello, Ada!") "the name is on the page")
 end

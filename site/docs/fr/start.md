@@ -1,89 +1,87 @@
 # Démarrer
 
-Facile est le framework web du langage [Rythme](https://github.com/maxlestage/Rythme). Une application est un fichier `app.ry` qui se termine par **la valeur de l'application** : ses routes, ses middlewares, ses modèles. Le serveur, l'API et les composants du navigateur s'écrivent tous en Rythme.
+Facile est le framework web du langage [Rythme](https://github.com/maxlestage/Rythme). Une application commence par un fichier, `app.ry` : ses pages et ses routes, puis, quand elle en a besoin, ses modèles, ses comptes et ses composants dans le navigateur. Le tout en Rythme.
 
-## Installer
-
-Facile s'installe avec Rythme, en programme prêt à l'emploi : ni Rust ni Cargo. Si Rythme n'est pas encore là, son installeur le pose d'abord. Facile tourne sous Linux et macOS ; sous Windows, dans WSL :
+## 1. Installer
 
 ```sh
-curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh
-rythme install facile
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # Rythme
+rythme install facile                                                               # Facile
 facile version
 ```
 
-La commande `facile` contient tout, dans un seul programme d'environ 32 Mo : le moteur HTTP (avec HTTPS, HTTP/2 et WebSocket), l'interpréteur Rythme, l'ORM avec ses bases (en mémoire, SQLite, PostgreSQL, MySQL et MariaDB, Redis, Nuage DB), et les modules WebAssembly qu'elle sert aux navigateurs. Le programme qu'installe `rythme install facile` a aussi MongoDB et HTTP/3.
+Linux et macOS ; sous Windows, dans WSL. Ni Rust ni Cargo : `facile` est un programme prêt à l'emploi d'environ 32 Mo, qui contient tout (le serveur, l'interpréteur Rythme, les bases de données, le WebAssembly qu'il envoie aux navigateurs).
 
-## Une première application
+## 2. Créer une application
 
 ```sh
-facile new mon-app
+facile new mon-app --lang fr
 cd mon-app
-facile dev                # http://localhost:3000, rechargé à chaque modification
+facile dev                # http://localhost:3000
 ```
 
-`facile new` crée ce dossier :
+`facile new` écrit quatre fichiers : `app.ry`, ses tests dans `tests/app_test.ry`, un `README.md` et un `.gitignore` ; le dossier est déjà un dépôt Git, sans rien de commité. Avec `--lang fr`, les commentaires et les textes sont en français ; sans, en anglais. `facile help` montre les quelques commandes dont vous avez besoin maintenant.
 
-| Fichier | Rôle |
-|---|---|
-| `app.ry` | l'application : ses routes, ses pages |
-| `models/task.ry` | un modèle : une table de la base, et son API REST |
-| `client/counter.ry` | un composant qui vit dans le navigateur (un îlot) |
-| `tests/app_test.ry` | les tests, lancés par `facile test` |
-| `public/` | les fichiers servis tels quels (CSS, images) |
-| `.env.example` | les réglages, à copier dans `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/` | le déploiement et l'intégration continue : les branches vertes sont fusionnées et déployées (voir [Déployer](/docs/deploy#depuis-github-meme-depuis-un-telephone)) |
+## 3. Modifier app.ry
 
-Ouvrez http://localhost:3000 : la page liste deux tâches, gardées par [Nuage DB](/docs/nuage) dans le dossier `data/` (rien à installer), et montre un compteur qui vit dans le navigateur. Modifiez `app.ry` : le serveur redémarre et la page se recharge seule. Le dossier est déjà un dépôt Git (`git init` est fait quand `git` est installé et que le dossier n'est pas dans un dépôt), sans rien de commité. Le code écrit par `facile new` et par les générateurs est en anglais, noms et commentaires, comme la plupart du code ; renommez ce que vous voulez, c'est le vôtre.
+```rythme
+# La page d'accueil : `page` écrit tout le document HTML.
+fn accueil(req) = page({title: "mon-app" lang: "fr" theme: true} main([
+  h1("mon-app")
+  p("Modifiez app.ry : cette page se recharge toute seule.")
+  p(a({href: "/bonjour/Ada"} "Dire bonjour à Ada"))
+]))
+
+# Une page avec un paramètre dans son chemin : /bonjour/Ada, /bonjour/Bob...
+fn bonjour(req) = page({title: "Bonjour" lang: "fr" theme: true} main([
+  h1("Bonjour, {req.params.nom} !")
+  p(a({href: "/"} "Retour à l'accueil"))
+]))
+
+# L'application : une route par ligne.
+app("mon-app")
+  |> on_get("/" accueil)
+  |> on_get("/bonjour/:nom" bonjour)
+  |> middleware(mw.shield())  # en-têtes de sécurité, contrôle CSRF, limite de débit
+```
+
+- Un handler est **une fonction de la requête vers une réponse** ; ici, une page avec ses balises SEO.
+- `req.params.nom` est la partie du chemin que remplace `:nom`.
+- La dernière expression du fichier est **l'application** : `app("mon-app")` en crée une vide, et chaque `|>` la renvoie avec une chose de plus.
+
+Enregistrez : le serveur redémarre et la page se recharge toute seule. Une erreur dit **où**, **pourquoi** et **comment corriger**, dans le terminal et dans le navigateur.
+
+## 4. Tester
 
 ```sh
 facile test               # les tests de tests/, contre l'application, en mémoire
-facile check              # toute l'application, sans l'exécuter
-facile make:page about    # une nouvelle page sur /about, avec son test
-facile make:api Post title:string body:text    # un modèle, son API REST, un test
+facile check              # toute l'application, sans la lancer
 ```
 
-`facile new mon-app --minimal` démarre plus petit : une page et son test, pas de modèle, rien dans le navigateur. Voir [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing).
+## 5. Ajouter ce qu'il faut, une commande pour chaque chose
 
-## Le plus petit serveur
-
-```rythme
-fn bonjour(req) = "Bonjour, le web !"
-
-app("Bonjour") |> on_get("/" bonjour)
+```sh
+facile add page about                       # pages/about.ry, sur /about, avec son test
+facile add api Post title:string body:text  # une table de la base, son API REST sur /api/posts
+facile add island counter                   # client/counter.ry : un composant vivant dans le navigateur
+facile add auth                             # les comptes : inscription, connexion, mots de passe oubliés
+facile add admin Post                       # un panneau d'administration sur /admin
 ```
 
-Un handler est une **fonction de la requête vers une réponse**. La dernière ligne du fichier est l'application à servir : `app("nom")` en crée une vide, et chaque fonction (`on_get`, `middleware`, `models`...) renvoie une nouvelle application. Les valeurs de Rythme ne changent jamais.
+Chacune écrit du Rythme ordinaire, ajoute ses lignes à `app.ry` et un test ; lisez-le, changez-le, il est à vous. Le premier modèle donne sa base à l'application : [Nuage DB](/docs/nuage), dans le dossier `data/`, sans rien installer. Voir [Générateurs](/docs/generators).
 
-## Une page, une API, un îlot
+## 6. Déployer
 
-```rythme
-use client/compteur
-
-taches = model("taches" {
-  titre: field(:text {required: true max: 120})
-  fait: field(:bool {default: false})
-})
-
-fn accueil(req) = page({title: "Mes tâches" lang: "fr"} [
-  h1("Mes tâches")
-  island(compteur.component {depart: 3})
-])
-
-app("Tâches")
-  |> models([taches])
-  |> resource("/api/taches" taches)
-  |> on_get("/" accueil)
-  |> assets("/static" "public")
-  |> middleware(mw.shield())
+```sh
+facile deploy heroku      # Dockerfile, heroku.yml, app.json
+git add . && git commit -m "Première version"
+heroku create --stack container
+git push heroku main
 ```
 
-- `page(...)` rend un document HTML complet, avec ses balises SEO ;
-- `resource(...)` crée une API REST complète, validée par les règles des champs ;
-- `island(...)` calcule le composant sur le serveur puis l'anime dans le navigateur (`facile new` écrit le sien en anglais : `client/counter.ry`) ;
-- `mw.shield()` pose d'un coup pare-feu, en-têtes de sécurité, CSRF et limite de débit.
+`facile deploy docker` écrit l'image seule ; `facile deploy github` ajoute des workflows qui testent chaque envoi et déploient les branches vertes, même depuis un téléphone. Voir [Déployer](/docs/deploy).
 
-> Les messages d'erreur de Rythme disent **où**, **pourquoi** et **comment corriger**. `facile check` vérifie toute l'application sans la lancer, et `facile dev` affiche l'erreur détaillée dans le navigateur.
+`facile new mon-app --full` démarre avec tout cela d'un coup : une page, un modèle et son API REST, un îlot, et les fichiers d'un déploiement (voir [La commande facile](/docs/cli#une-nouvelle-application)).
 
 ## Et ensuite
 
@@ -93,6 +91,6 @@ app("Tâches")
 - [WebSocket](/docs/websocket) et [Flux et Server-Sent Events](/docs/streaming) : sockets, salons, îlots en direct, fils d'événements, corps faits au fil du temps ;
 - [Authentification](/docs/authentication) et [Panneau d'administration](/docs/admin) : sessions, comptes, et un panneau pour vos modèles ;
 - [Sécurité](/docs/security), [Exploitation](/docs/operations) et [Déployer](/docs/deploy) : le bouclier, bilan de santé et métriques, Docker, Heroku, HTTPS sans proxy ;
-- [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile make:*`, `facile test`, `facile doctor` ;
+- [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile add`, `facile deploy`, `facile test`, `facile doctor` ;
 - [Référence](/docs/reference) : toutes les fonctions ;
 - [Venir de Paquets](/docs/paquets) : les noms de Paquets dans Facile, et ce qui diffère.

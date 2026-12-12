@@ -8,18 +8,18 @@ facile serve mon-app --port 8080 --workers 4
 
 ## Docker
 
-`facile new` écrit un `Dockerfile` pour une image légère : l'installeur de Rythme, puis `rythme install facile`, y posent les programmes prêts à l'emploi (sans Rust), avec l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs. [HTTP/3](#http-3) et [MongoDB](#bases-de-donnees) demandent Facile compilé depuis sa source, dans une étape de compilation (plus bas).
+`facile deploy docker` (ou `heroku`, `github` ; `facile new --full` aussi) écrit un `Dockerfile` pour une image légère : l'installeur de Rythme, puis `rythme install facile`, y posent les programmes prêts à l'emploi (sans Rust), avec l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs. [HTTP/3](#http-3) et [MongoDB](#bases-de-donnees) demandent Facile compilé depuis sa source, dans une étape de compilation (plus bas).
 
 ```sh
 docker build -t mon-app .
 docker run -p 3000:3000 -v mon-app-data:/app/data mon-app
 ```
 
-Une nouvelle application garde ses données avec [Nuage DB](/docs/nuage) dans le dossier `data/` (`/app/data` dans l'image) : montez-le comme un volume, comme ci-dessus, ou nommez une autre base (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` tient votre propre `data/` et `.env` hors de l'image.
+Une application qui a des modèles garde ses données avec [Nuage DB](/docs/nuage) dans le dossier `data/` (`/app/data` dans l'image) : montez-le comme un volume, comme ci-dessus, ou nommez une autre base (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` tient votre propre `data/` et `.env` hors de l'image.
 
 ## Heroku
 
-L'application créée contient `heroku.yml` et `app.json` :
+`facile deploy heroku` écrit `heroku.yml` et `app.json` à côté du `Dockerfile`. Commitez-les, puis (l'extension seulement pour une application qui a des modèles ou des comptes ; `facile deploy heroku` affiche ces lignes) :
 
 ```sh
 heroku create mon-app --stack container
@@ -36,7 +36,7 @@ Les WebSockets (`on_ws`) marchent sur Heroku tels quels, en `wss://` avec l'adre
 
 ### Depuis GitHub, même depuis un téléphone
 
-Une nouvelle application contient aussi deux workflows GitHub, qui la mettent en ligne sans la CLI de Heroku ni ordinateur : chaque étape ci-dessous se fait dans le navigateur d'un téléphone.
+`facile deploy github` écrit, avec les fichiers de Heroku, deux workflows GitHub, qui mettent l'application en ligne sans la CLI de Heroku ni ordinateur : chaque étape ci-dessous se fait dans le navigateur d'un téléphone.
 
 | Fichier | Nom dans l'onglet Actions | Tourne | Fait |
 |---|---|---|---|
@@ -190,7 +190,7 @@ Facile · Boutique · https://localhost:443 · HTTP/2 · HTTP/3 · 4 workers · 
 - **Un socket UDP par worker.** Le système donne tous les datagrammes d'une adresse de client au même worker. Un client dont l'adresse change (un téléphone qui quitte le Wi-Fi) n'est pas suivi : il se reconnecte, comme il le ferait en TCP.
 - **WebSocket** reste sur TCP (`wss://`), comme avec HTTP/2 : les navigateurs le font d'eux-mêmes.
 
-**Avec Docker**, l'image qu'écrit `facile new` a déjà HTTP/3 : ouvrez le port UDP à côté du port TCP (`EXPOSE 443/tcp 443/udp 80/tcp`, et `-p 443:443/udp` au lancement).
+**Avec Docker**, l'image du `Dockerfile` qu'écrit `facile deploy` a déjà HTTP/3 : ouvrez le port UDP à côté du port TCP (`EXPOSE 443/tcp 443/udp 80/tcp`, et `-p 443:443/udp` au lancement).
 
 ```sh
 docker build -t mon-app .

@@ -12,6 +12,55 @@ Un serveur aussi rapide que Vitesse, qui parle lui-même HTTPS, HTTP/2 et HTTP/3
 
 ---
 
+## Démarrer
+
+```sh
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # 1. Rythme
+rythme install facile          # 2. Facile (Linux, macOS ; sous Windows, dans WSL)
+facile new mon-app --lang fr   # 3. une application : app.ry, ses tests, un README
+cd mon-app
+facile dev                     # 4. http://localhost:3000, rechargée à chaque changement
+```
+
+Modifiez ensuite `app.ry`, toute l'application ; la page se recharge toute seule :
+
+```rythme
+fn accueil(req) = page({title: "mon-app" lang: "fr" theme: true} main([
+  h1("mon-app")
+  p("Modifiez app.ry : cette page se recharge toute seule.")
+  p(a({href: "/bonjour/Ada"} "Dire bonjour à Ada"))
+]))
+
+fn bonjour(req) = page({title: "Bonjour" lang: "fr" theme: true} main([
+  h1("Bonjour, {req.params.nom} !")
+  p(a({href: "/"} "Retour à l'accueil"))
+]))
+
+app("mon-app")
+  |> on_get("/" accueil)
+  |> on_get("/bonjour/:nom" bonjour)
+  |> middleware(mw.shield())  # en-têtes de sécurité, contrôle CSRF, limite de débit
+```
+
+Ajoutez ce qu'il vous faut, une commande pour chaque chose, et déployez :
+
+```sh
+facile add page about               # une page sur /about, avec son test
+facile add api Post title:string    # une table de la base et son API REST
+facile add island counter           # un composant qui vit dans le navigateur
+facile test                         # les tests, en mémoire
+facile deploy heroku                # Dockerfile, heroku.yml, app.json ; puis `git push heroku main`
+```
+
+`facile help` liste ces commandes, `facile help all` toutes. Avec `--lang fr`, `facile new` écrit
+ses commentaires et ses textes en français ; sans, en anglais. Le [guide](site/docs/fr/start.md)
+avance pas à pas ; la suite de cette page fait le tour de tout ce que fait Facile.
+
+## Une application complète
+
+`facile new mon-app --full` démarre avec davantage : une page, un modèle avec son API REST, un
+îlot, et les fichiers d'un déploiement. En voici l'esprit :
+
 ```rythme
 # app.ry
 use client/compteur
@@ -61,30 +110,17 @@ enregistrée dans une base de données et validée par les règles des champs, u
 dans le navigateur grâce à Rythme compilé en WebAssembly, et un bouclier de sécurité devant
 chaque requête.
 
-## Démarrer
-
-```sh
-curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # Rythme, s'il n'est pas déjà là
-rythme install facile
-facile new mon-app
-cd mon-app && facile dev
-```
-
-`facile new` écrit une application comme celle du dessus, avec ses tests, un `Dockerfile`,
-`heroku.yml`, `app.json` et des workflows GitHub Actions (les branches dont les tests passent sont
-fusionnées, puis déployées sur Heroku : depuis un téléphone aussi) ; elle garde ses données avec Nuage DB dans le
-dossier `data/`, sans rien installer (`facile new mon-app --minimal` : une page et son test).
-`facile dev` la sert, redémarre à chaque modification et recharge les pages ouvertes ; les erreurs
-disent où, pourquoi et comment corriger.
+## Les commandes
 
 | Commande | Effet |
 |---|---|
-| `facile new NOM` | une application complète, avec ses tests, prête à déployer (`--minimal` : une page) |
+| `facile new NOM` | une application : une page, ses tests, un README (`--full` : une page, un modèle et son API REST, un îlot, les fichiers d'un déploiement) |
 | `facile dev` | sert avec rechargement et erreurs détaillées |
 | `facile serve` | sert pour la production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` ou `NUAGE_URL`, `TLS_CERT` et `TLS_KEY`) |
 | `facile check` | vérifie toute l'application, sans l'exécuter |
 | `facile test` | lance les tests écrits en Rythme contre l'application, en mémoire (`--filter NOM`, `--sqlite`) |
-| `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` |
+| `facile add page about`, `add model`, `add api`, `add island`, `add auth`, `add admin`, `add migration`, `add test` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` (`facile make:page about` dit la même chose) |
+| `facile deploy docker`, `deploy heroku`, `deploy github` | écrit les fichiers d'un déploiement : `Dockerfile`, `heroku.yml` et `app.json`, des workflows GitHub Actions qui testent, fusionnent et déploient |
 | `facile routes` | liste les routes, avec ce que fait chacune |
 | `facile doctor` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le certificat de HTTPS, le port |
 | `facile db:migrate`, `db:status`, `db:seed` | exécute les migrations qui ne sont pas encore passées, les liste, exécute les données de départ |
@@ -417,7 +453,7 @@ donnez pas `tls` : il n'y a rien à faire.
 `facile serve` est le serveur de production : un worker par cœur, un arrêt propre sur `SIGTERM` (ce
 qui est en train de répondre a 10 secondes), un refus de démarrer sur un port déjà pris, sur deux
 routes pour un même chemin, ou sur un `on_start` qui renvoie `Err`. Le `Dockerfile` (un
-utilisateur qui n'est pas root), `heroku.yml` et `app.json` de `facile new` déploient
+utilisateur qui n'est pas root), `heroku.yml` et `app.json` qu'écrit `facile deploy heroku` (ou `facile new --full`) déploient
 l'application telle quelle, et ses workflows GitHub fusionnent les branches dont les tests passent
 et les déploient sur Heroku.
 
@@ -528,7 +564,7 @@ node tests/browser/cors.cjs http://localhost:3304 http://127.0.0.1:3305   # une 
 node tests/browser/statics.cjs http://localhost:3316         # un fichier HTML statique derrière le bouclier, les fichiers cachés (crates/facile/tests/apps/statics)
 node tests/browser/bodies.cjs http://localhost:3318          # un fichier envoyé par un formulaire, des Server-Sent Events dans un îlot (crates/facile/tests/apps/bodies)
 node tests/browser/client.cjs http://localhost:3305          # des écrans sans charger de page, IndexedDB, sessionStorage (crates/facile/tests/apps/browser)
-node tests/browser/new.cjs http://localhost:3316             # l'application de `facile new` : rien dans la console
+node tests/browser/new.cjs http://localhost:3316             # l'application de `facile new --full` : rien dans la console
 ```
 
 ## Licence

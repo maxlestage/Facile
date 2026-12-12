@@ -27,7 +27,7 @@ facile test
 # 1 file(s), 2 test(s): 2 passed, 0 failed (12 ms)
 ```
 
-`facile new` writes a first test file, `tests/app_test.ry`, and `facile make:test checkout` another one (see [Generators](/en/docs/generators)).
+`facile new` writes a first test file, `tests/app_test.ry`, and `facile add test checkout` another one (see [Generators](/en/docs/generators)).
 
 ## Running the tests
 
@@ -240,7 +240,7 @@ The rate limit counts the requests of a test, all from the same address: a test 
 
 ## In continuous integration
 
-The workflow `facile new` writes (`.github/workflows/ci.yml`) runs `facile check .` then `facile test .` on each push. Neither needs a database nor a key.
+The workflow `facile deploy github` writes (`.github/workflows/ci.yml`) runs `facile check .` then `facile test .` on each push. Neither needs a database nor a key.
 
 ## Next
 

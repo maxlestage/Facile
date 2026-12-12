@@ -220,7 +220,7 @@ SITE_NAME="My shop"
 export API_TOKEN='0123456789abcdef0123'
 ```
 
-One `KEY=value` per line; `#` starts a comment; `export` is allowed; values may be between quotes. A variable the environment already has **keeps its value**: in production the host's settings count, not the file. `facile new` puts `.env` in `.gitignore`, and writes `.env.example`, the list of the settings to copy: keep secrets out of Git.
+One `KEY=value` per line; `#` starts a comment; `export` is allowed; values may be between quotes. A variable the environment already has **keeps its value**: in production the host's settings count, not the file. `facile new` puts `.env` in `.gitignore`, and `facile deploy` writes `.env.example`, the list of the settings to copy: keep secrets out of Git.
 
 ### The language
 

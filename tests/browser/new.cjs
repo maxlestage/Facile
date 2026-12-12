@@ -2,7 +2,7 @@
 // The application `facile new` writes, in Chromium: its page and its
 // island say nothing in the console, not an error, not a warning, not a
 // line of the interpreter (`warning[W003]`...).
-//   facile new /tmp/fresh && cd /tmp/fresh && facile serve . --port 3316
+//   facile new /tmp/fresh --full && cd /tmp/fresh && facile serve . --port 3316
 //   node tests/browser/new.cjs http://localhost:3316
 const { chromium } = require("playwright");
 

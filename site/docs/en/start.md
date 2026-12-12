@@ -1,89 +1,87 @@
 # Getting started
 
-Facile is the web framework of the [Rythme](https://github.com/maxlestage/Rythme) language. An application is an `app.ry` file that ends with **the value of the application**: its routes, its middlewares, its models. The server, the API and the browser's components are all written in Rythme.
+Facile is the web framework of the [Rythme](https://github.com/maxlestage/Rythme) language. An application starts as one file, `app.ry`: its pages and its routes, then, when it needs them, its models, its accounts and its components in the browser. All of it is Rythme.
 
-## Install
-
-Facile is installed with Rythme, as a ready-to-use program: no Rust, no Cargo. If Rythme is not there yet, its installer puts it first. Facile runs on Linux and macOS; on Windows, in WSL:
+## 1. Install
 
 ```sh
-curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh
-rythme install facile
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # Rythme
+rythme install facile                                                               # Facile
 facile version
 ```
 
-The `facile` command holds everything, in one program of about 32 MB: the HTTP engine (with HTTPS, HTTP/2 and WebSocket), the Rythme interpreter, the ORM with its databases (in memory, SQLite, PostgreSQL, MySQL and MariaDB, Redis, Nuage DB), and the WebAssembly modules it serves to browsers. The program installed by `rythme install facile` also has MongoDB and HTTP/3.
+Linux and macOS; on Windows, in WSL. No Rust, no Cargo: `facile` is one ready-to-use program of about 32 MB, with everything inside (the server, the Rythme interpreter, the databases, the WebAssembly it sends to browsers).
 
-## A first application
+## 2. Create an application
 
 ```sh
 facile new my-app
 cd my-app
-facile dev                # http://localhost:3000, reloaded at each change
+facile dev                # http://localhost:3000
 ```
 
-`facile new` creates this folder:
+`facile new` writes four files: `app.ry`, its tests in `tests/app_test.ry`, a `README.md` and a `.gitignore`; the folder is a Git repository already, with nothing committed. `facile help` shows the few commands you need now.
 
-| File | Role |
-|---|---|
-| `app.ry` | the application: its routes, its pages |
-| `models/task.ry` | a model: a table of the database, and its REST API |
-| `client/counter.ry` | a component that lives in the browser (an island) |
-| `tests/app_test.ry` | the tests, run by `facile test` |
-| `public/` | files served as they are (CSS, images) |
-| `.env.example` | the settings, to copy to `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json`, `.github/workflows/` | deployment and continuous integration: the green branches are merged and deployed (see [Deploying](/en/docs/deploy#from-github-even-from-a-phone)) |
+## 3. Edit app.ry
 
-Open http://localhost:3000: the page lists two tasks, kept by [Nuage DB](/en/docs/nuage) in the folder `data/` (nothing to install), and shows a counter that lives in the browser. Change `app.ry`: the server starts again and the page reloads by itself. The folder is a Git repository already (`git init` is done when `git` is installed and the folder is not inside a repository), with nothing committed yet. What `facile new` and the generators write is in English, names and comments, like most code; rename what you like, it is yours.
+```rythme
+# The home page: `page` writes the whole HTML document.
+fn home(req) = page({title: "my-app" theme: true} main([
+  h1("my-app")
+  p("Edit app.ry: this page reloads by itself.")
+  p(a({href: "/hello/Ada"} "Say hello to Ada"))
+]))
+
+# A page with a parameter in its path: /hello/Ada, /hello/Bob...
+fn hello(req) = page({title: "Hello" theme: true} main([
+  h1("Hello, {req.params.name}!")
+  p(a({href: "/"} "Back home"))
+]))
+
+# The application: one route per line.
+app("my-app")
+  |> on_get("/" home)
+  |> on_get("/hello/:name" hello)
+  |> middleware(mw.shield())  # security headers, CSRF checks, a rate limit
+```
+
+- A handler is **a function from the request to a response**; here, a page with its SEO tags.
+- `req.params.name` is the part of the path that `:name` stands for.
+- The last expression of the file is **the application**: `app("my-app")` makes an empty one, and each `|>` returns it with one thing more.
+
+Save: the server starts again and the page reloads by itself. An error says **where**, **why** and **how to fix it**, in the terminal and in the browser.
+
+## 4. Test
 
 ```sh
 facile test               # the tests of tests/, against the application, in memory
 facile check              # the whole application, without running it
-facile make:page about    # a new page at /about, with its test
-facile make:api Post title:string body:text    # a model, its REST API, a test
 ```
 
-`facile new my-app --minimal` starts smaller: one page and its test, no model, nothing in the browser. See [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing).
+## 5. Add what you need, one command each
 
-## The smallest server
-
-```rythme
-fn hello(req) = "Hello, web!"
-
-app("Hello") |> on_get("/" hello)
+```sh
+facile add page about                       # pages/about.ry, at /about, with its test
+facile add api Post title:string body:text  # a table of the database, its REST API at /api/posts
+facile add island counter                   # client/counter.ry: a component alive in the browser
+facile add auth                             # accounts: sign-up, login, password resets
+facile add admin Post                       # an admin panel at /admin
 ```
 
-A handler is a **function from the request to a response**. The last line of the file is the application to serve: `app("name")` makes an empty one, and every function (`on_get`, `middleware`, `models`...) returns a new application. Rythme values never change.
+Each writes ordinary Rythme, adds its lines to `app.ry` and a test; read it, change it, it is yours. The first model gives the application its database: [Nuage DB](/en/docs/nuage), in the folder `data/`, with nothing to install. See [Generators](/en/docs/generators).
 
-## A page, an API, an island
+## 6. Deploy
 
-```rythme
-use client/counter
-
-tasks = model("tasks" {
-  title: field(:text {required: true max: 120})
-  done: field(:bool {default: false})
-})
-
-fn home(req) = page({title: "My tasks" lang: "en"} [
-  h1("My tasks")
-  island(counter.component {start: 3})
-])
-
-app("Tasks")
-  |> models([tasks])
-  |> resource("/api/tasks" tasks)
-  |> on_get("/" home)
-  |> assets("/static" "public")
-  |> middleware(mw.shield())
+```sh
+facile deploy heroku      # Dockerfile, heroku.yml, app.json
+git add . && git commit -m "First version"
+heroku create --stack container
+git push heroku main
 ```
 
-- `page(...)` renders a whole HTML document, with its SEO tags;
-- `resource(...)` makes a complete REST API, checked by the rules of the fields;
-- `island(...)` computes the component on the server, then brings it to life in the browser (`client/counter.ry` is the one `facile new` writes);
-- `mw.shield()` sets a firewall, security headers, CSRF checks and a rate limit at once.
+`facile deploy docker` writes the image alone; `facile deploy github` adds workflows that test each push and deploy the green branches, even from a phone. See [Deploying](/en/docs/deploy).
 
-> Rythme's error messages say **where**, **why** and **how to fix it**. `facile check` checks the whole application without running it, and `facile dev` shows the detailed error in the browser.
+`facile new my-app --full` starts with all of this at once: a page, a model and its REST API, an island, and the files of a deployment (see [The facile command](/en/docs/cli#a-new-application)).
 
 ## Next
 
@@ -93,6 +91,6 @@ app("Tasks")
 - [WebSocket](/en/docs/websocket) and [Streams and Server-Sent Events](/en/docs/streaming): sockets, rooms, live islands, feeds of events, bodies made over time;
 - [Authentication](/en/docs/authentication) and [Admin panel](/en/docs/admin): sessions, accounts, and a panel for your models;
 - [Security](/en/docs/security), [Operations](/en/docs/operations) and [Deploying](/en/docs/deploy): the shield, health checks and metrics, Docker, Heroku, HTTPS without a proxy;
-- [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile make:*`, `facile test`, `facile doctor`;
+- [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile add`, `facile deploy`, `facile test`, `facile doctor`;
 - [Reference](/en/docs/reference): every function;
 - [Coming from Paquets](/en/docs/paquets): the names of Paquets in Facile, and what differs.

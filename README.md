@@ -12,6 +12,54 @@ A server as fast as Vitesse that speaks HTTPS, HTTP/2 and HTTP/3 itself, middlew
 
 ---
 
+## Start
+
+```sh
+curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # 1. Rythme
+rythme install facile          # 2. Facile (Linux, macOS; on Windows, in WSL)
+facile new my-app              # 3. an application: app.ry, its tests, a README
+cd my-app
+facile dev                     # 4. http://localhost:3000, reloaded at each change
+```
+
+Then edit `app.ry`, the whole application; the page reloads by itself:
+
+```rythme
+fn home(req) = page({title: "my-app" theme: true} main([
+  h1("my-app")
+  p("Edit app.ry: this page reloads by itself.")
+  p(a({href: "/hello/Ada"} "Say hello to Ada"))
+]))
+
+fn hello(req) = page({title: "Hello" theme: true} main([
+  h1("Hello, {req.params.name}!")
+  p(a({href: "/"} "Back home"))
+]))
+
+app("my-app")
+  |> on_get("/" home)
+  |> on_get("/hello/:name" hello)
+  |> middleware(mw.shield())  # security headers, CSRF checks, a rate limit
+```
+
+Add what you need, one command each, and deploy:
+
+```sh
+facile add page about               # a page at /about, with its test
+facile add api Post title:string    # a table of the database and its REST API
+facile add island counter           # a component that lives in the browser
+facile test                         # the tests, in memory
+facile deploy heroku                # Dockerfile, heroku.yml, app.json; then `git push heroku main`
+```
+
+`facile help` lists these commands, `facile help all` every one. The [guide](site/docs/en/start.md)
+goes step by step; the rest of this page is the tour of everything Facile does.
+
+## A whole application
+
+`facile new my-app --full` starts with more: a page, a model with its REST API, an island, and
+the files of a deployment. Its heart looks like this:
+
 ```rythme
 # app.ry
 use client/counter
@@ -60,29 +108,17 @@ That is a whole application: a page rendered by the server with its SEO, a REST 
 database and checked by the rules of the fields, a component that lives in the browser thanks to
 Rythme compiled to WebAssembly, and a security shield in front of every request.
 
-## Getting started
-
-```sh
-curl -fsSL https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev/install.sh | sh   # Rythme, if not there yet
-rythme install facile
-facile new my-app
-cd my-app && facile dev
-```
-
-`facile new` writes an application like the one above, with its tests, a `Dockerfile`, `heroku.yml`,
-`app.json` and GitHub Actions workflows (the branches whose tests pass are merged, then deployed to
-Heroku: from a phone too); it keeps its data with Nuage DB in the folder `data/`, with
-nothing to install (`facile new my-app --minimal`: one page and its test). `facile dev` serves it,
-starts again at each change and reloads the open pages; errors say where, why and how to fix it.
+## The commands
 
 | Command | Effect |
 |---|---|
-| `facile new NAME` | a whole application, with its tests, ready to deploy (`--minimal`: one page) |
+| `facile new NAME` | an application: one page, its tests, a README (`--full`: a page, a model and its REST API, an island, the files of a deployment) |
 | `facile dev` | serves with live reload and detailed errors |
 | `facile serve` | serves for production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` or `NUAGE_URL`, `TLS_CERT` and `TLS_KEY`) |
 | `facile check` | checks the whole application, without running it |
 | `facile test` | runs the tests written in Rythme against the application, in memory (`--filter NAME`, `--sqlite`) |
-| `facile make:model`, `make:api`, `make:page`, `make:migration`, `make:test`, `make:auth`, `make:admin` | generators: they write the code and add it to `app.ry` |
+| `facile add page about`, `add model`, `add api`, `add island`, `add auth`, `add admin`, `add migration`, `add test` | generators: they write the code and add it to `app.ry` (`facile make:page about` says the same) |
+| `facile deploy docker`, `deploy heroku`, `deploy github` | writes the files of a deployment: `Dockerfile`, `heroku.yml` and `app.json`, GitHub Actions workflows that test, merge and deploy |
 | `facile routes` | lists the routes, with what each one does |
 | `facile doctor` | checks what the project needs: the application, the database, `APP_KEY`, the certificate of HTTPS, the port |
 | `facile db:migrate`, `db:status`, `db:seed` | runs the migrations that have not run yet, lists them, runs the seeds |
@@ -411,7 +447,7 @@ would. Behind Heroku's router, a proxy or a CDN, leave `tls` out: nothing to do.
 `facile serve` is the production server: one worker per core, a clean stop on `SIGTERM` (what is
 being answered gets 10 seconds), a refusal to start on a port already taken, on two routes for one
 path, or on an `on_start` that returns `Err`. The `Dockerfile` (a user that is not root),
-`heroku.yml` and `app.json` of `facile new` deploy the application as it is, and its GitHub
+`heroku.yml` and `app.json` written by `facile deploy heroku` (or `facile new --full`) deploy the application as it is, and its GitHub
 workflows merge the branches whose tests pass and deploy them to Heroku.
 
 ### Tests
@@ -521,7 +557,7 @@ node tests/browser/cors.cjs http://localhost:3304 http://127.0.0.1:3305   # an A
 node tests/browser/statics.cjs http://localhost:3316         # a static HTML file behind the shield, hidden files (crates/facile/tests/apps/statics)
 node tests/browser/bodies.cjs http://localhost:3318          # a file sent from a form, Server-Sent Events in an island (crates/facile/tests/apps/bodies)
 node tests/browser/client.cjs http://localhost:3305          # screens without loading a page, IndexedDB, sessionStorage (crates/facile/tests/apps/browser)
-node tests/browser/new.cjs http://localhost:3316             # the application of `facile new`: nothing in the console
+node tests/browser/new.cjs http://localhost:3316             # the application of `facile new --full`: nothing in the console
 ```
 
 ## License

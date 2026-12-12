@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+A simpler start. `facile new` writes a small application that reads in ten
+seconds, and everything else is one command away; nothing was removed, and
+an application made before works as it did.
+
+### Changed
+
+- **`facile new NAME` writes four files**: `app.ry` (a home page, a page
+  whose path takes a parameter, `/hello/:name`, and the shield), its tests in
+  `tests/app_test.ry`, a `README.md` of four commands (`dev`, `test`, `add`,
+  `deploy`) and a `.gitignore`. With `--lang fr`, its comments and its texts
+  are in French; without `--lang`, in English, whatever the locale.
+- **`facile new NAME --full` writes the application `facile new` used to
+  write** (14 files): a page, a model and its REST API, an island,
+  `public/style.css`, a health check, tests, the `Dockerfile`, `heroku.yml`,
+  `app.json`, `.env.example`, `.dockerignore` and the two GitHub workflows.
+  `--minimal` is now the default, and still accepted.
+- **`facile help` shows six commands**, one line each (`new`, `dev`, `test`,
+  `check`, `add`, `deploy`); `facile help all` gives the whole list it gave
+  before, `facile help make` the generators, `facile help deploy` the
+  deployments. An unknown command shows the short list.
+- **The first model gives the application its database**: `facile make:model`,
+  `make:api` and `make:auth` add `nuage("data")` to an application that names
+  no database (`nuage(...)` or `database(...)`), so its data is kept in
+  `data/` instead of in memory.
+
+### Added
+
+- **`facile add KIND ...`**, the same as `facile make:KIND ...`: `facile add
+  page about`, `facile add api Post title:string`, `facile add auth`...
+- **`facile make:island NAME`** (`facile add island counter`): a component in
+  `client/counter.ry`, shown on a page of its own at `/counter`, with a test.
+- **`facile deploy docker|heroku|github`** (or `facile make:deploy ...`):
+  writes the files of a deployment that are not there yet, and prints what
+  to run next. `docker`: `Dockerfile`, `.dockerignore`, `.env.example`;
+  `heroku`: the same with `heroku.yml` and `app.json` (with the Postgres
+  add-on only when the application has models or accounts); `github`: the
+  same with the CI that tests, merges and deploys. A file that exists is
+  kept.
+- **The documentation starts in one screen**: the README and the guide
+  *Getting started* go from installing Rythme to `facile deploy heroku` in
+  six steps; the tour of everything Facile does follows.
+
 ## 0.2.0 — 2026-11-29
 
 Facile now does what Paquets, the Rust framework of the same family, does:

@@ -201,10 +201,11 @@ fn appel(t lang) = section({class: "section"} [
     div({class: "final" "data-reveal": 0} [
       h2([t.final_titre])
       p([t.final_texte])
-      div({class: "terminal" "data-copy": "rythme install facile\nfacile new mon-app\nfacile dev mon-app"} [
-        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app")])
-        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile dev mon-app")])
+      div({class: "terminal" "data-copy": "rythme install facile\nfacile new mon-app\ncd mon-app\nfacile dev"} [
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app && cd mon-app")])
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile dev")])
         div({class: "comment"} "✓ Facile · mon-app · http://localhost:3000")
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile deploy heroku")])
       ])
       div({class: "cta" style: {"justify-content": "center"}} [
         a({class: "btn btn-primary" href: textes.lien(lang "/docs/start") "data-magnetic": true} [t.commencer icones.fleche])
