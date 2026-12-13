@@ -3,7 +3,7 @@
 
 exemples = [
   ["Fizzbuzz" "fn fizzbuzz(n) = match [n % 3, n % 5]\n  [0, 0] -> \"FizzBuzz\"\n  [0, _] -> \"Fizz\"\n  [_, 0] -> \"Buzz\"\n  _ -> text(n)\nend\n\n1..15 |> map(fizzbuzz) |> join(\" \") |> print"]
-  ["Ruby" "noms = [\"Ada\", \"Grace\", \"Alan\"]\nnoms.each do |nom|\n  puts \"Bonjour, #\{nom} !\"\nend\nputs [1, 2, 3, 4].select(even?).map \{ |x| x * x }.sum"]
+  ["Boucle" "noms = [\"Ada\" \"Grace\" \"Alan\"]\n\nfor nom in noms do\n  print(\"Bonjour, \{nom} !\")\nend\n\n[1 2 3 4] |> filter(is_even) |> map(fn(x) = x * x) |> sum |> print"]
   ["Types" "type Forme = Cercle(r) | Carre(c)\n\nfn aire(Cercle(r)) = pi * r * r\nfn aire(Carre(c)) = c * c\n\n[Cercle(1), Carre(3)] |> map(aire) |> print"]
   ["Erreur" "print(\"âge : \" + 36)"]
 ]
