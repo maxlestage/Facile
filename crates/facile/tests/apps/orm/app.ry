@@ -43,11 +43,11 @@ fn scenario(req) = db.transaction do
   match db.insert(taches {titre: "x" priorite: 9 courriel: "pas-un-mail" statut: "perdue" inconnu: 1})
     Err(e) -> do
       assert_eq(e.status 422)
-      assert(has(e.fields "titre") "titre too short")
-      assert(has(e.fields "priorite") "priorite above max")
-      assert(has(e.fields "courriel") "not an email")
-      assert(has(e.fields "statut") "not one of")
-      assert(has(e.fields "inconnu") "unknown field")
+      assert(contains(e.fields "titre") "titre too short")
+      assert(contains(e.fields "priorite") "priorite above max")
+      assert(contains(e.fields "courriel") "not an email")
+      assert(contains(e.fields "statut") "not one of")
+      assert(contains(e.fields "inconnu") "unknown field")
     end
     Ok(_) -> fail("an invalid task was accepted")
   end
@@ -209,7 +209,7 @@ fn references(req)
   # A reference to a row that does not exist is refused: 409, on the field.
   orphelin = refused(db.insert(livres {titre: "Orphelin" auteur_id: 999999}))
   assert_eq(orphelin.status 409)
-  assert(has(orphelin.fields "auteur_id") "the field of the reference")
+  assert(contains(orphelin.fields "auteur_id") "the field of the reference")
   assert_eq(refused(db.update(livres livre.id {auteur_id: 999999})).status 409)
   assert_eq(db.count(livres) 1)
   # Without a reference, nothing to check.
@@ -273,7 +273,7 @@ fn ensemble(req)
   # The pair is taken; each value alone may repeat.
   paire = refused(db.insert(adhesions {membre: ada equipe: "rouge"}))
   assert_eq(paire.status 409)
-  assert(has(paire.fields "membre_id") and has(paire.fields "equipe") "both fields of the pair")
+  assert(contains(paire.fields "membre_id") and contains(paire.fields "equipe") "both fields of the pair")
   # A change that would make the pair of another row: refused, whichever field moves.
   assert_eq(refused(db.update(adhesions b.id {membre: ada})).status 409)
   assert_eq(refused(db.update(adhesions b.id {equipe: "bleue" membre: ada})).status 409)
@@ -386,8 +386,8 @@ fn sortes(req)
   # Found whatever the case, and unique like any other field.
   assert_eq(rendez_vous |> where(:jeton "550E8400-e29b-41d4-a716-446655440000") |> db.count 1)
   assert_eq(refused(db.insert(rendez_vous {heure: "09:00" jeton: b.jeton})).status 409)
-  assert(has(refused(db.insert(rendez_vous {heure: "09:00" jeton: "pas-un-uuid"})).fields "jeton") "not a UUID")
-  assert(has(refused(db.insert(rendez_vous {heure: "09:00" jeton: 12})).fields "jeton") "a number is not a UUID")
+  assert(contains(refused(db.insert(rendez_vous {heure: "09:00" jeton: "pas-un-uuid"})).fields "jeton") "not a UUID")
+  assert(contains(refused(db.insert(rendez_vous {heure: "09:00" jeton: 12})).fields "jeton") "a number is not a UUID")
 
   # A time: seconds added, sorted and compared as times.
   assert_eq([a.heure a.fin b.heure b.fin] ["08:30:00" None "14:05:09" "23:59:00"])
@@ -395,16 +395,16 @@ fn sortes(req)
   assert_eq(rendez_vous |> where(:heure "08:30") |> db.count 1)
   assert_eq(rendez_vous |> where(:heure :between ["08:00" "18:00"]) |> order_by(:heure :desc) |> db.all |> map(fn(r) = r.heure) ["14:05:09" "08:30:00"])
   assert_eq(db.max(rendez_vous :heure) Some("14:05:09"))
-  ["24:00" "8h30" "08:61" 830] |> each(fn(wrong) = assert(has(refused(db.insert(rendez_vous {heure: wrong})).fields "heure") "not a time: {wrong}"))
+  ["24:00" "8h30" "08:61" 830] |> each(fn(wrong) = assert(contains(refused(db.insert(rendez_vous {heure: wrong})).fields "heure") "not a time: {wrong}"))
 
   # Bytes: Base64 in records and in JSON; a list of bytes is accepted.
   assert_eq(a.piece "AAECAw==")
   c = ok(db.update(rendez_vous a.id {piece: [104 105 255]}))
   assert_eq(c.piece "aGn/")
   assert_eq(ok(db.update(rendez_vous a.id {piece: "aGn_"})).piece "aGn/")
-  assert(has(refused(db.update(rendez_vous a.id {piece: "pas du base64 !"})).fields "piece") "not Base64")
-  assert(has(refused(db.update(rendez_vous a.id {piece: [1 2 300]})).fields "piece") "not bytes")
-  assert(has(refused(db.update(rendez_vous a.id {piece: "AAECAwQFBgcICQ=="})).fields "piece") "more than 8 bytes")
+  assert(contains(refused(db.update(rendez_vous a.id {piece: "pas du base64 !"})).fields "piece") "not Base64")
+  assert(contains(refused(db.update(rendez_vous a.id {piece: [1 2 300]})).fields "piece") "not bytes")
+  assert(contains(refused(db.update(rendez_vous a.id {piece: "AAECAwQFBgcICQ=="})).fields "piece") "more than 8 bytes")
   assert_eq(to_json(ok(db.update(rendez_vous a.id {piece: None})).piece) "null")
   "ok"
 end
@@ -431,9 +431,9 @@ fn cles(req)
   # Without an order, by their id.
   assert_eq(pays |> db.all |> map(fn(p) = p.id) ["de" "fr" "it"])
   # The id is the row's to give, once.
-  assert(has(refused(db.insert(pays {nom: "Nulle part"})).fields "id") "an id is required")
+  assert(contains(refused(db.insert(pays {nom: "Nulle part"})).fields "id") "an id is required")
   encore = refused(db.insert(pays {id: "fr" nom: "Encore"}))
-  assert_eq([encore.status has(encore.fields "id")] [409 true])
+  assert_eq([encore.status contains(encore.fields "id")] [409 true])
   assert_eq(db.count(pays) 3)
 
   # Found, changed and deleted by a text.
@@ -457,7 +457,7 @@ fn cles(req)
   assert_eq(paris.pays_id "fr")
   rome = ok(db.insert(villes {id: "0B6E11D4-0000-4000-8000-000000000001" nom: "Rome" pays_id: "it" jumelee: paris}))
   assert_eq([rome.id rome.jumelee_id] ["0b6e11d4-0000-4000-8000-000000000001" paris.id])
-  assert(has(refused(db.insert(villes {id: "rome" nom: "Rome"})).fields "id") "not a UUID")
+  assert(contains(refused(db.insert(villes {id: "rome" nom: "Rome"})).fields "id") "not a UUID")
   assert_eq(refused(db.insert(villes {nom: "Atlantide" pays_id: "at"})).status 409)
   assert_eq(db.find(villes upper(rome.id)) |> map(fn(v) = v.nom) Some("Rome"))
   assert_eq(db.find(villes "rome") None)

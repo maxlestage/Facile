@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-13
+
+On Rythme 2.0: one name for each function. The Ruby and REBOL names (`puts`, `upcase`,
+`probe`, `write`...) and the duplicate functions (`has`, `rest`, `sort_desc`...) are gone from
+applications too; each one gives an error that names its replacement, and `rythme fix app.ry`
+rewrites them. Facile's own functions (`db.count_by`...) do not change.
+
 ## 0.3.0 — 2026-12-12
 
 A simpler start. `facile new` writes a small application that reads in ten

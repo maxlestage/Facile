@@ -27,7 +27,7 @@ fn inscrire(req) = do
   t = textes.textes(lang)
   match db.insert(abonnes {email: unwrap_or(get(champs "email") "") lang})
     Ok(_) -> pages.merci(lang t.newsletter_merci true)
-    Err(e) -> if has(e.fields "email") and e.fields.email == "is already taken" or get(e.fields "email") == Some("est déjà pris")
+    Err(e) -> if contains(e.fields "email") and e.fields.email == "is already taken" or get(e.fields "email") == Some("est déjà pris")
       then pages.merci(lang t.newsletter_deja true)
       else pages.merci(lang t.newsletter_erreur false) |> status(422)
   end

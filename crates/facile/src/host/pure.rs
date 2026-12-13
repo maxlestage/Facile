@@ -78,13 +78,10 @@ fn wrapped() -> &'static [Builtin] {
     })
 }
 
-/// Puts the wrapped functions in place of the originals, under their Ruby and
-/// REBOL names too (`write` is `write_file`, `probe` is `debug`).
+/// Puts the wrapped functions in place of the originals (Rythme 2.0 has one name
+/// for each function).
 pub fn install(it: &mut Interp) {
     for b in wrapped() {
         it.globals.insert(Sym::new(b.name), Value::Builtin(b));
-        for alias in rythme::builtins::aliases(b.name) {
-            it.globals.insert(Sym::new(alias), Value::Builtin(b));
-        }
     }
 }
