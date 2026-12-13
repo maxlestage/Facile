@@ -122,7 +122,7 @@ fn the_mistakes_of_a_template_name_the_file_and_the_line() {
     with_app("templates-list", &[("app.ry", app), ("templates/page.html", "x")], |rt| {
         let a = get(rt, "/");
         assert!(
-            told(&a.body).contains("the values of a template are a record: `template(\"page.html\" {title: \"Home\"})`, not [1, 2]"),
+            told(&a.body).contains("the values of a template are a record: `template(\"page.html\" {title: \"Home\"})`, not [1 2]"),
             "{}",
             a.body
         );

@@ -194,7 +194,7 @@ impl Review {
                 }
             }
             ExprKind::Field(x, _, _) | ExprKind::Unary(_, x) | ExprKind::Try(x) => self.expr(x),
-            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b, _) | ExprKind::Range(a, b) => {
+            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b, _) | ExprKind::Range(a, b) | ExprKind::For(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }

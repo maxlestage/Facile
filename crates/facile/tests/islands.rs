@@ -190,7 +190,7 @@ app("Asks") |> on_get("/" home)
         ("mutate(:post \"/api/tasks\" {} Loaded {invalidates: 3})", "mutate: `invalidates` is a key or a list of keys"),
         ("mutate(:post \"/api/tasks\" {} Loaded {reloads: [\"tasks\"]})", "mutate: unknown option `reloads`; it takes `invalidates`"),
         ("invalidate([1 2])", "invalidate: its argument is a key or a list of keys"),
-        ("push3d(\"ball\" [0 5])", "push3d: a push is three numbers, `[x y z]` (in N·s), not [0, 5]"),
+        ("push3d(\"ball\" [0 5])", "push3d: a push is three numbers, `[x y z]` (in N·s), not [0 5]"),
     ];
     for (i, (effect, wanted)) in cases.into_iter().enumerate() {
         let component = format!(

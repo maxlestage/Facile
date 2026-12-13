@@ -29,7 +29,7 @@ fn handlers_await_tasks_that_use_the_database() {
             rt.start(true).expect("the database opens");
 
             let (s, b) = call(&mut rt, "GET", "/parallel");
-            assert_eq!((s, b.as_str()), (200, "[6765, 10946, 17711]"), "{b}");
+            assert_eq!((s, b.as_str()), (200, "[6765 10946 17711]"), "{b}");
 
             let (s, b) = call(&mut rt, "GET", "/count");
             assert_eq!((s, b.as_str()), (200, "notes: 0"), "{b}");

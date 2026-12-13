@@ -2694,8 +2694,8 @@ dependencies = [
 
 [[package]]
 name = "rythme"
-version = "2.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#4904610b4741dfd03990bf9ebd887bf232aca931"
+version = "2.1.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#715b979b82e1ee5487d1e626314e91a2017570b1"
 dependencies = [
  "minifb",
  "rustyline",
@@ -2704,8 +2704,8 @@ dependencies = [
 
 [[package]]
 name = "rythme-macros"
-version = "2.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#4904610b4741dfd03990bf9ebd887bf232aca931"
+version = "2.1.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#715b979b82e1ee5487d1e626314e91a2017570b1"
 
 [[package]]
 name = "same-file"
