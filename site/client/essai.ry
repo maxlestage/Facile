@@ -2,9 +2,9 @@
 # WebAssembly, apart from the page (`evaluate`), and its output is shown.
 
 exemples = [
-  ["Fizzbuzz" "fn fizzbuzz(n) = match [n % 3, n % 5]\n  [0, 0] -> \"FizzBuzz\"\n  [0, _] -> \"Fizz\"\n  [_, 0] -> \"Buzz\"\n  _ -> text(n)\nend\n\n1..15 |> map(fizzbuzz) |> join(\" \") |> print"]
+  ["Fizzbuzz" "fn fizzbuzz(n) = match [n % 3 n % 5]\n  [0 0] -> \"FizzBuzz\"\n  [0 _] -> \"Fizz\"\n  [_ 0] -> \"Buzz\"\n  _ -> text(n)\nend\n\n1..15 |> map(fizzbuzz) |> join(\" \") |> print"]
   ["Boucle" "noms = [\"Ada\" \"Grace\" \"Alan\"]\n\nfor nom in noms do\n  print(\"Bonjour, \{nom} !\")\nend\n\n[1 2 3 4] |> filter(is_even) |> map(fn(x) = x * x) |> sum |> print"]
-  ["Types" "type Forme = Cercle(r) | Carre(c)\n\nfn aire(Cercle(r)) = pi * r * r\nfn aire(Carre(c)) = c * c\n\n[Cercle(1), Carre(3)] |> map(aire) |> print"]
+  ["Types" "type Forme = Cercle(r) | Carre(c)\n\nfn aire(Cercle(r)) = pi * r * r\nfn aire(Carre(c)) = c * c\n\n[Cercle(1) Carre(3)] |> map(aire) |> print"]
   ["Erreur" "print(\"âge : \" + 36)"]
 ]
 

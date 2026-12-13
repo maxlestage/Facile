@@ -57,7 +57,7 @@ fn view(etat) = div({class: "billes"} [
       {type: :hemisphere sky: "#c8c8ff" ground: "#1b1b2e" intensity: 1.2}
       {type: :directional position: [4 8 5] intensity: 3 shadow: true}
     ]
-    meshes: [sol, ..(0..5).map(cube), ..etat.billes.map(bille)]
+    meshes: [sol ..(0..5).map(cube) ..etat.billes.map(bille)]
     on_pointer: Pointeur
   })
   div({class: "actions"} [

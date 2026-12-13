@@ -105,7 +105,7 @@ end
 
 Sur le serveur, au premier rendu, les effets sont ignorés : seul l'état compte.
 
-Rythme lit d'abord ce qui est entre parenthèses ou crochets comme s'il y avait des virgules : là, une liste d'un seul élément juste après une valeur est un index de cette valeur (`etat [x]` est `etat[x]`). Dès qu'autre chose entre les mêmes parenthèses est écrit sans virgule (`f(a b)`, un enregistrement de deux champs), il lit tout sans virgules, et la liste est l'argument suivant. Ainsi `with_effects(etat, [navigate("/fini")])` demande sa virgule, et `with_effects(etat [after(500 Tic)])` non : `rythme fmt` garde la virgule là où elle est nécessaire et l'enlève ailleurs. `facile check` signale une liste lue comme un index (ici aussi parce que `with_effects` recevrait 1 argument au lieu de 2).
+Entre parenthèses ou crochets, une espace sépare les valeurs : dans `with_effects(etat [navigate("/fini")])`, la liste après l'espace est le deuxième argument, et `etat[x]`, sans espace, est un index. Aucune virgule n'est nécessaire, et `rythme fmt` n'en écrit aucune.
 
 ## Partager des données entre les îlots
 
@@ -171,7 +171,7 @@ Les deux îlots sont dans la page ; le navigateur envoie **un seul** `GET /api/t
 | `drop_query(cle)` | cesser de montrer une clé : cet îlot n'est plus prévenu quand ses données changent |
 
 ```rythme
-  Actualiser -> with_effects(etat, [invalidate("taches")])
+  Actualiser -> with_effects(etat [invalidate("taches")])
   Ajouter -> with_effects({..etat saisie: ""} [
     set_query("taches" etat.taches + [{id: 0 titre: etat.saisie}])
     mutate(:post "/api/taches" {titre: etat.saisie} Ajoutee {invalidates: ["taches"]})
@@ -418,4 +418,4 @@ Quand l'îlot ne fait qu'écouter, les Server-Sent Events sont plus simples : `s
 
 Un composant s'exécute dans le même Rythme que le serveur : les mêmes fonctions de la bibliothèque, les vues, les effets, et `evaluate(code)` (qui lance un programme Rythme à part : c'est ainsi que fonctionne l'essai de la page d'accueil). Ce qui n'a de sens que sur le serveur (`db`, les routes) n'y est pas : `facile check` le signale avant de lancer quoi que ce soit.
 
-Un composant tient en un fichier. Le module WebAssembly pèse environ 2,0 Mo compressé avec gzip, 1,5 Mo avec Brotli, que reçoivent les navigateurs actuels (5,4 Mo avant compression ; moins quand il est construit avec `wasm-opt`, dont `scripts/build-wasm.sh` se sert quand il est installé) : c'est l'interpréteur complet de Rythme, avec ses messages d'erreur en huit langues, chargé une fois et gardé en cache. La 3D de `scene3d` est un second module (environ 0,7 Mo compressé avec gzip, 0,6 Mo avec Brotli), chargé seulement par les pages qui ont une scène.
+Un composant tient en un fichier. Le module WebAssembly pèse environ 2,0 Mo compressé avec gzip, 1,6 Mo avec Brotli, que reçoivent les navigateurs actuels (5,5 Mo avant compression ; moins quand il est construit avec `wasm-opt`, dont `scripts/build-wasm.sh` se sert quand il est installé) : c'est l'interpréteur complet de Rythme, avec ses messages d'erreur en huit langues, chargé une fois et gardé en cache. La 3D de `scene3d` est un second module (environ 0,7 Mo compressé avec gzip, 0,6 Mo avec Brotli), chargé seulement par les pages qui ont une scène.

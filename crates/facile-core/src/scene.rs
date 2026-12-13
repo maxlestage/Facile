@@ -138,11 +138,11 @@ fn numbers(r: &Record, key: &str, path: &str, count: usize, or_one: bool, span: 
         Some(other) => Err(fail(
             span,
             format!(
-                "`{path}.{key}` is {count} numbers, like `{example}` (after a name, a negative number needs a comma: `[x, -1, 0]`), not {}",
+                "`{path}.{key}` is {count} numbers, like `{example}` (a space separates them: `[x -1 0]` is three numbers, `[x - 1 0]` two), not {}",
                 util::short(other)
             ),
             format!(
-                "`{path}.{key}` est {count} nombres, comme `{example}` (après un nom, un nombre négatif demande une virgule : `[x, -1, 0]`), pas {}",
+                "`{path}.{key}` est {count} nombres, comme `{example}` (une espace les sépare : `[x -1 0]` fait trois nombres, `[x - 1 0]` deux), pas {}",
                 util::short(other)
             ),
         )),

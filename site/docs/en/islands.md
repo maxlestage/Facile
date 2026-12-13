@@ -105,7 +105,7 @@ end
 
 On the server, for the first view, effects are left out: only the state counts.
 
-Rythme first reads what is inside brackets as if it had commas: there, a list of one element right after a value is an index of that value (`state [x]` is `state[x]`). As soon as something else in the same brackets is written without commas (`f(a b)`, a record of two fields), it reads them all without commas, and the list is the next argument. So `with_effects(state, [navigate("/done")])` needs its comma, and `with_effects(state [after(500 Tick)])` does not: `rythme fmt` keeps the comma where it is needed and removes it elsewhere. `facile check` says when a list is read as an index (here also because `with_effects` would get 1 argument instead of 2).
+Inside brackets, a space separates values: in `with_effects(state [navigate("/done")])`, the list after the space is the second argument, and `state[x]`, without a space, is an index. No comma is needed anywhere, and `rythme fmt` writes none.
 
 ## Sharing data between islands
 
@@ -171,7 +171,7 @@ Both islands are on the page; the browser sends **one** `GET /api/tasks`, and bo
 | `drop_query(key)` | stop showing a key: this island is no longer told when its data changes |
 
 ```rythme
-  Refresh -> with_effects(state, [invalidate("tasks")])
+  Refresh -> with_effects(state [invalidate("tasks")])
   Add -> with_effects({..state draft: ""} [
     set_query("tasks" state.tasks + [{id: 0 title: state.draft}])
     mutate(:post "/api/tasks" {title: state.draft} Added {invalidates: ["tasks"]})
@@ -418,4 +418,4 @@ When the island only listens, Server-Sent Events are simpler: `sse_open("/news" 
 
 A component runs in the same Rythme as the server: the same library, views, effects, and `evaluate(code)` (which runs a Rythme program apart: that is how the try-it box of the home page works). What only makes sense on the server (`db`, routes) is not there: `facile check` says so before anything runs.
 
-A component fits in one file. The WebAssembly module weighs about 2.0 MB compressed with gzip, 1.5 MB with Brotli, which current browsers get (5.4 MB before compression; less when it is built with `wasm-opt`, which `scripts/build-wasm.sh` uses when it is installed): it is the whole Rythme interpreter, with its error messages in eight languages, loaded once and kept in the cache. The 3D of `scene3d` is a second module (about 0.7 MB compressed with gzip, 0.6 MB with Brotli), loaded only by the pages that have a scene.
+A component fits in one file. The WebAssembly module weighs about 2.0 MB compressed with gzip, 1.6 MB with Brotli, which current browsers get (5.5 MB before compression; less when it is built with `wasm-opt`, which `scripts/build-wasm.sh` uses when it is installed): it is the whole Rythme interpreter, with its error messages in eight languages, loaded once and kept in the cache. The 3D of `scene3d` is a second module (about 0.7 MB compressed with gzip, 0.6 MB with Brotli), loaded only by the pages that have a scene.
