@@ -5,7 +5,7 @@ type Message = Cart(saved)
 fn init(props) = with_effects({count: 0 told: 0} [watch("cart" Cart)])
 
 fn update(state message) = match message
-  Cart(Some(items)) -> {count: items.size told: state.told + 1}
+  Cart(Some(items)) -> {count: items.len told: state.told + 1}
   Cart(None) -> {count: 0 told: state.told + 1}
 end
 

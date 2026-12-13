@@ -69,9 +69,9 @@ fn init(props) = with_effects({said: "waiting" kept: "?"} [
 ])
 
 fn update(state message) = match message
-  Loaded(Ok(tasks)) -> {..state said: "{tasks.size} task(s)"}
+  Loaded(Ok(tasks)) -> {..state said: "{tasks.len} task(s)"}
   Loaded(Err(e)) -> {..state said: "error: {e}"}
-  Kept(Some(items)) -> {..state kept: "{items.size}"}
+  Kept(Some(items)) -> {..state kept: "{items.len}"}
   Kept(None) -> {..state kept: "nothing"}
   Again -> with_effects(state [query("tasks" "/api/tasks?page=2" Loaded)])
   Stop -> with_effects(state, [drop_query("tasks")])
@@ -248,7 +248,7 @@ fn init(props) = with_effects({path: "?" count: 0 said: ""} [
 fn update(state message) = match message
   Moved(where) -> {..state path: "{where.path} {unwrap_or(get(where.query "tab") "-")}"}
   Go -> with_effects(state [navigate("/b?tab=2" {reload: false}) browser.save("notes" {text: "x"} Saved) browser.find("notes" 1 Found) browser.delete("notes" 1)])
-  Listed(Ok(notes)) -> {..state count: notes.size}
+  Listed(Ok(notes)) -> {..state count: notes.len}
   Listed(Err(e)) -> {..state said: e}
   Saved(Ok(note)) -> {..state said: "saved {note.id}"}
   Saved(Err(e)) -> {..state said: e}

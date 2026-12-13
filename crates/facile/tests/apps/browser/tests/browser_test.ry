@@ -25,7 +25,7 @@ test "a note is kept in the browser, and the list watches its collection"
   assert_eq(saved.effects[0].effect :browser_save)
   assert_eq(saved.effects[0].record {text: "Milk" done: false})
   listed = notes.component.update(saved.state notes.Listed(Ok([{id: 1 text: "Milk" done: false}])))
-  assert_eq(listed.notes.size 1)
+  assert_eq(listed.notes.len 1)
   crossed = notes.component.update(listed notes.Toggle({id: 1 text: "Milk" done: false})).effects[0]
   assert_eq(crossed.record {id: 1 text: "Milk" done: true})
   assert_eq(get(crossed "to_msg") Some(()))

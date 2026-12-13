@@ -8,7 +8,7 @@ fn init(props) = with_effects({items: []} [watch("cart" Cart)])
 fn update(state message) = match message
   Cart(Some(items)) -> {items: items}
   Cart(None) -> {items: []}
-  Add -> with_effects(state [save("cart" state.items + ["apple {state.items.size + 1}"])])
+  Add -> with_effects(state [save("cart" state.items + ["apple {state.items.len + 1}"])])
   Empty -> with_effects(state, [save("cart", [])])
 end
 

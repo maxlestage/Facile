@@ -5,7 +5,7 @@ type Message = Loaded(result)
 fn init(props) = with_effects({count: "?" loads: 0} [query("tasks" "/api/tasks" Loaded {stale: props.stale})])
 
 fn update(state message) = match message
-  Loaded(Ok(tasks)) -> {count: "{tasks.size}" loads: state.loads + 1}
+  Loaded(Ok(tasks)) -> {count: "{tasks.len}" loads: state.loads + 1}
   Loaded(Err(_)) -> {..state count: "error"}
 end
 

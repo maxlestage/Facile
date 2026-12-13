@@ -6,7 +6,7 @@ type Message = Listed(result)
 fn init(props) = with_effects({count: 0} [browser.watch("notes" Listed {where: {done: false}})])
 
 fn update(state message) = match message
-  Listed(Ok(notes)) -> {count: notes.size}
+  Listed(Ok(notes)) -> {count: notes.len}
   Listed(Err(_)) -> state
 end
 

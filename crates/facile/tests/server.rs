@@ -179,17 +179,16 @@ app("Cache") |> on_get("/pure/:n", pure) |> on_get("/agent", lit_en_tete) |> on_
 }
 
 #[test]
-fn read_and_write_as_in_rebol_start_from_the_app_and_are_never_kept() {
-    // `read` and `write` (REBOL's words for `read_file` and `write_file`):
-    // a relative path starts from the application's folder, and a response
-    // that reads a file is computed again each time.
+fn read_and_write_file_start_from_the_app_and_are_never_kept() {
+    // `read` and `write_file`: a relative path starts from the application's
+    // folder, and a response that reads a file is computed again each time.
     const APP: &str = r#"
 fn lire(req) = unwrap_or(read("note.txt"), "?")
-fn ecrire(req) = match write("note.txt", req.params.texte)
+fn ecrire(req) = match write_file("note.txt", req.params.texte)
   Ok(_) -> "écrit"
   Err(e) -> problem(500, e)
 end
-fn sonde(req) = probe(req.params.n)
+fn sonde(req) = debug(req.params.n)
 app("REBOL") |> on_get("/lire", lire) |> on_post("/ecrire/:texte", ecrire) |> on_get("/sonde/:n", sonde)
 "#;
     with_app("rebol", &[("app.ry", APP), ("note.txt", "un")], |rt| {
