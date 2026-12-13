@@ -22,7 +22,7 @@ app("Tasks") |> health("/healthz")  # another path
 `GET /health` answers `200` with
 
 ```json
-{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.5.0"}
+{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.6.0"}
 ```
 
 and `503`, with `"status": "error"` and `"ok": false`, when the database does not answer: the worker that receives the request asks its own connection (`SELECT 1` on SQLite, PostgreSQL, MySQL and Nuage DB in a folder, `PING` on Redis, `ping` on MongoDB, `GET /v1/ping` on a Nuage DB server). `kind` is `memory`, `sqlite`, `postgres`, `mysql`, `redis`, `mongodb` or `nuage`. Without a database, or with the one in memory (kept in a file or not), nothing can fail: `"kind": "memory"`, `"ok": true`.

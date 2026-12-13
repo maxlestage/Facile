@@ -129,7 +129,7 @@ Une ligne par route : sa méthode, son chemin, et ce qu'elle fait quand quelque 
 
 ```sh
 facile doctor
-# facile 0.5.0 (Rythme 2.1.0)
+# facile 0.6.0 (Rythme 2.2.0)
 #
 #   ✓ l'application se charge : Blog, 14 route(s)
 #   ✓ la base de données répond : nuage, local (data)

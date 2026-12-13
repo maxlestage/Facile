@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0 — 2026-12-13
+
+On Rythme 2.2: a space separates values. In a list, the arguments of a call, a record
+or a pattern, a `[`, a `(`, a `-` or a `..` after a space starts the next value, so
+`page({title: "Home"} [h1("Hello")])` gives `page` its two arguments, `[x -1 0]` is
+three numbers and `db.sql("... WHERE id = ?" [id])` needs no comma; `xs[0]`, `f(x)` and
+`x - 1` stay one value. The warning of `facile check` about a list read as an index is
+gone, since the language now reads it right; an index written with a space outside
+brackets (`x = xs [0]`) gets Rythme's own warning, `W012`, which `rythme fix` corrects.
+Values are shown without any comma (`[1 -2]`, `[[1] [2]]`), and `rythme fmt` removes
+every comma between values: the applications of the tests, the site and the
+documentation are written that way. The browser side of the islands is built again on
+Rythme 2.2, and the site's playground examples lose their commas.
+
 ## 0.5.0 — 2026-12-13
 
 On Rythme 2.1: the `for` loop, values shown without commas, a faster interpreter.
