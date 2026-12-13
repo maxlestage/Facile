@@ -29,7 +29,7 @@ fn erreur(etat) = match etat.erreur
   None -> ()
 end
 
-fn restantes(etat) = etat.taches.reject { |t| t.fait }.size
+fn restantes(etat) = etat.taches.reject { |t| t.fait }.len
 
 fn view(etat) = section({class: "liste"} [
   form({on_submit: Ajouter class: "ajout"} [
@@ -38,7 +38,7 @@ fn view(etat) = section({class: "liste"} [
   ])
   erreur(etat)
   ul(etat.taches.map(ligne))
-  p({class: "compte"} "{restantes(etat)} à faire sur {etat.taches.size}")
+  p({class: "compte"} "{restantes(etat)} à faire sur {etat.taches.len}")
 ])
 
 component = {name: "liste" init update view}

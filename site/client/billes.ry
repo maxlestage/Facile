@@ -63,7 +63,7 @@ fn view(etat) = div({class: "billes"} [
   div({class: "actions"} [
     button({class: "lancer" on_click: Lacher} etat.textes.lacher)
     button({class: "exemple" on_click: Vider} etat.textes.vider)
-    span({class: "compte"} "{etat.billes.size} / 12")
+    span({class: "compte"} "{etat.billes.len} / 12")
   ])
 ])
 
