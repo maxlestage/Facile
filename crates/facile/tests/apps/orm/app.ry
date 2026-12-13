@@ -186,6 +186,7 @@ auteurs = model("auteurs" {
   suit: has_many("auteurs" {through: "suivis" from: :suiveur to: :suivi})
   abonnes: has_many("auteurs" {through: "suivis" from: :suivi to: :suiveur})
 })
+
 livres = model("livres" {titre: :text auteur: belongs_to("auteurs")})
 chapitres = model("chapitres" {titre: :text livre: belongs_to("livres" {on_delete: :cascade})})
 remarques = model("remarques" {texte: :text livre: belongs_to("livres" {on_delete: :set_null})})
@@ -238,7 +239,7 @@ fn references(req)
 
   # :cascade deletes them, :set_null empties their reference, :ignore leaves them.
   assert(db.delete(livres livre.id) "deleted")
-  assert_eq(chapitres |> db.all |> map(fn(c) = c.titre), ["Ailleurs"])
+  assert_eq(chapitres |> db.all |> map(fn(c) = c.titre) ["Ailleurs"])
   assert_eq(db.find(remarques remarque.id) |> map(fn(r) = r.livre_id) Some(None))
   assert_eq(db.find(signets signet.id) |> map(fn(s) = s.livre_id) Some(livre.id))
   assert(not db.delete(livres livre.id) "already deleted")
@@ -301,7 +302,7 @@ fn ensemble(req)
 
   # The rows of a member go with it (the reference is kept under its own name too).
   assert(db.delete(auteurs ada.id) "deleted")
-  assert_eq(adhesions |> db.all |> map(fn(x) = x.equipe), ["verte"])
+  assert_eq(adhesions |> db.all |> map(fn(x) = x.equipe) ["verte"])
   "ok"
 end
 
@@ -362,7 +363,7 @@ fn compte(req) = db.update_where(compteurs |> where(:cle "accueil") {vues: db.in
 fn vues(req) = compteurs |> where(:cle "accueil") |> db.first |> map(fn(c) = "{c.vues}")
 
 # A statement that writes says how many rows it changed.
-fn ecrit(req) = db.sql("UPDATE comptes SET solde = solde + 1 WHERE solde >= ?", [0])
+fn ecrit(req) = db.sql("UPDATE comptes SET solde = solde + 1 WHERE solde >= ?" [0])
 
 # The kinds that are texts with a shape: a UUID, bytes, a time of the day.
 rendez_vous = model("rendez_vous" {
@@ -444,7 +445,7 @@ fn cles(req)
   assert_eq(pays |> where(:id :in ["fr" "it"]) |> order_by(:id :desc) |> db.all |> map(fn(p) = p.nom) ["Italia" "France"])
   assert_eq(pays |> where(:id ">" "e") |> db.count 2)
   assert_eq(db.max(pays :id) Some("it"))
-  assert_eq(db.paginate(pays 2 2).items |> map(fn(p) = p.id), ["it"])
+  assert_eq(db.paginate(pays 2 2).items |> map(fn(p) = p.id) ["it"])
   # Inserted or changed, by the id it gives.
   assert_eq(ok(db.upsert(pays {id: "es" nom: "Espagne"})).id "es")
   assert_eq(ok(db.upsert(pays {id: "es" nom: "España"})).nom "España")
@@ -518,11 +519,11 @@ fn plusieurs(req)
 
   # Each article with its tags, each tag with its articles: two more queries, however many rows.
   avec = articles |> include(:etiquettes) |> order_by(:titre) |> db.all
-  assert_eq(avec |> map(fn(x) = [x.titre ids(x.etiquettes)]) [["Facile" ["web" "langage"]] ["Rythme", ["langage"]] ["Sans étiquette" []]])
+  assert_eq(avec |> map(fn(x) = [x.titre ids(x.etiquettes)]) [["Facile" ["web" "langage"]] ["Rythme" ["langage"]] ["Sans étiquette" []]])
   envers = etiquettes |> include(:articles) |> db.all
-  assert_eq(envers |> map(fn(e) = [e.id titres(e.articles)]) [["langage" ["Rythme" "Facile"]] ["vide" []] ["web", ["Facile"]]])
+  assert_eq(envers |> map(fn(e) = [e.id titres(e.articles)]) [["langage" ["Rythme" "Facile"]] ["vide" []] ["web" ["Facile"]]])
   assert_eq(articles |> include(:etiquettes) |> where(:id a.id) |> db.first |> map(fn(x) = noms(x.etiquettes)) Some(["Langage"]))
-  assert_eq(articles |> include(:etiquettes) |> pick([:titre]) |> where(:id b.id) |> db.all |> map(fn(x) = len(x.etiquettes)), [2])
+  assert_eq(articles |> include(:etiquettes) |> pick([:titre]) |> where(:id b.id) |> db.all |> map(fn(x) = len(x.etiquettes)) [2])
 
   # A tag goes, and its links with it; the articles stay.
   assert(db.delete(etiquettes "langage") "deleted")
@@ -537,7 +538,7 @@ fn plusieurs(req)
   cleo = ok(db.insert(auteurs {nom: "Cleo"}))
   ok(db.insert_all(suivis [{suiveur: ada suivi: bob} {suiveur: cleo suivi: bob} {suiveur: bob suivi: ada}]))
   gens = auteurs |> include(:suit) |> include(:abonnes) |> order_by(:nom) |> db.all
-  assert_eq(gens |> map(fn(g) = [g.nom noms(g.suit) noms(g.abonnes)]) [["Ada", ["Bob"], ["Bob"]] ["Bob", ["Ada"], ["Ada" "Cleo"]] ["Cleo", ["Bob"], []]])
+  assert_eq(gens |> map(fn(g) = [g.nom noms(g.suit) noms(g.abonnes)]) [["Ada" ["Bob"] ["Bob"]] ["Bob" ["Ada"] ["Ada" "Cleo"]] ["Cleo" ["Bob"] []]])
   assert(db.delete(auteurs bob.id) "deleted")
   assert_eq(db.count(suivis) 0)
   "ok"
@@ -568,11 +569,11 @@ fn mots(req)
   assert_eq(trouve(fiches |> where(:titre :matches "ORM")) [5 4 1])
   assert_eq(trouve(fiches |> where(:titre :matches "rust")) [5 1])
   assert_eq(trouve(fiches |> where(:titre :matches "  Rust,  ORM! rust ")) [5 1])
-  assert_eq(trouve(fiches |> where(:titre :matches "2 sequel")), [1])
+  assert_eq(trouve(fiches |> where(:titre :matches "2 sequel")) [1])
   # Letters with accents are letters, in either case; an apostrophe ends a word.
-  assert_eq(trouve(fiches |> where(:titre :matches "ÉTÉ paris")), [4])
-  assert_eq(trouve(fiches |> where(:corps :matches "été")), [4])
-  assert_eq(trouve(fiches |> where(:titre :matches "l c est")), [4])
+  assert_eq(trouve(fiches |> where(:titre :matches "ÉTÉ paris")) [4])
+  assert_eq(trouve(fiches |> where(:corps :matches "été")) [4])
+  assert_eq(trouve(fiches |> where(:titre :matches "l c est")) [4])
   # No word matches nothing; an empty field never matches.
   assert_eq(fiches |> where(:titre :matches "") |> db.count 0)
   assert_eq(fiches |> where(:titre :matches " -- ! ") |> db.count 0)
@@ -587,7 +588,7 @@ fn mots(req)
   assert_eq(trouve(fiches |> where_any([[[:titre :matches "rust"] [:note "<" 3]] [:titre :is_null]])) [3 1])
 
   # What comes after the conditions is done on the rows kept: pages, aggregates.
-  assert_eq(fiches |> where(:titre :matches "orm") |> order_by(:note) |> limit(1) |> offset(1) |> db.all |> map(fn(f) = f.note), [4])
+  assert_eq(fiches |> where(:titre :matches "orm") |> order_by(:note) |> limit(1) |> offset(1) |> db.all |> map(fn(f) = f.note) [4])
   assert_eq(fiches |> where(:titre :matches "orm") |> db.count 3)
   assert_eq(fiches |> where(:titre :matches "orm") |> limit(2) |> db.count 2)
   assert(db.exists(fiches |> where(:corps :matches "oxide")) "exists")
@@ -660,14 +661,14 @@ fn branche(req) = match req.query.quoi
   _ -> db.delete_branch(req.query.nom)
 end
 
-fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?", [1])
+fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?" [1])
 
 # Two rows changed in an order the request gives: two requests that take
 # them in opposite orders block each other, and the database stops one.
 fn croise(req) = db.transaction do
-  db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?", [int(req.query.a)])?
+  db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?" [int(req.query.a)])?
   sleep(0.3)
-  db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?", [int(req.query.b)])?
+  db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?" [int(req.query.b)])?
   Ok("fait")
 end
 

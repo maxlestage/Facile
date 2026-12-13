@@ -3,7 +3,7 @@
 use ../app as project
 
 test "a WebSocket handler is a function, and its route asks for an upgrade"
-  assert_eq(project.socket({type: :message text: "hi"}), [ws.send("echo: hi")])
+  assert_eq(project.socket({type: :message text: "hi"}) [ws.send("echo: hi")])
   assert_eq(project.socket({type: :open}) [])
   assert_eq(client.get("/socket").status 426)
 end

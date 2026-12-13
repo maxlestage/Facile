@@ -34,7 +34,7 @@ end
 
 test "a push is an effect, like a request"
   asked = fall.component.update(fall.component.init({}) fall.Push)
-  assert_eq(asked.effects.map { |e| e.effect }, [:push3d])
+  assert_eq(asked.effects.map { |e| e.effect } [:push3d])
   assert_eq(asked.effects[0].id "ball")
   assert_eq(asked.effects[0].impulse [0 6 0])
 end
@@ -50,7 +50,7 @@ test "the list asks for shared data, and a change says which data it makes stale
   assert_eq(sent.effects[0].effect :mutate)
   assert_eq(sent.effects[0].method "POST")
   assert_eq(sent.effects[0].body {title: "Milk"})
-  assert_eq(sent.effects[0].invalidates, ["tasks"])
+  assert_eq(sent.effects[0].invalidates ["tasks"])
   loaded = tasks.component.update(sent.state tasks.Loaded(Ok([{id: 1 title: "Milk"}])))
   assert_eq(loaded.loads 1)
   assert_eq(tasks.component.update(loaded tasks.Refresh).effects[0].keys ["tasks"])

@@ -82,16 +82,16 @@ fn magasin(req)
   kv.set("u_x" 1)
   kv.set("uzx" 1)
   assert_eq(kv.keys("u:") ["u:1" "u:2"])
-  assert_eq(kv.keys("u%"), ["u%"])
-  assert_eq(kv.keys("u_"), ["u_x"])
-  assert_eq(kv.keys("U"), ["U:3"])
+  assert_eq(kv.keys("u%") ["u%"])
+  assert_eq(kv.keys("u_") ["u_x"])
+  assert_eq(kv.keys("U") ["U:3"])
   assert_eq(kv.keys("rien") [])
   assert(contains(kv.keys() "visites") and contains(kv.keys() "fiche") "every key without a prefix")
   assert(not contains(kv.keys() "salut") "but the expired ones")
 
   assert(kv.delete("u:1") "deleted")
   assert(not kv.delete("u:1") "already deleted")
-  assert_eq(kv.keys("u:"), ["u:2"])
+  assert_eq(kv.keys("u:") ["u:2"])
 
   # A cache in one call.
   assert_eq(kv.remember("calcul" 60 fn() = 6 * 7) 42)
@@ -109,10 +109,12 @@ end
 
 # One more each time: what a request reads from the store is never kept as its answer.
 fn compte(req) = "{kv.incr("course")}"
+
 fn lu(req) = match kv.get("course")
   Some(n) -> "{n}"
   None -> "rien"
 end
+
 fn depart(req)
   kv.delete("course")
   "parti"

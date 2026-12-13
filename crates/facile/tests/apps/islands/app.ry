@@ -21,9 +21,9 @@ fn home(req) = page({title: "Shared data" lang: "en"} [
   island(count.component {stale: 0})
   island(tasks.component {})
   island(broken.component {})
-  div({style: "height: 3000px"}, [])
+  div({style: "height: 3000px"} [])
   div({class: "late"} island(count.component {stale: 60}))
-  div({style: "height: 3000px"}, [])
+  div({style: "height: 3000px"} [])
   div({class: "later"} island(count.component {stale: 0}))
 ])
 

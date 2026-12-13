@@ -1848,7 +1848,7 @@ fn db_transaction(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     .map_err(|e| error("db.transaction", e, span))?
 }
 
-/// `db.sql("SELECT ... WHERE x = ?", [x])`: SQL written by hand, with parameters.
+/// `db.sql("SELECT ... WHERE x = ?" [x])`: SQL written by hand, with parameters.
 fn db_sql(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     mark_impure();
     let text = text_arg(a, 0, "db.sql", span)?;

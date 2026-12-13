@@ -12,9 +12,9 @@ fn update(state message) = match message
   Add -> with_effects({..state draft: ""} [mutate(:post "/api/tasks" {title: state.draft} Added {invalidates: ["tasks"]})])
   Added(Ok(_)) -> state
   Added(Err(e)) -> {..state error: e}
-  Refresh -> with_effects(state, [invalidate("tasks")])
+  Refresh -> with_effects(state [invalidate("tasks")])
   Guess -> with_effects(state [set_query("tasks" state.tasks + [{id: 0 title: "(guessed)"}])])
-  Stop -> with_effects(state, [drop_query("tasks")])
+  Stop -> with_effects(state [drop_query("tasks")])
 end
 
 fn view(state) = section({class: "tasks" "data-loads": state.loads} [

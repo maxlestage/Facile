@@ -9,7 +9,7 @@ fn update(state message) = match message
   Cart(Some(items)) -> {items: items}
   Cart(None) -> {items: []}
   Add -> with_effects(state [save("cart" state.items + ["apple {state.items.len + 1}"])])
-  Empty -> with_effects(state, [save("cart", [])])
+  Empty -> with_effects(state [save("cart" [])])
 end
 
 fn view(state) = div({class: "basket"} [
