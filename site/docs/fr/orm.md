@@ -178,7 +178,7 @@ db.count(q)                 # un Int
 db.exists(q)                # un Bool
 db.sum(q :priorite)        # Some(n), ou None sans lignes ; aussi db.avg, db.min, db.max
 db.count_by(q :statut)     # un Dict : valeur -> nombre de lignes
-db.paginate(q 2 20)       # {items, page, per_page, total, pages}
+db.paginate(q 2 20)       # {items page per_page total pages}
 ```
 
 ## Relations
@@ -242,7 +242,7 @@ La vérification et l'écriture, ou la suppression et ce qui part avec elle, se 
 ```rythme
 match db.insert(taches {titre: "Lait" projet: maison})
   Ok(tache) -> json(tache 201)                          # avec son id et ses dates
-  Err(e) -> json(e e.status)                            # {status: 422, error, fields: {titre: "..."}}
+  Err(e) -> json(e e.status)                            # {status: 422 error fields: {titre: "..."}}
 end
 
 db.insert_all(taches [{titre: "A"} {titre: "B"}])      # toutes ou aucune
@@ -293,7 +293,7 @@ Tout ce que la fonction écrit est gardé, sauf si elle renvoie `Err(...)` ou s'
 
 ```rythme
 db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? AND fait = ? GROUP BY statut" [3 false])
-# Ok([{statut: "ouverte", n: 4}, ...]) ou Err(message)
+# Ok([{statut: "ouverte" n: 4} ...]) ou Err(message)
 ```
 
 Une instruction qui lit donne ses lignes ; une instruction qui écrit donne le nombre de lignes qu'elle a ajoutées, changées ou supprimées (`db.sql("UPDATE taches SET fait = ? WHERE priorite < ?" [true 2])` vaut `Ok(3)`), et une instruction avec `RETURNING` ses lignes.

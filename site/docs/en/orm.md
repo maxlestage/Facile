@@ -178,7 +178,7 @@ db.count(q)                 # an Int
 db.exists(q)                # a Bool
 db.sum(q :priority)        # Some(n), or None without rows; also db.avg, db.min, db.max
 db.count_by(q :status)     # a Dict: value -> number of rows
-db.paginate(q 2 20)       # {items, page, per_page, total, pages}
+db.paginate(q 2 20)       # {items page per_page total pages}
 ```
 
 ## Relations
@@ -242,7 +242,7 @@ The check and the write, or the delete and what goes with it, run in one transac
 ```rythme
 match db.insert(tasks {title: "Milk" project: home})
   Ok(task) -> json(task 201)                            # with its id and its dates
-  Err(e) -> json(e e.status)                            # {status: 422, error, fields: {title: "..."}}
+  Err(e) -> json(e e.status)                            # {status: 422 error fields: {title: "..."}}
 end
 
 db.insert_all(tasks [{title: "A"} {title: "B"}])       # all or none
@@ -293,7 +293,7 @@ Everything the function writes is kept, unless it returns `Err(...)` or stops on
 
 ```rythme
 db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? AND done = ? GROUP BY status" [3 false])
-# Ok([{status: "open", n: 4}, ...]) or Err(message)
+# Ok([{status: "open" n: 4} ...]) or Err(message)
 ```
 
 A statement that reads gives its rows; a statement that writes gives the number of rows it added, changed or removed (`db.sql("UPDATE tasks SET done = ? WHERE priority < ?" [true 2])` is `Ok(3)`), and a statement with `RETURNING` its rows.
