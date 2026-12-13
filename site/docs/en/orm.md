@@ -300,7 +300,7 @@ A statement that reads gives its rows; a statement that writes gives the number 
 
 `db.to_sql(query)` shows the SQL Facile itself writes for a query, without running it: `{sql: "SELECT ... WHERE \"done\" = ? ORDER BY \"id\" LIMIT 20" params: [false]}`, in the SQL of the database in use, or of the one you name (`db.to_sql(q :postgres)`; `:sqlite`, `:mysql`, `:nuage`), which a database that does not read SQL asks for. A `:matches` is shown as the search of its words (the whole words are told from the rows).
 
-The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the databases that read SQL (SQLite, PostgreSQL, MySQL, Nuage DB); with the others it gives `Err(message)`. A list of one parameter needs a comma after the text (`db.sql("SELECT * FROM tasks WHERE id = ?", [id])`): without it, the list right after the text is read as an index of the text, which would take a character out of it. A list of several parameters needs none.
+The `?` are parameters (Facile writes them `$1`, `$2`... for PostgreSQL). `db.sql` is for the databases that read SQL (SQLite, PostgreSQL, MySQL, Nuage DB); with the others it gives `Err(message)`. A list of one parameter is written the same way, after a space (`db.sql("SELECT * FROM tasks WHERE id = ?" [id])`).
 
 ## Another database
 

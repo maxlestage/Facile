@@ -127,7 +127,7 @@ Sur un serveur, une transaction laissée 30 secondes sans instruction est abando
 `db.sql` fonctionne sur Nuage DB, avec des paramètres `?` :
 
 ```rythme
-db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? GROUP BY statut", [3])
+db.sql("SELECT statut, COUNT(*) AS n FROM taches WHERE priorite >= ? GROUP BY statut" [3])
 ```
 
 Son SQL couvre ce que les applications écrivent à la main : `SELECT` avec jointures (`JOIN`, `LEFT JOIN`), `GROUP BY`, `HAVING`, sous-requêtes, `UNION`, les fonctions et agrégats usuels ; `INSERT` (avec `ON CONFLICT`, `RETURNING`), `UPDATE`, `DELETE` ; `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`. Absents : les jointures `RIGHT` et `FULL`, `WITH`, les fonctions de fenêtrage, les vues, renommer ou supprimer une colonne (créez une nouvelle table avec `CREATE TABLE ... AS SELECT`).

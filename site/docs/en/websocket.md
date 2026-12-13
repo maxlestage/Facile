@@ -314,7 +314,7 @@ A handler is a function, and actions are values: what it returns for an event ca
 use ../app as chat
 
 test "the echo answers a message"
-  assert_eq(chat.echo({type: :message text: "hi"}), [ws.send("echo: hi")])
+  assert_eq(chat.echo({type: :message text: "hi"}) [ws.send("echo: hi")])
   assert_eq(chat.echo({type: :open}) [])
 end
 

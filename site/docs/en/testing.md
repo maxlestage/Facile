@@ -177,12 +177,10 @@ test "done tasks are not listed"
   db.insert(task.tasks {title: "Old" done: true})?
   db.insert(task.tasks {title: "New"})?
   listed = client.get("/api/tasks?done=false").json
-  assert_eq(listed.map { |t| t.title }, ["New"])
+  assert_eq(listed.map { |t| t.title } ["New"])
   assert_eq(db.count(task.tasks) 2)
 end
 ```
-
-> Inside brackets, a list of one element written right after a call, a block, a text or a name is read as an index (`names["New"]`), unless something else in the brackets is written without commas: put a comma before it, as above (`facile check` says when it finds one).
 
 The database of the tests is Facile's own database in memory (`memory://`): models, queries, relations, transactions, the key-value store work on it as on the others. It does not read SQL: an application that writes SQL by hand (`db.sql`, migrations in SQL) runs its tests with
 

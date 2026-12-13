@@ -14,7 +14,7 @@ fn card(product) = article({class: "card"} [
 ```
 
 - `tag()`, `tag(children)`, `tag(attributes)`, `tag(attributes children)`; a lone text is a child (`h2("Title")`);
-- one child needs no list: `div({class: "card"} h3(name))`. A list of one element right after a record of one field, a text or a call is read as an index (`page({title: "Home"} [h1("Hello")])` is `{title: "Home"}[h1("Hello")]`), unless something else in the brackets is written without commas: give the child alone, or put a comma before the list (`page({title: "Home"}, [h1("Hello")])`). `facile check` says when it finds one;
+- one child needs no list: `div({class: "card"} h3(name))`. A space separates the arguments: in `page({title: "Home"} [h1("Hello")])` the list is the second one, while `xs[0]`, without a space, is an index;
 - children are texts, views, numbers, and lists (flattened); `()` and `None` give nothing;
 - a `true` attribute is written alone (`disabled`), `false` or `()` is not written, a list of classes is joined, a record `style: {color: "red"}` becomes CSS;
 - texts are **always escaped**: `raw("<b>...</b>")` writes HTML as it is (only yours);

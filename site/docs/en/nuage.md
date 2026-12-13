@@ -127,7 +127,7 @@ On a server, a transaction left without a statement for 30 seconds is given up b
 `db.sql` works on Nuage DB, with `?` parameters:
 
 ```rythme
-db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? GROUP BY status", [3])
+db.sql("SELECT status, COUNT(*) AS n FROM tasks WHERE priority >= ? GROUP BY status" [3])
 ```
 
 Its SQL covers what applications write by hand: `SELECT` with joins (`JOIN`, `LEFT JOIN`), `GROUP BY`, `HAVING`, subqueries, `UNION`, the usual functions and aggregates; `INSERT` (with `ON CONFLICT`, `RETURNING`), `UPDATE`, `DELETE`; `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`. Not there: `RIGHT` and `FULL` joins, `WITH`, window functions, views, renaming or dropping a column (make a new table with `CREATE TABLE ... AS SELECT`).
