@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-13
+
+On Rythme 2.1: the `for` loop, values shown without commas, a faster interpreter.
+`for x in xs do ... end` goes through a list for its effects, in handlers, tests and
+islands, and `facile check` reads it like any other code; `for` is now a keyword. Values
+are shown the way they are written in code, `[1 2 3]` and `{a: 1 b: [1 2]}`: in `print`,
+in a text that holds a list or a record, in the errors and in the notes of a failed test,
+so a test that compares such a text may need its commas removed. The browser side of the
+islands is built again on Rythme 2.1 (it still ran the Rythme of before 2.0), and the
+example of the site's playground written with Ruby names is now a `for` loop.
+
 ## 0.4.0 — 2026-12-13
 
 On Rythme 2.0: one name for each function. The Ruby and REBOL names (`puts`, `upcase`,
