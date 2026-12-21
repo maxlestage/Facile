@@ -16,7 +16,7 @@ homepage = "https://maxlestage.github.io/Facile/"
 authors = ["Maxime Nathan Lestage"]
 
 [workspace.dependencies]
-rythme = { git = "https://github.com/maxlestage/Rythme", branch = "wip/fervent-brown-c9dyy7" }
+rythme = { git = "https://github.com/maxlestage/Rythme", branch = "master" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 # Argon2 is slow on purpose, and far slower without optimizations: the

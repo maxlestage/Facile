@@ -50,7 +50,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -784,7 +783,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2369,7 +2368,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2619,7 +2618,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2696,7 +2695,7 @@ dependencies = [
 [[package]]
 name = "rythme"
 version = "3.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=wip%2Ffervent-brown-c9dyy7#7c4533447a8e88ccf957d81e3244708e90cf1d62"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#7c4533447a8e88ccf957d81e3244708e90cf1d62"
 dependencies = [
  "minifb",
  "rustyline",
@@ -2706,7 +2705,7 @@ dependencies = [
 [[package]]
 name = "rythme-macros"
 version = "3.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=wip%2Ffervent-brown-c9dyy7#7c4533447a8e88ccf957d81e3244708e90cf1d62"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#7c4533447a8e88ccf957d81e3244708e90cf1d62"
 
 [[package]]
 name = "same-file"
@@ -3100,10 +3099,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3716,7 +3715,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
