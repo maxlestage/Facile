@@ -71,7 +71,7 @@ tasks = model("tasks" {
 
 fn home(req) = page({title: "My tasks" lang: "en" theme: true} [
   h1("Hello 👋")
-  ul(db.all(tasks).map { |t| li(t.title) })
+  ul(db.all(tasks).map(fn(t) = li(t.title)))
   island(counter.component {start: 0})
 ])
 
@@ -116,6 +116,7 @@ Rythme compiled to WebAssembly, and a security shield in front of every request.
 | `facile dev` | serves with live reload and detailed errors |
 | `facile serve` | serves for production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` or `NUAGE_URL`, `TLS_CERT` and `TLS_KEY`) |
 | `facile check` | checks the whole application, without running it |
+| `facile fix` | applies the safe fixes `facile check` finds (rewrites code written before Rythme 3.0) |
 | `facile test` | runs the tests written in Rythme against the application, in memory (`--filter NAME`, `--sqlite`) |
 | `facile add page about`, `add model`, `add api`, `add island`, `add auth`, `add admin`, `add migration`, `add test` | generators: they write the code and add it to `app.ry` (`facile make:page about` says the same) |
 | `facile deploy docker`, `deploy heroku`, `deploy github` | writes the files of a deployment: `Dockerfile`, `heroku.yml` and `app.json`, GitHub Actions workflows that test, merge and deploy |
@@ -231,11 +232,11 @@ fn urgent(req) = tasks
   |> limit(20)
   |> db.all
 
-fn close(req) = db.transaction do
+fn close(req) = db.transaction(fn()
   task = db.update(tasks req.params.id {done: true})?
   kv.incr("closed:today" 1 {ttl: 86400})
   Ok(task)
-end
+end)
 
 fn seen(req) = db.update(tasks req.params.id {views: db.increment()})
 
@@ -291,7 +292,7 @@ fn home(req) = page({
   prefetch: :hover   # and is loaded before the click
 } [
   section({class: "hero"} [h1("Furniture, made simple") a({class: "button" href: "/guide"} "Read the guide")])
-  div({class: "grid"} ["Chairs" "Tables" "Lamps"].map { |name| div({class: "card"} h3(name)) })
+  div({class: "grid"} ["Chairs" "Tables" "Lamps"].map(fn(name) = div({class: "card"} h3(name))))
 ])
 
 app("Shop")

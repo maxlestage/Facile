@@ -12,7 +12,7 @@ end
 
 test "what the test before wrote is gone"
   assert_eq(db.count(note.notes) 3)
-  assert_eq(db.all(note.notes).map { |n| n.title } ["From a migration" "First" "Second"])
+  assert_eq(db.all(note.notes).map(fn(n) = n.title) ["From a migration" "First" "Second"])
 end
 
 test "the key-value store starts empty too"

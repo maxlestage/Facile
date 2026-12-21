@@ -34,7 +34,7 @@ end
 
 test "a push is an effect, like a request"
   asked = fall.component.update(fall.component.init({}) fall.Push)
-  assert_eq(asked.effects.map { |e| e.effect } [:push3d])
+  assert_eq(asked.effects.map(fn(e) = e.effect) [:push3d])
   assert_eq(asked.effects[0].id "ball")
   assert_eq(asked.effects[0].impulse [0 6 0])
 end

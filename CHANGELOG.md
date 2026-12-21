@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+On Rythme 3.0: one way to write each thing. A function without a name is always
+`fn(x) = ...` (or `fn(x)`, its lines, then `end`), given inside the parentheses of the
+call: `xs.map(fn(t) = t.title)`, `db.transaction(fn() ... end)`; a call always has
+parentheses (`print("hi")`, only `await task` stays without); a value goes in a text as
+`"{x}"`; `if not` says what `unless` said. The blocks `do |x| ... end` and `{ |x| ... }`,
+`unless`, `#{x}` and calls without parentheses are refused (`E028`, which says what to
+write). `facile fix` applies the safe fixes that `facile check` finds, in every file of
+the application, and rewrites the code written before. The templates of `facile new`,
+the generators, the applications of the tests, the site and the documentation are
+written that way.
+
 ## 0.6.0 — 2026-12-13
 
 On Rythme 2.2: a space separates values. In a list, the arguments of a call, a record

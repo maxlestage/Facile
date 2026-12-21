@@ -1215,7 +1215,7 @@ fn what_is_refused_when_the_application_is_written() {
 #[test]
 fn the_path_the_title_and_the_rows_of_a_page() {
     // 25 rows a page unless the application says; the panel where it says, under the title it gives.
-    let rest = "  |> on_start(fn() = db.insert_all(items, (1..26).map { |i| {name: \"Item {i}\"} }))\n";
+    let rest = "  |> on_start(fn() = db.insert_all(items, (1..26).map(fn(i) = {name: \"Item {i}\"})))\n";
     let app = app_with("adm_paged", "path: \"/backoffice/\" title: \"Back <office>\"", rest);
     with_app("admin-path", &[("app.ry", &app)], |rt| {
         let mut b = Browser::local();
@@ -1244,7 +1244,7 @@ fn the_path_the_title_and_the_rows_of_a_page() {
         let a = b.post(rt, "/backoffice/adm_paged/new", &[("name", "One more")]);
         assert_eq!(a.header("location"), Some("/backoffice/adm_paged?notice=created"), "{}", a.body);
     });
-    let app = app_with("adm_two", "per_page: 2", "  |> on_start(fn() = db.insert_all(items, (1..5).map { |i| {name: \"Item {i}\"} }))\n");
+    let app = app_with("adm_two", "per_page: 2", "  |> on_start(fn() = db.insert_all(items, (1..5).map(fn(i) = {name: \"Item {i}\"})))\n");
     with_app("admin-two", &[("app.ry", &app)], |rt| {
         let a = Browser::local().get(rt, "/admin/adm_two?page=3");
         assert_eq!(column(&a.body, "Name"), ["Item 5"]);
@@ -1465,7 +1465,7 @@ fn a_relation_is_chosen_in_a_list_until_its_rows_are_too_many() {
             "parents = model(\"{parents}\" {{name: :text}})\n\n\
              children = model(\"{children}\" {{name: :text parent: belongs_to(\"{parents}\" {{required: true}})}})\n\n\
              app(\"Family\")\n  |> admin_panel({{models: [parents children]}})\n  \
-             |> on_start(fn() = db.insert_all(parents, (1..{count}).map {{ |i| {{name: \"Parent {{i}}\"}} }}))\n"
+             |> on_start(fn() = db.insert_all(parents, (1..{count}).map(fn(i) = {{name: \"Parent {{i}}\"}})))\n"
         )
     };
     // 200 rows: a list of them, each with its id and its first text.

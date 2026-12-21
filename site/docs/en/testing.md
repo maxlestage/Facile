@@ -177,7 +177,7 @@ test "done tasks are not listed"
   db.insert(task.tasks {title: "Old" done: true})?
   db.insert(task.tasks {title: "New"})?
   listed = client.get("/api/tasks?done=false").json
-  assert_eq(listed.map { |t| t.title } ["New"])
+  assert_eq(listed.map(fn(t) = t.title) ["New"])
   assert_eq(db.count(task.tasks) 2)
 end
 ```

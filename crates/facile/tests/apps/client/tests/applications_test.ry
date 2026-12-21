@@ -66,6 +66,6 @@ test "a list of migrations runs when it starts"
   with_migration = app("Migrated")
     |> models([note.notes])
     |> migrations([migration(7 "one_more" fn() = db.insert(note.notes {title: "Seventh"}))])
-    |> on_get("/titles" fn(req) = db.all(note.notes).map { |n| n.title })
+    |> on_get("/titles" fn(req) = db.all(note.notes).map(fn(n) = n.title))
   assert(contains(client.get(with_migration "/titles").json "Seventh") "the migration of this application ran")
 end

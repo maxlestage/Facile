@@ -278,11 +278,11 @@ Ils sont pour les champs `:int` et `:float` (un nombre entier pour un `:int`) ; 
 ## Transactions
 
 ```rythme
-fn virement(req) = db.transaction do
+fn virement(req) = db.transaction(fn()
   db.update(comptes 1 {solde: 50})?
   db.update(comptes 2 {solde: 150})?
   Ok("fait")
-end
+end)
 ```
 
 Tout ce que la fonction écrit est gardé, sauf si elle renvoie `Err(...)` ou s'arrête sur une erreur : alors **rien** n'est gardé. Une transaction dans une autre devient un point de sauvegarde.

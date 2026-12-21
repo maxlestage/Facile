@@ -177,7 +177,7 @@ test "les tâches faites ne sont pas listées"
   db.insert(tache.taches {titre: "Ancienne" fait: true})?
   db.insert(tache.taches {titre: "Nouvelle"})?
   listees = client.get("/api/taches?fait=false").json
-  assert_eq(listees.map { |t| t.titre } ["Nouvelle"])
+  assert_eq(listees.map(fn(t) = t.titre) ["Nouvelle"])
   assert_eq(db.count(tache.taches) 2)
 end
 ```

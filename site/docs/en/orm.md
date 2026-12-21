@@ -278,11 +278,11 @@ They are for `:int` and `:float` fields (a whole number for an `:int`); an empty
 ## Transactions
 
 ```rythme
-fn transfer(req) = db.transaction do
+fn transfer(req) = db.transaction(fn()
   db.update(accounts 1 {balance: 50})?
   db.update(accounts 2 {balance: 150})?
   Ok("done")
-end
+end)
 ```
 
 Everything the function writes is kept, unless it returns `Err(...)` or stops on an error: then **nothing** is kept. A transaction inside another becomes a savepoint.

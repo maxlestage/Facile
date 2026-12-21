@@ -18,7 +18,7 @@ fn home(req) = page({
   p("This page is rendered by the server. The counter below lives in the browser, in WebAssembly.")
   island(counter.component {start: 0})
   h2("Tasks")
-  ul(db.all(task.tasks).map { |t| li(t.title) })
+  ul(db.all(task.tasks).map(fn(t) = li(t.title)))
   p([a({href: "/api/tasks"} "/api/tasks") ": a REST API, written in one line."])
 ]))
 

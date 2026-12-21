@@ -6,6 +6,7 @@
 | `facile dev [APP]` | serves, starting again at each change, with detailed errors; open pages reload by themselves |
 | `facile serve [APP]` | serves for production: one worker per core, HTTPS, HTTP/2 and HTTP/3 itself when it is given a certificate (see [Serving](#serving)) |
 | `facile check [APP]` | checks the whole application (Rythme's checker) without serving it |
+| `facile fix [APP]` | applies the safe fixes `facile check` finds, in every file of the application: it rewrites code written before Rythme 3.0 (blocks `do \|x\| ... end`, `unless`, `#{x}`, calls without parentheses) |
 | `facile test [APP]` | runs the tests written in Rythme against the application, in memory (see [Testing](/en/docs/testing)) |
 | `facile routes [APP]` | lists the routes, with what each one does (a WebSocket route is shown as `WS`) |
 | `facile doctor [APP]` | checks what the project needs: the application, the database, `APP_KEY`, the certificate of HTTPS, the port... |

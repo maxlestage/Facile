@@ -72,7 +72,7 @@ taches = model("taches" {
 
 fn accueil(req) = page({title: "Mes tâches" lang: "fr" theme: true} [
   h1("Bonjour 👋")
-  ul(db.all(taches).map { |t| li(t.titre) })
+  ul(db.all(taches).map(fn(t) = li(t.titre)))
   island(compteur.component {depart: 0})
 ])
 
@@ -118,6 +118,7 @@ chaque requête.
 | `facile dev` | sert avec rechargement et erreurs détaillées |
 | `facile serve` | sert pour la production (`PORT`, `WEB_CONCURRENCY`, `DATABASE_URL` ou `NUAGE_URL`, `TLS_CERT` et `TLS_KEY`) |
 | `facile check` | vérifie toute l'application, sans l'exécuter |
+| `facile fix` | applique les corrections sûres que trouve `facile check` (réécrit le code d'avant Rythme 3.0) |
 | `facile test` | lance les tests écrits en Rythme contre l'application, en mémoire (`--filter NOM`, `--sqlite`) |
 | `facile add page about`, `add model`, `add api`, `add island`, `add auth`, `add admin`, `add migration`, `add test` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` (`facile make:page about` dit la même chose) |
 | `facile deploy docker`, `deploy heroku`, `deploy github` | écrit les fichiers d'un déploiement : `Dockerfile`, `heroku.yml` et `app.json`, des workflows GitHub Actions qui testent, fusionnent et déploient |
@@ -234,11 +235,11 @@ fn urgentes(req) = taches
   |> limit(20)
   |> db.all
 
-fn terminer(req) = db.transaction do
+fn terminer(req) = db.transaction(fn()
   tache = db.update(taches req.params.id {fait: true})?
   kv.incr("terminees:aujourdhui" 1 {ttl: 86400})
   Ok(tache)
-end
+end)
 
 fn vue(req) = db.update(taches req.params.id {vues: db.increment()})
 
@@ -294,7 +295,7 @@ fn accueil(req) = page({
   prefetch: :hover   # et se charge avant le clic
 } [
   section({class: "hero"} [h1("Des meubles, simplement") a({class: "button" href: "/guide"} "Lire le guide")])
-  div({class: "grid"} ["Chaises" "Tables" "Lampes"].map { |nom| div({class: "card"} h3(nom)) })
+  div({class: "grid"} ["Chaises" "Tables" "Lampes"].map(fn(nom) = div({class: "card"} h3(nom))))
 ])
 
 app("Boutique")

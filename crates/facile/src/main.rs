@@ -63,6 +63,7 @@ Usage:
   facile serve [APP]       serve for production (PORT, WEB_CONCURRENCY, DATABASE_URL or NUAGE_URL,
                            TLS_CERT and TLS_KEY for HTTPS)
   facile check [APP]       check the application without serving it
+  facile fix [APP]         apply the safe fixes `facile check` finds (code written before Rythme 3.0)
   facile test [APP]        run the tests written in Rythme, in memory (--filter NAME, --sqlite, --nuage)
   facile routes [APP]      list the routes, with what each one does
   facile doctor [APP]      check what the project needs: the application, the database,
@@ -96,6 +97,7 @@ Utilisation :
   facile serve [APP]       sert pour la production (PORT, WEB_CONCURRENCY, DATABASE_URL ou NUAGE_URL,
                            TLS_CERT et TLS_KEY pour HTTPS)
   facile check [APP]       vérifie l'application sans la servir
+  facile fix [APP]         applique les corrections sûres que trouve `facile check` (le code d'avant Rythme 3.0)
   facile test [APP]        lance les tests écrits en Rythme, en mémoire (--filter NOM, --sqlite, --nuage)
   facile routes [APP]      liste les routes, avec ce que fait chacune
   facile doctor [APP]      vérifie ce dont le projet a besoin : l'application, la base,
@@ -487,7 +489,13 @@ fn fix(target: Option<&str>) -> Result<(), String> {
             break;
         }
     }
-    println!("{}", tr(&format!("{applied} fix(es) applied in {} file(s)", changed.len()), &format!("{applied} correction(s) appliquée(s) dans {} fichier(s)", changed.len())));
+    println!(
+        "{}",
+        tr(
+            &format!("{applied} fix(es) applied in {} file(s)", changed.len()),
+            &format!("{applied} correction(s) appliquée(s) dans {} fichier(s)", changed.len())
+        )
+    );
     check(target)
 }
 
