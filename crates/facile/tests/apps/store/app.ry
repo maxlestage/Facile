@@ -140,14 +140,14 @@ comptes = model("kv_comptes" {solde: field(:int {default: 0})} {timestamps: fals
 fn dedans(req)
   kv.delete("dans")
   db.delete_where(comptes)
-  r = db.transaction do
+  r = db.transaction(fn()
     db.insert(comptes {solde: 1})?
     kv.set("dans" "oui" {if_absent: true})
     assert(not kv.set("dans" "non" {if_absent: true}) "the lock is taken inside the transaction too")
     assert_eq(kv.incr("dans_n") 1)
     kv.delete("dans_n")
     Ok(db.count(comptes))
-  end
+  end)
   assert_eq(r Ok(1))
   assert_eq(kv.get("dans") Some("oui"))
   kv.delete("dans")

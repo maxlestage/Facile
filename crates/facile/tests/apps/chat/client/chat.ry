@@ -19,7 +19,7 @@ fn view(state)
   status = if state.online then "online" else "offline"
   div({class: "chat"} [
     p({class: status} status)
-    ul({class: "log"} state.lines.map(fn(line) = li([line])))
+    ul({class: "log"} (state.lines |> map(fn(line) = li([line]))))
     form({on_submit: Send} [
       h("input" {name: "message" value: state.draft on_input: Typed autocomplete: "off" "aria-label": "Message"})
       button("Send")

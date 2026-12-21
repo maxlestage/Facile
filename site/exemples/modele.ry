@@ -11,7 +11,7 @@ fn urgentes(req) = taches
   |> order_by(:echeance)
   |> db.paginate(1 20)
 
-fn terminer(req) = db.transaction do
+fn terminer(req) = db.transaction(fn()
   tache = db.update(taches req.params.id {fait: true})?
   db.update(projets tache.projet {terminees: db.increment()})
-end
+end)

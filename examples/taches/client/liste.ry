@@ -10,7 +10,7 @@ fn update(etat message) = match message
   Ajouter -> ajouter(etat)
   Ajoutee(Ok(tache)) -> {..etat taches: [tache] + etat.taches erreur: None}
   Basculer(tache) -> with_effects(etat [send_json(:patch "/api/taches/{tache.id}" {fait: not tache.fait} Basculee)])
-  Basculee(Ok(tache)) -> {..etat taches: etat.taches.map { |t| if t.id == tache.id then tache else t }}
+  Basculee(Ok(tache)) -> {..etat taches: (etat.taches |> map(fn(t) = if t.id == tache.id then tache else t))}
   Chargees(Err(e)) -> {..etat erreur: Some(e)}
   Ajoutee(Err(e)) -> {..etat erreur: Some(e)}
   Basculee(Err(e)) -> {..etat erreur: Some(e)}
@@ -29,7 +29,7 @@ fn erreur(etat) = match etat.erreur
   None -> ()
 end
 
-fn restantes(etat) = etat.taches.reject { |t| t.fait }.len
+fn restantes(etat) = (etat.taches |> reject(fn(t) = t.fait)).len
 
 fn view(etat) = section({class: "liste"} [
   form({on_submit: Ajouter class: "ajout"} [
@@ -37,7 +37,7 @@ fn view(etat) = section({class: "liste"} [
     button({type: "submit"} "Ajouter")
   ])
   erreur(etat)
-  ul(etat.taches.map(ligne))
+  ul(etat.taches |> map(ligne))
   p({class: "compte"} "{restantes(etat)} à faire sur {etat.taches.len}")
 ])
 

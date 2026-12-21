@@ -17,7 +17,7 @@ fn view(state)
   status = if state.live then "live" else "offline"
   div({class: "news"} [
     p({class: status} status)
-    ul({class: "items"} state.items.map(fn(item) = li([item])))
+    ul({class: "items"} (state.items |> map(fn(item) = li([item]))))
   ])
 end
 

@@ -26,7 +26,7 @@ fn ok(r) = match r
   Err(e) -> fail("expected Ok, got Err: {e}")
 end
 
-fn scenario(req) = db.transaction do
+fn scenario(req) = db.transaction(fn()
   # Clean slate, whatever ran before.
   db.delete_where(taches)
   db.delete_where(projets)
@@ -113,7 +113,7 @@ fn scenario(req) = db.transaction do
   assert_eq(taches |> where_any([]) |> db.count 0)
 
   # In a pattern, `\%` and `\_` are the characters themselves; elsewhere they always are.
-  db.transaction do
+  db.transaction(fn()
     ok(db.insert(taches {titre: "100% sûr_x"}))
     assert_eq(taches |> where(:titre :like "100\\%%") |> db.count 1)
     assert_eq(taches |> where(:titre :like "%r\\_x") |> db.count 1)
@@ -122,7 +122,7 @@ fn scenario(req) = db.transaction do
     assert_eq(taches |> where(:titre :starts_with "1_") |> db.count 0)
     assert_eq(taches |> where(:titre :ends_with "_X") |> db.count 1)
     Err(:fini)
-  end
+  end)
   assert_eq(db.count(taches) 5)
 
   # Aggregates.
@@ -167,16 +167,16 @@ fn scenario(req) = db.transaction do
   assert_eq(db.count(taches) 4)
 
   # A transaction undone by Err keeps nothing.
-  r = db.transaction do
+  r = db.transaction(fn()
     db.insert(taches {titre: "Fantôme"})
     Err(:annule)
-  end
+  end)
   assert_eq(r Err(:annule))
   assert_eq(taches |> where(:titre "Fantôme") |> db.count 0)
 
   assert_eq(db.validate(taches {titre: "ok"}) Ok({titre: "ok"}))
   Ok("ok")
-end
+end)
 
 # References between models: the row referred to must exist, and deleting
 # it does what `on_delete` says to the rows that belong to it.
@@ -229,11 +229,11 @@ fn references(req)
   ok(db.insert(signets {page: 1 livre_id: 424242}))
 
   # Undone with the transaction around it: the rows that went with it are back.
-  r = db.transaction do
+  r = db.transaction(fn()
     assert(db.delete(livres livre.id) "deleted")
     assert_eq(db.count(chapitres) 1)
     Err(:annule)
-  end
+  end)
   assert_eq(r Err(:annule))
   assert_eq(db.count(chapitres) 3)
 
@@ -621,10 +621,10 @@ end
 
 # Another database next to the application's: opened by its address, read
 # and written by `db.on`.
-fn la_bas_annule() = db.transaction do
+fn la_bas_annule() = db.transaction(fn()
   db.insert(comptes {solde: 50})
   Err(:annule)
-end
+end)
 
 fn ailleurs(req)
   autre = db.open(req.query.url {models: [comptes]})
@@ -639,11 +639,11 @@ fn ailleurs(req)
   ok(db.insert_all(comptes lignes))
   assert_eq(db.sum(comptes :solde) Some(53))
   # A transaction here that is undone keeps what was written there meanwhile: the two share nothing.
-  r = db.transaction do
+  r = db.transaction(fn()
     db.insert(comptes {solde: 100})
     db.on(autre fn() = db.insert(comptes {solde: 40}))
     Err(:annule)
-  end
+  end)
   assert_eq(r Err(:annule))
   assert_eq([db.count(comptes) db.on(autre fn() = db.count(comptes))] [4 4])
   # A transaction there is undone there.
@@ -665,21 +665,21 @@ fn brut(req) = db.sql("SELECT COUNT(*) AS n FROM taches WHERE priorite >= ?" [1]
 
 # Two rows changed in an order the request gives: two requests that take
 # them in opposite orders block each other, and the database stops one.
-fn croise(req) = db.transaction do
+fn croise(req) = db.transaction(fn()
   db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?" [int(req.query.a)])?
   sleep(0.3)
   db.sql("UPDATE comptes SET solde = solde + 1 WHERE id = ?" [int(req.query.b)])?
   Ok("fait")
-end
+end)
 
 # Reads, waits, then writes what it read: when another request wrote
 # meanwhile, the databases that notice it make the transaction run again.
-fn lent(req) = db.transaction do
+fn lent(req) = db.transaction(fn()
   n = db.count(comptes)
   sleep(0.4)
   db.insert(comptes {solde: n})?
   Ok("{n}")
-end
+end)
 
 fn vite(req) = db.insert(comptes {solde: -1}) |> map(fn(c) = "{c.id}")
 

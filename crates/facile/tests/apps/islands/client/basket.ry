@@ -15,7 +15,7 @@ end
 fn view(state) = div({class: "basket"} [
   button({class: "add" on_click: Add} "Add an apple")
   button({class: "empty" on_click: Empty} "Empty")
-  ul(state.items.map(fn(item) = li(item)))
+  ul(state.items |> map(fn(item) = li(item)))
 ])
 
 component = {name: "basket" init update view}

@@ -264,6 +264,7 @@ fn main() -> ExitCode {
             }
         },
         "check" => check(o.target.as_deref()),
+        "fix" => fix(o.target.as_deref()),
         "reference" => {
             print!("{}", reference());
             Ok(())
@@ -427,6 +428,67 @@ fn check(target: Option<&str>) -> Result<(), String> {
     let (name, n) = loaded?;
     println!("{}", tr(&format!("✓ {name}: no problems found, {n} route(s)"), &format!("✓ {name} : aucun problème trouvé, {n} route(s)")));
     Ok(())
+}
+
+/// `facile fix [APP]`: applies the safe fixes of the problems that `facile
+/// check` finds (the ways of writing removed in Rythme 3.0, a misspelt
+/// keyword...), in every file of the application, until none is left.
+fn fix(target: Option<&str>) -> Result<(), String> {
+    let file = entry(target)?;
+    set_global(&file, false);
+    let mut applied = 0;
+    let mut changed: Vec<String> = Vec::new();
+    // Each pass can reveal the next problems (a file is checked once the files it uses are fine).
+    for _ in 0..20 {
+        let f = file.clone();
+        let edits = on_big_stack(move || {
+            rythme::diagnostic::keep_shown();
+            let _ = Runtime::load(&f, false);
+            let diags = rythme::diagnostic::take_kept();
+            let mut files: Vec<u32> = diags.iter().flat_map(|d| d.fixes.iter().flat_map(|x| x.edits.iter().map(|(s, _)| s.file))).collect();
+            files.sort_unstable();
+            files.dedup();
+            // A file loaded twice (by the server and by its islands) is fixed once.
+            let mut seen = std::collections::HashSet::new();
+            files
+                .into_iter()
+                .filter_map(|id| {
+                    let source = rythme::source::get(id)?;
+                    if !seen.insert(source.name.clone()) {
+                        return None;
+                    }
+                    let chosen = rythme::fix::chosen(&diags, id, false);
+                    (!chosen.is_empty()).then(|| (source.name.clone(), chosen))
+                })
+                .collect::<Vec<_>>()
+        });
+        if edits.is_empty() {
+            break;
+        }
+        let mut any = false;
+        for (path, chosen) in edits {
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let all: Vec<_> = chosen.iter().flat_map(|(_, e)| e.iter().cloned()).collect();
+            let next = rythme::fix::apply(&text, &all);
+            if next == text {
+                continue;
+            }
+            std::fs::write(&path, &next).map_err(|e| format!("{path}: {e}"))?;
+            for (title, _) in &chosen {
+                println!("  ✓ {path}: {title}");
+            }
+            applied += chosen.len();
+            if !changed.contains(&path) {
+                changed.push(path);
+            }
+            any = true;
+        }
+        if !any {
+            break;
+        }
+    }
+    println!("{}", tr(&format!("{applied} fix(es) applied in {} file(s)", changed.len()), &format!("{applied} correction(s) appliquée(s) dans {} fichier(s)", changed.len())));
+    check(target)
 }
 
 fn routes(target: Option<&str>) -> Result<(), String> {

@@ -44,7 +44,7 @@ end
 
 fn _colonne(titre liens) = div({class: "footer-col"} [
   h4([titre])
-  ul(liens.map { |[texte href]| li([a({href} texte)]) })
+  ul(liens.map(fn([texte href]) = li([a({href} texte)])))
 ])
 
 fn pied(lang actuel) = do

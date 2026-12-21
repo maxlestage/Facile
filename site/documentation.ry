@@ -32,8 +32,8 @@ sujets = [
 fn _lire(lang slug) = unwrap_or(read("docs/{lang}/{slug}.md") "# {slug}\n\n(texte manquant)")
 
 ## Every text, by language and slug, read now: serving a page reads nothing more.
-textes_fr = dict(sujets.map { |[slug _ _]| [slug _lire("fr" slug)] })
-textes_en = dict(sujets.map { |[slug _ _]| [slug _lire("en" slug)] })
+textes_fr = dict(sujets |> map(fn([slug _ _]) = [slug _lire("fr" slug)]))
+textes_en = dict(sujets |> map(fn([slug _ _]) = [slug _lire("en" slug)]))
 
 fn _texte(lang slug)
   pages = if lang == "en" then textes_en else textes_fr
@@ -45,13 +45,13 @@ fn _titre(lang [_ fr en]) = if lang == "en" then en else fr
 ## On phones the menu folds into a <details> (site.js closes it there); on
 ## larger screens it stays open beside the text.
 fn _menu(lang actuel) = nav({class: "docs-nav" "aria-label": textes.textes(lang).docs_titre} [h("details" {open: true} [
-  h("summary" [h4([textes.textes(lang).docs_titre]) span({class: "courant"} [_titre(lang unwrap_or(sujets.find { |s| s[0] == actuel } sujets[0]))])])
-  ul(sujets.map { |s| li([a({href: textes.lien(lang "/docs/{s[0]}") "aria-current": if s[0] == actuel then "page" else ()} [_titre(lang s)])]) })
+  h("summary" [h4([textes.textes(lang).docs_titre]) span({class: "courant"} [_titre(lang unwrap_or((sujets |> find(fn(s) = s[0] == actuel)) sujets[0]))])])
+  ul(sujets |> map(fn(s) = li([a({href: textes.lien(lang "/docs/{s[0]}") "aria-current": if s[0] == actuel then "page" else ()} [_titre(lang s)])])))
 ])])
 
 fn _sommaire(lang md) = nav({class: "toc" "aria-label": textes.textes(lang).sur_page} [
   h4([textes.textes(lang).sur_page])
-  ul(toc(md).filter { |h| h.level > 1 and h.level < 4 }.map { |h| li([a({href: "#" + h.anchor class: "l{h.level}"} [h.title])]) })
+  ul(toc(md).filter(fn(h) = h.level > 1 and h.level < 4).map(fn(h) = li([a({href: "#" + h.anchor class: "l{h.level}"} [h.title])])))
 ])
 
 fn _voisin(lang i classe legende) = match get(sujets i)
@@ -64,7 +64,7 @@ fn page_doc(lang slug) = match _texte(lang slug)
   None -> None
   Some(md) -> do
     t = textes.textes(lang)
-    i = unwrap_or(index_of(sujets.map { |s| s[0] } slug) 0)
+    i = unwrap_or(index_of((sujets |> map(fn(s) = s[0])) slug) 0)
     titre = _titre(lang sujets[i])
     Some(mise_en_page.document(lang "/docs/{slug}" mise_en_page.reglages({title: "{titre} · Facile" description: "{titre} : {t.description}"}) [
       div({class: "wrap docs"} [

@@ -6,7 +6,7 @@ membres = model("membres" {
   actif: field(:bool {default: true})
 })
 
-fn remplir() = db.insert_all(membres (1..7).map { |n| {nom: "Membre {n}" courriel: "m{n}@exemple.fr" actif: n % 2 == 0} })
+fn remplir() = db.insert_all(membres ((1..7) |> map(fn(n) = {nom: "Membre {n}" courriel: "m{n}@exemple.fr" actif: n % 2 == 0})))
 
 app("REST")
   |> resource("/api/membres" membres)

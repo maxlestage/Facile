@@ -38,11 +38,11 @@ fn introuvable(req) = pages.introuvable(if starts_with(req.path "/en/") then "en
 
 fn robots(req) = "User-agent: *\nAllow: /\nSitemap: {textes.site_url}/sitemap.xml\n"
 
-chemins = ["/" "/benchmark" "/legal" "/privacy" ..documentation.sujets.map { |s| "/docs/{s[0]}" }]
+chemins = ["/" "/benchmark" "/legal" "/privacy" ..(documentation.sujets |> map(fn(s) = "/docs/{s[0]}"))]
 
 fn sitemap(req) = do
-  urls = chemins.flat_map { |c| [textes.lien("fr" c) textes.lien("en" c)] }
-  corps = urls.map { |u| "  <url><loc>{textes.site_url}{u}</loc></url>" }.join("\n")
+  urls = chemins |> flat_map(fn(c) = [textes.lien("fr" c) textes.lien("en" c)])
+  corps = urls |> map(fn(u) = "  <url><loc>{textes.site_url}{u}</loc></url>") |> join("\n")
   "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{corps}\n</urlset>\n"
     |> with_header("content-type" "application/xml")
 end

@@ -27,15 +27,15 @@ fn _barre(rang nom valeur max) = div({class: if nom == "Facile" then "bar-row us
 ])
 
 fn _groupe(s) = do
-  max = s.serveurs.map { |[_ v]| v }.max
-  div({class: "bench-group" "data-reveal": 0} [h3([s.nom]) div({class: "bars"} s.serveurs.enumerate.map { |[i [nom v]]| _barre(i nom v max) })])
+  max = s.serveurs.map(fn([_ v]) = v).max
+  div({class: "bench-group" "data-reveal": 0} [h3([s.nom]) div({class: "bars"} s.serveurs.enumerate.map(fn([i [nom v]]) = _barre(i nom v max)))])
 end
 
 fn benchmark(lang) = do
   fr = lang == "fr"
   _simple(lang "/benchmark" if fr then "Performances" else "Performance" "Benchmark"
     if fr then "Le banc d'essai de Vitesse, mesuré pour Facile, Vitesse, actix-web et axum sur la même machine. Les chiffres tels qu'ils sont, y compris là où Facile perd." else "Vitesse's benchmark, measured for Facile, Vitesse, actix-web and axum on the same machine. The numbers as they are, including where Facile loses."
-    [div({class: "bench" style: {margin: "0 0 3rem"}} performances.alterne.map { |[nom f v]| _groupe({nom serveurs: [["Facile" f] ["Vitesse" v]]}) }) markdown(if fr then benchmark_fr else benchmark_en)])
+    [div({class: "bench" style: {margin: "0 0 3rem"}} (performances.alterne |> map(fn([nom f v]) = _groupe({nom serveurs: [["Facile" f] ["Vitesse" v]]})))) markdown(if fr then benchmark_fr else benchmark_en)])
 end
 
 fn mentions(lang) = _simple(lang "/legal" textes.textes(lang).mentions "Facile" if lang == "fr" then "Qui publie ce site, et qui l'héberge." else "Who publishes this site, and who hosts it." [markdown(if lang == "fr" then mentions_fr else mentions_en)])

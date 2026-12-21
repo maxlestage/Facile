@@ -21,7 +21,7 @@ fn update(state message) = match message
   Found(Some(note)) -> {..state said: "first: {note.text}"}
   Found(None) -> {..state said: "no first note"}
   Top -> with_effects(state [browser.all("notes" Topped {order_by: :text limit: 2})])
-  Topped(Ok(notes)) -> {..state top: notes.map(fn(n) = n.text)}
+  Topped(Ok(notes)) -> {..state top: (notes |> map(fn(n) = n.text))}
   Topped(Err(e)) -> {..state said: e}
   Clear -> with_effects(state [browser.clear("notes" Cleared)])
   Cleared(Ok(n)) -> {..state said: "cleared {n}"}
@@ -45,8 +45,8 @@ fn view(state) = section({class: "notes"} [
     button({class: "clear" on_click: Clear} "Delete them all")
   ])
   p({class: "said"} state.said)
-  p({class: "top-two"} state.top.join(", "))
-  ul(state.notes.map(line))
+  p({class: "top-two"} (state.top |> join(", ")))
+  ul(state.notes |> map(line))
 ])
 
 component = {name: "notes" init update view}

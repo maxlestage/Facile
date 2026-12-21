@@ -29,7 +29,7 @@ fn view(etat) = div({class: "essai"} [
   h("textarea" {spellcheck: "false" "aria-label": "Code Rythme" on_input: saisie value: etat.code} [etat.code])
   div({class: "actions"} [
     button({class: "lancer" on_click: :lancer} ["▶ Lancer"])
-    ..exemples.map { |[nom code]| button({class: "exemple" on_click: [:exemple code]} [nom]) }
+    ..(exemples |> map(fn([nom code]) = button({class: "exemple" on_click: [:exemple code]} [nom])))
   ])
   sortie(etat)
 ])

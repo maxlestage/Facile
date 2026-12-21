@@ -9,7 +9,7 @@ couleurs = ["#7c5cff" "#22d3ee" "#f472b6" "#fbbf24" "#34d399"]
 fn init(props) = {billes: [0 1 2] suivante: 3 textes: props}
 
 ## At most twelve marbles: the oldest ones leave.
-fn lacher(etat) = {..etat billes: (etat.billes + [etat.suivante]).last(12) suivante: etat.suivante + 1}
+fn lacher(etat) = {..etat billes: ((etat.billes + [etat.suivante]) |> last(12)) suivante: etat.suivante + 1}
 
 fn pousser(etat evenement) = match evenement.hit
   Some(touche) -> if evenement.type == :down then with_effects(etat [push3d(touche.id [0 3 -4])]) else etat
@@ -57,7 +57,7 @@ fn view(etat) = div({class: "billes"} [
       {type: :hemisphere sky: "#c8c8ff" ground: "#1b1b2e" intensity: 1.2}
       {type: :directional position: [4 8 5] intensity: 3 shadow: true}
     ]
-    meshes: [sol ..(0..5).map(cube) ..etat.billes.map(bille)]
+    meshes: [sol ..((0..5) |> map(cube)) ..(etat.billes |> map(bille))]
     on_pointer: Pointeur
   })
   div({class: "actions"} [
