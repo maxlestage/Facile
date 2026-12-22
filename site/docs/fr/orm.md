@@ -446,10 +446,10 @@ fn tableau_de_bord(req)
   ip = req.ip()
   visites = kv.incr("visites:{ip}" 1 {ttl: 60})
   # Un worker à la fois : un verrou qui se libère seul après 30 secondes.
-  if kv.set("verrou:rapport" "moi" {if_absent: true ttl: 30}) then do
+  if kv.set("verrou:rapport" "moi" {if_absent: true ttl: 30}) then
     # ... le travail ...
     kv.delete("verrou:rapport")
-  end else ()
+  end
   "{total} commandes, {visites} requêtes de votre part cette minute"
 end
 ```

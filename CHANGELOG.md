@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-On Rythme 3.0: one way to write each thing. A function without a name is always
+On Rythme 3.0.1: an `if` may do something without an `else`, on several lines it is
+closed by `end` (`if kv.set(...) then`, its lines, `end`), and `+` joins a text and a
+number (`"price: " + 12`).
+
+Since Rythme 3.0: one way to write each thing. A function without a name is always
 `fn(x) = ...` (or `fn(x)`, its lines, then `end`), given inside the parentheses of the
 call: `xs.map(fn(t) = t.title)`, `db.transaction(fn() ... end)`; a call always has
 parentheses (`print("hi")`, only `await task` stays without); a value goes in a text as

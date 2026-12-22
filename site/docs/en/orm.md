@@ -446,10 +446,10 @@ fn dashboard(req)
   ip = req.ip()
   hits = kv.incr("hits:{ip}" 1 {ttl: 60})
   # One worker at a time: a lock that frees itself after 30 seconds.
-  if kv.set("lock:report" "me" {if_absent: true ttl: 30}) then do
+  if kv.set("lock:report" "me" {if_absent: true ttl: 30}) then
     # ... the work ...
     kv.delete("lock:report")
-  end else ()
+  end
   "{total} orders, {hits} requests from you this minute"
 end
 ```
