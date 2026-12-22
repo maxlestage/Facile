@@ -298,12 +298,20 @@ fn limits_are_counted_by_all_the_workers() {
 
 // ----- mw.idempotency ----------------------------------------------------
 
+/// The answers kept belong to the whole process, and some tests forget them
+/// all: the tests that use them run one after the other.
+fn answers_alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn key(k: &str) -> [(&str, &str); 2] {
     [("idempotency-key", k), JSON]
 }
 
 #[test]
 fn a_request_sent_again_gets_the_first_answer() {
+    let _alone = answers_alone();
     with_app("idempotency/app.ry", |rt| {
         let first = send(rt, "POST", "/payer", &key("commande-1"), r#"{"montant": 10}"#);
         assert_eq!((first.status, first.header("x-caisse"), first.header("idempotent-replayed")), (201, Some("1"), None));
@@ -363,6 +371,7 @@ fn a_request_sent_again_gets_the_first_answer() {
 
 #[test]
 fn the_answers_are_shared_by_the_workers() {
+    let _alone = answers_alone();
     // Two workers: each loads the application, both know the answers.
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     with_app("idempotency/app.ry", move |rt| {
@@ -379,6 +388,7 @@ fn the_answers_are_shared_by_the_workers() {
 
 #[test]
 fn on_one_route_and_for_a_time() {
+    let _alone = answers_alone();
     with_app("idempotency/route.ry", |rt| {
         let a = send(rt, "POST", "/court", &key("bref-1"), "{}");
         let b = send(rt, "POST", "/court", &key("bref-1"), "{}");
@@ -683,6 +693,7 @@ fn a_static_html_file_may_run_its_own_scripts() {
 
 #[test]
 fn answers_kept_in_the_store_of_the_application() {
+    let _alone = answers_alone();
     with_app("idempotency/partage.ry", |rt| {
         let first = send(rt, "POST", "/payer", &key("kv-1"), r#"{"montant": 10}"#);
         assert_eq!((first.status, first.header("x-caisse"), first.header("idempotent-replayed")), (201, Some("1"), None));
@@ -712,6 +723,7 @@ fn answers_kept_in_the_store_of_the_application() {
 
 #[test]
 fn an_answer_that_is_not_text_is_kept_as_it_is() {
+    let _alone = answers_alone();
     with_app("idempotency/partage.ry", |rt| {
         let image = std::fs::read(apps().join("idempotency/octets.bin")).unwrap();
         let ask = |rt: &mut Runtime| rt.respond(&request("POST", "/image", &key("kv-image"), ""));
@@ -726,6 +738,7 @@ fn an_answer_that_is_not_text_is_kept_as_it_is() {
 
 #[test]
 fn another_server_of_the_same_database_gets_the_answer() {
+    let _alone = answers_alone();
     // Two servers (two loads of the application) on one database: the
     // second knows the answer of the first, whose memory it never saw.
     let (tx, rx) = std::sync::mpsc::channel::<String>();
