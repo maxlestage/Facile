@@ -160,7 +160,7 @@ There is one function for every code: Paquets' `Redirect::to` is `redirect(url 3
 
 ## The cache of purity
 
-Rythme is **purely functional**: a function always gives the same result for the same arguments. Facile builds on it: when the response to a `GET` read nothing but its path and its query — no header, no cookie, no database, no clock, no file — it is kept and given again as it is to the next requests, in tens of nanoseconds.
+A Rythme function **changes nothing outside of it**: for the same arguments, it gives the same result as long as it reads nothing of the world. Facile builds on it: when the response to a `GET` read nothing but its path and its query — no header, no cookie, no database, no clock, no file — it is kept and given again as it is to the next requests, in tens of nanoseconds.
 
 Nothing to declare: Facile watches what the handler reads. As soon as it calls `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (a file or a web address, as in REBOL), `read_file`, `http_get`..., its response is not kept. To do without it entirely:
 

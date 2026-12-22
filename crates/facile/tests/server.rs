@@ -178,6 +178,56 @@ app("Cache") |> on_get("/pure/:n", pure) |> on_get("/agent", lit_en_tete) |> on_
     });
 }
 
+/// What Rythme 4.0 added: names that change, `while`, `return`, loops on
+/// one line. A handler changes its own names only, so its response is kept
+/// like any pure one; the application itself can be built step by step.
+#[test]
+fn handlers_use_names_that_change_and_loops() {
+    const APP: &str = r#"
+fn somme(req)
+  total = 0
+  for x in 1..int(req.params.n) do total += x
+  "somme {total}"
+end
+
+fn syracuse(req)
+  n = int(req.params.n)
+  if n < 1 then return Err({status: 422 n: "doit être positif"})
+  pas = 0
+  while n != 1 do
+    n = if n % 2 == 0 then n // 2 else 3 * n + 1
+    pas += 1
+  end
+  {pas: pas}
+end
+
+fn plus_long(req)
+  record = ""
+  for mot in split(req.params.mots "-") do
+    if len(mot) > len(record) then record = mot
+  end
+  record
+end
+
+site = app("Boucles")
+site = site |> on_get("/somme/:n" somme) |> on_get("/syracuse/:n" syracuse)
+site = site |> on_get("/long/:mots" plus_long)
+for nom in ["a" "b"] do site = site |> on_get("/page/{nom}" fn(req) = "page {nom}")
+site
+"#;
+    with_app("boucles", &[("app.ry", APP)], |rt| {
+        assert_eq!(get(rt, "/somme/4").body, "somme 10");
+        assert_eq!(get(rt, "/somme/4").body, "somme 10");
+        assert_eq!(get(rt, "/somme/100").body, "somme 5050");
+        assert_eq!(get(rt, "/syracuse/27").body, r#"{"pas":111}"#);
+        assert_eq!(get(rt, "/syracuse/0").status, 422);
+        assert_eq!(get(rt, "/long/un-deux-trois").body, "trois");
+        // Each route made in the loop keeps the name of its own turn.
+        assert_eq!(get(rt, "/page/a").body, "page a");
+        assert_eq!(get(rt, "/page/b").body, "page b");
+    });
+}
+
 #[test]
 fn read_and_write_file_start_from_the_app_and_are_never_kept() {
     // `read` and `write_file`: a relative path starts from the application's

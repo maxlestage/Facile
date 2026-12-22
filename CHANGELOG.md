@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+On Rythme 4.0: a name can get a new value (`total = total + x`, `total += x`, also `-=`,
+`*=`, `/=`), `while condition do ... end` repeats, `return value` leaves a function early,
+and a loop whose body follows `do` on the same line needs no `end`
+(`for user in users do print(user.name)`). Values still never change in place
+(`xs = push(xs 4)`), and a function cannot change a name defined outside of it (`E011`):
+a handler gives a new value back, so the cache of purity keeps working as before. The
+applications written for Rythme 3.x run unchanged, except where a block gave a value to
+a name the function around it already had: it now changes that name (see the changelog
+of Rythme 4.0). `facile check` reads the new forms, and `facile doctor` names the
+version of Rythme.
+
 On Rythme 3.0.1: an `if` may do something without an `else`, on several lines it is
 closed by `end` (`if kv.set(...) then`, its lines, `end`), and `+` joins a text and a
 number (`"price: " + 12`).

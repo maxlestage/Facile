@@ -153,8 +153,8 @@ impl Review {
                     self.expr(a);
                 }
             }
-            ExprKind::Field(x, _, _) | ExprKind::Unary(_, x) | ExprKind::Try(x) => self.expr(x),
-            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b, _) | ExprKind::Range(a, b) | ExprKind::For(a, b) => {
+            ExprKind::Field(x, _, _) | ExprKind::Unary(_, x) | ExprKind::Try(x) | ExprKind::Return(x) => self.expr(x),
+            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b, _) | ExprKind::Range(a, b) | ExprKind::For(a, b) | ExprKind::While(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }

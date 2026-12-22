@@ -180,7 +180,7 @@ app("Shop")
 - **A handler returns** a text, a view, a `page(...)`, a record or a list (sent as JSON), `None` (404), `Err(:not_found)` or `Err({status: 422 ...})`; or builds a response: `html`, `json`, `binary` (bytes), `status`, `redirect` (303, 301, 302, 307, 308), `send_file` (a download too), `stream` (a body made over time), `no_content`, `problem`, `with_header`, `with_cookie`.
 - **At the same time**: an `async fn` runs on another core, and `await_all` waits for several of them.
 
-**The cache of purity.** Rythme is purely functional: a response to a `GET` that read nothing but
+**The cache of purity.** A Rythme function changes nothing outside of it: a response to a `GET` that read nothing but
 its path and its query is kept and given again for ~70 ns of CPU, with nothing to configure. Facile
 watches what the handler reads (headers, cookies, the session, the database, the key-value store,
 the clock, files) and only keeps what is safe.

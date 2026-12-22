@@ -160,7 +160,7 @@ Chaque code a sa forme : le `Redirect::to` de Paquets est `redirect(url 302)`, `
 
 ## Le cache de la pureté
 
-Rythme est **purement fonctionnel** : une fonction donne toujours le même résultat pour les mêmes arguments. Facile s'en sert : quand une réponse à un `GET` n'a lu que son chemin et sa requête — ni en-tête, ni cookie, ni base de données, ni horloge, ni fichier — elle est gardée et redonnée telle quelle aux requêtes suivantes, en quelques dizaines de nanosecondes.
+Une fonction Rythme **ne change rien hors d'elle** : pour les mêmes arguments, elle donne le même résultat tant qu'elle ne lit rien du monde. Facile s'en sert : quand une réponse à un `GET` n'a lu que son chemin et sa requête — ni en-tête, ni cookie, ni base de données, ni horloge, ni fichier — elle est gardée et redonnée telle quelle aux requêtes suivantes, en quelques dizaines de nanosecondes.
 
 Rien à déclarer : Facile observe ce que le handler lit. Dès qu'il appelle `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (un fichier ou une adresse web, comme en REBOL), `read_file`, `http_get`..., sa réponse n'est pas gardée. Pour s'en passer complètement :
 

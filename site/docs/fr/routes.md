@@ -32,6 +32,17 @@ Un chemin peut aussi ouvrir un WebSocket : `on_ws(app "/chat/:nom" chat)`, dont 
 
 **Une route par méthode et par chemin.** Deux routes pour la même méthode et le même chemin empêchent l'application de se charger, avec les deux endroits : `facile check`, `facile dev` et `facile serve` disent `deux routes répondent à GET /utilisateurs/:nom : l'une est écrite en app.ry:6, l'autre en app.ry:8`. Les noms des paramètres ne comptent pas (`/utilisateurs/:id` est `/utilisateurs/:nom`), ni une barre oblique finale ; les routes de `resource`, de `mount`, d'`auth.accounts` et d'`admin_panel` comptent comme les autres. `on_any` à côté d'`on_get`, et `on_head` à côté d'`on_get`, sont d'autres routes : la route de la méthode demandée répond d'abord.
 
+L'application est une valeur comme une autre : depuis Rythme 4.0, un nom peut la recevoir, puis en recevoir une nouvelle ; les routes s'ajoutent donc aussi pas à pas, ou dans une boucle. La dernière ligne de `app.ry` donne l'application.
+
+```rythme
+site = app("Boutique") |> on_get("/" accueil)
+for nom in ["a-propos" "contact" "mentions"] do
+  site = site |> on_get("/{nom}" fn(req) = page_statique(nom))
+end
+if env("APERCU") == Some("1") then site = site |> on_get("/brouillons" brouillons)
+site
+```
+
 ## Paramètres de chemin
 
 ```rythme

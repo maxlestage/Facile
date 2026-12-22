@@ -32,6 +32,17 @@ A path can also open a WebSocket: `on_ws(app "/chat/:name" chat)`, whose handler
 
 **One route per method and path.** Two routes for the same method and the same path stop the application from loading, with both places: `facile check`, `facile dev` and `facile serve` say `two routes answer GET /users/:name: one is written at app.ry:6, the other at app.ry:8`. The names of the parameters do not count (`/users/:id` is `/users/:name`), nor a trailing slash; the routes of `resource`, of `mount`, of `auth.accounts` and of `admin_panel` count like the others. `on_any` beside `on_get`, and `on_head` beside `on_get`, are other routes: the route of the method asked answers first.
 
+The application is a value like any other: since Rythme 4.0 a name can receive it, then receive a new one, so routes can also be added step by step, or in a loop. The last line of `app.ry` gives the application.
+
+```rythme
+site = app("Shop") |> on_get("/" home)
+for name in ["about" "contact" "terms"] do
+  site = site |> on_get("/{name}" fn(req) = static_page(name))
+end
+if env("PREVIEW") == Some("1") then site = site |> on_get("/drafts" drafts)
+site
+```
+
 ## Path parameters
 
 ```rythme

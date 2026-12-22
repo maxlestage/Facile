@@ -183,7 +183,7 @@ app("Boutique")
 - **Un handler renvoie** un texte, une vue, une `page(...)`, un enregistrement ou une liste (envoyés en JSON), `None` (404), `Err(:not_found)` ou `Err({status: 422 ...})` ; ou construit une réponse : `html`, `json`, `binary` (des octets), `status`, `redirect` (303, 301, 302, 307, 308), `send_file` (un téléchargement aussi), `stream` (un corps fait au fil du temps), `no_content`, `problem`, `with_header`, `with_cookie`.
 - **En même temps** : une `async fn` tourne sur un autre cœur, et `await_all` en attend plusieurs.
 
-**Le cache de la pureté.** Rythme est purement fonctionnel : la réponse à un `GET` qui n'a lu que
+**Le cache de la pureté.** Une fonction Rythme ne change rien hors d'elle : la réponse à un `GET` qui n'a lu que
 son chemin et ses paramètres est gardée et redonnée en ~70 ns de CPU, sans rien configurer. Facile
 observe ce que lit le handler (en-têtes, cookies, session, base de données, stockage clé-valeur,
 horloge, fichiers) et ne garde que ce qui est sûr.

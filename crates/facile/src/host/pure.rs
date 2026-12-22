@@ -1,5 +1,6 @@
-//! Rythme is purely functional: a handler that reads nothing but its path
-//! and query gives the same response each time, and Facile keeps it.
+//! A Rythme function changes nothing outside of it (it may give new values
+//! to its own names only): a handler that reads nothing but its path and
+//! query gives the same response each time, and Facile keeps it.
 //!
 //! The few functions of the language that read the world (the clock,
 //! random numbers, files, the environment, the network) are wrapped here: each one marks

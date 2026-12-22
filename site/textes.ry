@@ -13,7 +13,7 @@ fr = {
   menu: "Menu"
   aller_au_contenu: "Aller au contenu"
   badge: "Nouveau"
-  badge_texte: "Facile 0.6 pour Rythme 3.0"
+  badge_texte: "Facile 0.6 pour Rythme 4.0"
   hero_1: "Le web,"
   hero_2: "en Rythme."
   hero_lead: "Facile est le framework full-stack du langage Rythme : <strong>un serveur aussi rapide que Vitesse</strong>, qui parle HTTPS, HTTP/2 et HTTP/3, des middlewares, un ORM qui parle à toutes vos bases, des comptes, des WebSockets et un front-end qui tourne en <strong>WebAssembly</strong>. Une seule langue, du serveur au navigateur."
@@ -24,7 +24,7 @@ fr = {
   stat_js: "ligne de JavaScript à écrire"
   code_eyebrow: "Tout en Rythme"
   code_titre: "Une application, quelques fichiers."
-  code_lead: "Le serveur, les données et les composants du navigateur s'écrivent dans le même langage, purement fonctionnel, avec des messages d'erreur qui expliquent quoi faire."
+  code_lead: "Le serveur, les données et les composants du navigateur s'écrivent dans le même langage, simple, avec des messages d'erreur qui expliquent quoi faire."
   code_points: [
     ["Routes et pages" "Une page est une fonction de la requête vers une vue. Le serveur la rend en HTML fini, avec son SEO."]
     ["Un modèle, une API" "`resource(app \"/api/taches\" taches)` donne GET, POST, PUT, PATCH et DELETE, validés par les règles des champs."]
@@ -37,7 +37,7 @@ fr = {
   feat_lead: "Facile réunit ce qu'un site de production demande, avec des réglages sûrs par défaut."
   features: [
     ["eclair" "Aussi rapide que Vitesse" "Un thread par cœur, epoll, pipelining, aucun verrou sur le chemin d'une requête : au coude-à-coude avec Vitesse sur son propre banc d'essai, loin devant actix-web et axum."]
-    ["memoire" "Le cache de la pureté" "Rythme est purement fonctionnel : une réponse qui ne dépend que de son chemin est gardée et redonnée en quelques dizaines de nanosecondes, sans rien configurer."]
+    ["memoire" "Le cache de la pureté" "Une fonction Rythme ne change rien hors d'elle : une réponse qui ne dépend que de son chemin est gardée et redonnée en quelques dizaines de nanosecondes, sans rien configurer."]
     ["cadenas" "HTTPS, HTTP/2 et HTTP/3" "Donnez un certificat : le serveur parle HTTPS lui-même, HTTP/2 et `wss://` sur le même port, et HTTP/3 sur QUIC avec `--features http3`. Sans proxy, avec les limites dont un serveur a besoin."]
     ["couches" "Middlewares" "Écrivez les vôtres en Rythme, `fn(req next)`, ou prenez ceux de `mw` en Rust : CORS, limite de débit, authentification, idempotence, compression Brotli ou gzip, limites de temps et de requêtes simultanées, journaux. Pour toute l'application, un groupe ou une seule route."]
     ["base" "Un ORM, toutes vos bases" "Modèles, requêtes composables, validation, relations et clés étrangères tenues vraies, plusieurs à plusieurs, `upsert`, ids texte ou uuid, transactions, migrations, stockage clé-valeur. En mémoire, SQLite, PostgreSQL, MySQL, Redis, MongoDB ou Nuage DB : la base est une URL."]
@@ -137,7 +137,7 @@ en = {
   menu: "Menu"
   aller_au_contenu: "Skip to content"
   badge: "New"
-  badge_texte: "Facile 0.6 for Rythme 3.0"
+  badge_texte: "Facile 0.6 for Rythme 4.0"
   hero_1: "The web,"
   hero_2: "in Rythme."
   hero_lead: "Facile is the full-stack framework of the Rythme language: <strong>a server as fast as Vitesse</strong> that speaks HTTPS, HTTP/2 and HTTP/3, middlewares, an ORM that talks to all your databases, accounts, WebSockets and a front end that runs in <strong>WebAssembly</strong>. One language, from the server to the browser."
@@ -148,7 +148,7 @@ en = {
   stat_js: "lines of JavaScript to write"
   code_eyebrow: "All in Rythme"
   code_titre: "One application, a few files."
-  code_lead: "The server, the data and the browser's components are written in the same purely functional language, with error messages that tell what to do."
+  code_lead: "The server, the data and the browser's components are written in the same simple language, with error messages that tell what to do."
   code_points: [
     ["Routes and pages" "A page is a function from the request to a view. The server renders finished HTML, with its SEO."]
     ["One model, one API" "`resource(app \"/api/taches\" taches)` gives GET, POST, PUT, PATCH and DELETE, checked by the rules of the fields."]
@@ -161,7 +161,7 @@ en = {
   feat_lead: "Facile brings together what a production site asks for, with safe defaults."
   features: [
     ["eclair" "As fast as Vitesse" "One thread per core, epoll, pipelining, no lock on the way of a request: neck and neck with Vitesse on its own benchmark, far ahead of actix-web and axum."]
-    ["memoire" "The cache of purity" "Rythme is purely functional: a response that only depends on its path is kept and given again in tens of nanoseconds, with nothing to configure."]
+    ["memoire" "The cache of purity" "A Rythme function changes nothing outside of it: a response that only depends on its path is kept and given again in tens of nanoseconds, with nothing to configure."]
     ["cadenas" "HTTPS, HTTP/2 and HTTP/3" "Give it a certificate: the server speaks HTTPS itself, HTTP/2 and `wss://` on the same port, and HTTP/3 over QUIC with `--features http3`. No proxy, and the limits a server needs."]
     ["couches" "Middlewares" "Write your own in Rythme, `fn(req next)`, or take the ones of `mw`, in Rust: CORS, rate limits, authentication, idempotency, Brotli or gzip compression, time and concurrency limits, logs. For the whole application, a group or one route."]
     ["base" "One ORM, all your databases" "Models, composable queries, validation, relations and foreign keys kept true, many to many, `upsert`, text or uuid ids, transactions, migrations, a key-value store. In memory, SQLite, PostgreSQL, MySQL, Redis, MongoDB or Nuage DB: the database is a URL."]
