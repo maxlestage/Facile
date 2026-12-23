@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-23
+
+New license: Facile is now proprietary, © 2026 Maxime Nathan Lestage, all rights reserved.
+Using the official versions stays free, and your applications stay yours; copying, modifying
+or redistributing Facile needs a written permission ([LICENSE](LICENSE)). Copies published
+before under the MIT license keep it.
+
 On Rythme 4.0: a name can get a new value (`total = total + x`, `total += x`, also `-=`,
 `*=`, `/=`), `while condition do ... end` repeats, `return value` leaves a function early,
 and a loop whose body follows `do` on the same line needs no `end`

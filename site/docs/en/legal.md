@@ -1,6 +1,6 @@
 ## Publisher
 
-This site presents Facile, free software published under the MIT license by Maxime Nathan Lestage and the contributors of the project. Its code, the site's included, is public: [github.com/maxlestage/Facile](https://github.com/maxlestage/Facile).
+This site presents Facile, designed and developed by Maxime Nathan Lestage. Its code, the site's included, can be read on [github.com/maxlestage/Facile](https://github.com/maxlestage/Facile).
 
 ## Hosting
 
@@ -8,7 +8,7 @@ The site is served by Facile itself, from the host chosen to deploy it (for inst
 
 ## Intellectual property
 
-The texts and the code of the site are under the MIT license, like Facile. The names and trademarks quoted (Rust, Heroku, GitHub...) belong to their owners.
+© 2026 Maxime Nathan Lestage. All rights reserved. Facile, the texts and the code of the site are under a [proprietary license](https://github.com/maxlestage/Facile/blob/master/LICENSE): using the official versions is free and your applications are yours, but copying, modifying or redistributing Facile needs a written permission. The names and trademarks quoted (Rust, Heroku, GitHub...) belong to their owners.
 
 ## Contact
 

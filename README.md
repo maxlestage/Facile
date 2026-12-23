@@ -563,4 +563,9 @@ node tests/browser/new.cjs http://localhost:3316             # the application o
 
 ## License
 
-MIT.
+Facile is proprietary: © 2026 Maxime Nathan Lestage, all rights reserved. Using
+the official versions is free, and the applications you write are yours. Copying,
+modifying or redistributing Facile needs a written permission: see the
+[license](LICENSE).
+
+Designed and developed by Maxime Nathan Lestage.

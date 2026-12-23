@@ -85,7 +85,7 @@ jobs:
       # The server of Facile uses what Linux and macOS give (signals, SO_REUSEPORT):
       # on Windows, it runs in WSL.
       - name: Package
-        run: tar -czf ${{ matrix.archive }} -C target/${{ matrix.target }}/release facile
+        run: tar -czf ${{ matrix.archive }} -C target/${{ matrix.target }}/release facile -C "$PWD" LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}
@@ -118,8 +118,8 @@ jobs:
           done
       - name: Package
         run: |
-          tar -czf facile-macos-arm64.tar.gz -C target/aarch64-apple-darwin/release facile
-          tar -czf facile-macos-x86_64.tar.gz -C target/x86_64-apple-darwin/release facile
+          tar -czf facile-macos-arm64.tar.gz -C target/aarch64-apple-darwin/release facile -C "$PWD" LICENSE
+          tar -czf facile-macos-x86_64.tar.gz -C target/x86_64-apple-darwin/release facile -C "$PWD" LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: facile-macos-arm64.tar.gz

@@ -3,7 +3,7 @@ name = "facile-client"
 description = "The browser side of Facile: the Rythme interpreter and the components' runtime, compiled to WebAssembly."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 publish = false
 

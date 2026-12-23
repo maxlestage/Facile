@@ -8,9 +8,9 @@ exclude = ["crates/facile-scene"]
 # The website is a Facile application, not a crate: `facile serve site`.
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/maxlestage/Facile"
 homepage = "https://maxlestage.github.io/Facile/"
 authors = ["Maxime Nathan Lestage"]

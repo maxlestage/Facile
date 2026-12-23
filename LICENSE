@@ -1,21 +1,107 @@
-MIT License
+Licence propriétaire de Facile
 
-Copyright (c) 2026 Maxime Nathan Lestage and the contributors of Facile
+Copyright © 2026 Maxime Nathan Lestage. Tous droits réservés.
+Facile est conçu et développé par Maxime Nathan Lestage.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+(An English version follows. En cas de différence, le texte français fait foi.)
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Propriété
+   Facile (son code, ses programmes, sa documentation, son site et ses outils,
+   ci-après « le Logiciel ») appartient à Maxime Nathan Lestage. Tout droit
+   qui n'est pas donné ci-dessous est réservé.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Ce que vous pouvez faire, gratuitement
+   a. Lire le code du Logiciel là où son auteur le publie.
+   b. Télécharger, installer et utiliser les versions officielles du
+      Logiciel, y compris à l'école et au travail.
+   c. Créer, mettre en ligne et vendre vos propres applications avec Facile, et
+      livrer avec elles les parties du Logiciel dont elles ont besoin pour tourner.
+   d. Reprendre dans vos programmes les exemples de la documentation, et le
+      code que les commandes du Logiciel écrivent pour vous.
+
+3. Vos programmes sont à vous
+   Les applications que vous écrivez avec Facile vous appartiennent. Vous
+   choisissez leur licence. Celle-ci ne s'y applique pas.
+
+4. Ce qui demande l'accord écrit de l'auteur
+   a. Copier, publier, redistribuer, vendre, louer ou sous-licencier le
+      Logiciel ou une partie de son code, en dehors de l'article 2.
+   b. Le modifier, le traduire ou en tirer un autre logiciel.
+   c. Retirer ou changer les mentions de propriété et cette licence.
+   d. Utiliser le nom Facile ou celui de l'auteur pour faire croire
+      qu'un autre produit vient de l'auteur ou a son accord.
+   Les droits que la loi vous donne malgré toute clause contraire, et ceux
+   que les conditions de GitHub donnent à ses utilisateurs, restent entiers.
+
+5. Composants d'autres auteurs
+   Le Logiciel contient des bibliothèques d'autres auteurs. Elles restent sous
+   leurs propres licences, que ce texte ne change pas.
+
+6. Versions précédentes
+   Les copies publiées auparavant sous licence MIT restent sous cette licence.
+   Celle-ci vaut pour toute version qui la contient.
+
+7. Absence de garantie
+   Le Logiciel est fourni « en l'état », sans garantie d'aucune sorte. Dans
+   les limites permises par la loi, son auteur n'est pas responsable des
+   dommages liés à son utilisation.
+
+8. Fin de l'autorisation
+   Ne pas respecter cette licence met fin aux droits de l'article 2.
+
+Pour demander un accord : https://github.com/maxlestage/Facile/issues
+
+------------------------------------------------------------------------------
+
+Facile Proprietary License
+
+Copyright © 2026 Maxime Nathan Lestage. All rights reserved.
+Facile is designed and developed by Maxime Nathan Lestage.
+
+(If the two versions differ, the French text above prevails.)
+
+1. Ownership
+   Facile (its code, programs, documentation, website and tools, "the
+   Software") belongs to Maxime Nathan Lestage. Every right that is not given
+   below is reserved.
+
+2. What you may do, free of charge
+   a. Read the code of the Software where its author publishes it.
+   b. Download, install and use the official versions of the Software,
+      at school and at work included.
+   c. Create, put online and sell your own applications made with Facile, and
+      ship with them the parts of the Software that they need to run.
+   d. Reuse in your programs the examples of the documentation, and the code
+      that the commands of the Software write for you.
+
+3. Your programs are yours
+   The applications that you write with Facile belong to you. You choose their
+   license. This one does not apply to them.
+
+4. What needs the written permission of the author
+   a. Copying, publishing, redistributing, selling, renting or sublicensing
+      the Software or a part of its code, outside of section 2.
+   b. Modifying it, translating it or deriving other software from it.
+   c. Removing or changing the notices of ownership and this license.
+   d. Using the name Facile or the name of the author to suggest that
+      another product comes from the author or has their approval.
+   The rights that the law gives you whatever a contract says, and those that
+   the terms of GitHub give to its users, are not affected.
+
+5. Components of other authors
+   The Software contains libraries by other authors. They stay under their own
+   licenses, which this text does not change.
+
+6. Earlier versions
+   Copies published before under the MIT license stay under that license.
+   This one applies to every version that contains it.
+
+7. No warranty
+   The Software is provided "as is", without warranty of any kind. To the
+   extent permitted by law, its author is not liable for damages related to
+   its use.
+
+8. End of the permission
+   Failing to respect this license ends the rights of section 2.
+
+To ask for a permission: https://github.com/maxlestage/Facile/issues

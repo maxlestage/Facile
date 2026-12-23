@@ -98,7 +98,11 @@ fn pied(lang actuel) = do
       ])
       p({class: "footer-giant" "aria-hidden": "true"} ["Facile"])
       div({class: "footer-bottom"} [
-        span(["© 2026 Facile · " t.droits " · " t.fait_avec])
+        div({class: "footer-legal"} [
+          span(["© 2026 Maxime Nathan Lestage. " t.droits])
+          span({class: "footer-auteur"} t.auteur)
+          span([a({href: depot + "/blob/master/LICENSE"} t.licence) " · " t.fait_avec])
+        ])
         span({class: "status"} t.statut)
         nav({"aria-label": t.mentions} [
           a({href: l("/legal")} t.mentions)

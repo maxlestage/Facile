@@ -109,6 +109,8 @@ fr = {
   newsletter_deja: "Cette adresse est déjà inscrite. Merci !"
   statut: "Tous les systèmes fonctionnent"
   droits: "Tous droits réservés."
+  auteur: "Conçu et développé par Maxime Nathan Lestage"
+  licence: "Licence"
   fait_avec: "Fait avec Rythme et Facile"
   mentions: "Mentions légales"
   confidentialite: "Confidentialité"
@@ -233,6 +235,8 @@ en = {
   newsletter_deja: "This address is already subscribed. Thank you!"
   statut: "All systems operational"
   droits: "All rights reserved."
+  auteur: "Designed and developed by Maxime Nathan Lestage"
+  licence: "License"
   fait_avec: "Made with Rythme and Facile"
   mentions: "Legal notice"
   confidentialite: "Privacy"
@@ -252,7 +256,7 @@ en = {
 fn textes(lang) = if lang == "en" then en else fr
 
 ## The address of the site, for the sitemap.
-site_url = unwrap_or(env("SITE_URL") "https://facile.rythme.dev")
+site_url = unwrap_or(env("SITE_URL") "https://maxlestage.github.io/Facile")
 
 ## A path of the site in a language: `lien("en" "/docs/start")` is `/en/docs/start`.
 fn lien(lang chemin) = match [lang chemin]

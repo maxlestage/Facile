@@ -356,6 +356,9 @@ section { position: relative; }
 .socials a:hover { color: var(--fg); border-color: var(--violet-2); transform: translateY(-3px) rotateX(20deg); }
 .socials svg { width: 1.1rem; height: 1.1rem; }
 .footer-bottom { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: center; justify-content: space-between; padding: 1.4rem 0 2.2rem; border-top: 1px solid var(--line); color: var(--dim); font-size: 0.86rem; }
+.footer-legal { display: grid; gap: 0.7rem; }
+.footer-auteur { display: flex; align-items: center; gap: 0.9rem; color: var(--fg); font-size: 0.95rem; font-weight: 600; }
+.footer-auteur::before { content: ""; flex: none; width: 2rem; height: 3px; background: #c4623a; }
 .footer-bottom nav { display: flex; flex-wrap: wrap; gap: 1.2rem; }
 .footer-bottom a { color: var(--dim); }
 .footer-bottom a:hover { color: var(--fg); }
