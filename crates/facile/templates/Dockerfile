@@ -1,7 +1,6 @@
 # A small image with Facile and the application, run by a user that is not
 # root. Rythme is installed by its installer, then Facile by Rythme: ready-to-
-# use programs, no Rust. (HTTP/3 or MongoDB need Facile built from its source,
-# in a `rust:1-bookworm` stage: see the deployment guide.)
+# use programs, no Rust.
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app app

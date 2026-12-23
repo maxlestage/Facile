@@ -343,6 +343,9 @@ fn what_is_asked_wrongly_says_what_to_write() {
         ("pwa-list", "pwa({icons: \"/icon.png\"})", "`icons` must be a list"),
         ("pwa-icon", "pwa({icons: [\"/icon.png\"]})", "an icon is a record with its address"),
         ("pwa-value", "pwa(\"Tasks\")", "the options are a record"),
+        ("pwa-shortcut", "pwa({shortcuts: [{name: \"New\"}]})", "a shortcut is a record with its name and its page"),
+        ("pwa-shortcut-icon", "pwa({shortcuts: [{name: \"New\" url: \"/new\" icons: [3]}]})", "an icon is a record with its address"),
+        ("pwa-screenshot", "pwa({screenshots: [{src: \"/a.png\"}]})", "a screenshot is a record with its address and its size"),
         ("not-an-app", "settings({})\n{name: \"x\"} |> health()", "the first argument must be an application"),
     ] {
         let said = load_error(name, &[("app.ry", &app(rest))]);
@@ -459,6 +462,9 @@ app("Langues")
       {src: "https://cdn.example/icon.png" sizes: "64x64"}
     ]
     offline: "/offline"
+    dir: "ltr"
+    shortcuts: [{name: "Guide" url: "/:lang/guide" description: "The guide" icons: [{src: "/icon-192.png" sizes: "192x192"}]}]
+    screenshots: [{src: "/phone.png" sizes: "780x1688" form_factor: :narrow label: "Home"} {src: "/wide.webp" sizes: "1280x800"}]
   })
 "##;
     with_app("pwa-langs", &[("app.ry", APP)], |rt| {
@@ -476,6 +482,22 @@ app("Langues")
                 {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
                 {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"},
                 {"src": "https://cdn.example/icon.png", "sizes": "64x64", "type": "image/png", "purpose": "any"},
+            ])
+        );
+        assert_eq!(m["dir"], "ltr");
+        // A shortcut follows the language too.
+        assert_eq!(
+            m["shortcuts"],
+            serde_json::json!([{
+                "name": "Guide", "url": "/fr/guide", "description": "The guide",
+                "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}],
+            }])
+        );
+        assert_eq!(
+            m["screenshots"],
+            serde_json::json!([
+                {"src": "/phone.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "Home"},
+                {"src": "/wide.webp", "sizes": "1280x800", "type": "image/webp"},
             ])
         );
         let a = get(rt, "/fr/");

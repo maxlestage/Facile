@@ -1,19 +1,18 @@
 ## What this site does not do
 
-No advertising, no tracker, no third-party analytics, no tracking cookie. Fonts, scripts and styles all come from this site: your browser contacts no other domain to show it.
+No advertising, no tracker, no analytics, no cookie, no form. Fonts, scripts and styles all come from this site: your browser contacts no other domain to show it.
 
-## The newsletter
+## What stays on your device
 
-If you subscribe, your email address and the language you chose are kept in the site's database, to send you a letter at each release of Facile, and for nothing else. They are neither sold nor shared. To have them deleted, answer any letter or open a request on the repository.
+- **The pages you have read.** To work without a connection, the site keeps on your device a copy of the pages you open and of the files that show them.
+- **The demonstrations.** A component may keep a value, such as a draft, in your browser's storage.
 
-## The server's logs
+None of it is sent. To erase everything, delete the data of this site in your browser's settings.
 
-Like any web server, this one may write in its technical logs the address, the path and the time of requests, for security (rate limits, firewall). These logs serve only that purpose.
+## The host
 
-## The browser's storage
-
-The demonstration components may keep values in your browser's `localStorage` (a draft, say). They stay on your device.
+The site is hosted by GitHub Pages. Like any host, GitHub receives the IP address of the visitors and may keep it in its logs, for security: see [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Your rights
 
-You can ask to access, correct or delete the data about you, as the GDPR provides.
+The author of this site receives no data about you. For any question, open an issue on [the project's repository](https://github.com/maxlestage/Facile/issues).

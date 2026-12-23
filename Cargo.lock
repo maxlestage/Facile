@@ -794,7 +794,7 @@ checksum = "0b5343afd4a8365a643ac588dab4cf234a190c7f6c88c9f6dd6ffe00837661b7"
 
 [[package]]
 name = "facile"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "facile-client"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "facile-core",
  "rythme",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "facile-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "itoa",
  "rustc-hash",
@@ -2694,8 +2694,8 @@ dependencies = [
 
 [[package]]
 name = "rythme"
-version = "4.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#5fe911c0f349a5b471a0d795f5b71ebb12161539"
+version = "4.0.1"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#5a9128913fcc599164492db3c2e952947b726e6e"
 dependencies = [
  "minifb",
  "rustyline",
@@ -2704,8 +2704,8 @@ dependencies = [
 
 [[package]]
 name = "rythme-macros"
-version = "4.0.0"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#5fe911c0f349a5b471a0d795f5b71ebb12161539"
+version = "4.0.1"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#5a9128913fcc599164492db3c2e952947b726e6e"
 
 [[package]]
 name = "same-file"

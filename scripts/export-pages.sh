@@ -1,7 +1,8 @@
 #!/bin/sh
 # Exports the site of Facile (site/) to static files, for GitHub Pages while no
 # server runs it: every page, the assets, the islands (facile.js, facile.wasm, the
-# components in Rythme and the 3D module), robots.txt, sitemap.xml and the manifest.
+# components in Rythme and the 3D module), robots.txt, sitemap.xml, the manifests,
+# the service worker and the page it shows without a network.
 #
 #   scripts/export-pages.sh [OUT]        (by default dist/)
 #
@@ -34,7 +35,7 @@ host="http://localhost:$PORT"
 wget -q --mirror --adjust-extension --page-requisites --no-host-directories -e robots=off \
   "$host/" "$host/en/" || true
 # What the pages ask for from their scripts.
-extra="/_facile/facile.wasm /_facile/facile.css /_facile/icon.svg /robots.txt /sitemap.xml /manifest.webmanifest"
+extra="/_facile/facile.wasm /_facile/facile.css /_facile/icon.svg /robots.txt /sitemap.xml /manifest.webmanifest /en/manifest.webmanifest /sw.js /_facile/facile.js"
 for f in "$ROOT"/site/client/*.ry; do
   extra="$extra /_facile/client/$(basename "$f")"
 done
@@ -44,11 +45,15 @@ extra="$extra /_facile/scene.js $(curl -fs "$host/_facile/scene.js" | sed -n 's/
 for f in $(cd "$ROOT/site/public" && find . -type f | sed 's|^\./||'); do
   extra="$extra /static/$f"
 done
+# The files the service worker saves at installation: one missing, and the
+# browser installs nothing.
+extra="$extra $(curl -fs "$host/sw.js" | sed -n 's/^const PRECACHE = \[\(.*\)\];$/\1/p' | tr -d '"' | tr ',' '\n' | grep '^/_facile/')"
 for path in $extra; do
   mkdir -p ".$(dirname "$path")"
   curl -fs -o ".$path" "$host$path" || rm -f ".$path"
 done
-# A page that is not there.
+# The page shown without a network, and a page that is not there.
+curl -fs -o offline.html "$host/offline"
 curl -s -o 404.html "$host/404" || true
 # /docs and /en/docs send to the first page of the documentation.
 for lang in "" /en; do
@@ -62,7 +67,7 @@ done
 find . -type f \( -name '*.html' -o -name '*.js' -o -name '*.css' -o -name '*.webmanifest' \) -print0 |
   xargs -0 perl -pi -e '
     s{\b(href|src|data-src|action|poster)="/(?!/)}{$1="'"$BASE"'/}g;
-    s{(["'\''`])/(_facile|static|docs|en|benchmark|legal|privacy|manifest\.webmanifest)(?=[/"'\''`?#])}{$1'"$BASE"'/$2}g;
+    s{(["'\''`])/(_facile|static|docs|en|benchmark|legal|privacy|offline|sw\.js|manifest\.webmanifest)(?=[/"'\''`?#])}{$1'"$BASE"'/$2}g;
     s{(["'\''`])/(["'\''`])}{$1'"$BASE"'/$2}g;
     s{url\((["'\'']?)/(?!/)}{url($1'"$BASE"'/}g;
   '

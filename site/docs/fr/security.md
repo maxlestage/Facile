@@ -168,7 +168,7 @@ Les options règlent aussi un préréglage : `mw.shield({preset: :strict without
 
 ## HTTPS
 
-Derrière le routeur de Heroku, un proxy ou un CDN, HTTPS est leur affaire : en production les cookies sont `Secure`, le bouclier envoie HSTS (`Strict-Transport-Security`, un an), et `mw.https()` (qui fait partie du bouclier strict) redirige les requêtes dont le proxy dit qu'elles sont arrivées en HTTP en clair (`X-Forwarded-Proto: http`).
+Derrière un proxy ou un CDN, HTTPS est leur affaire : en production les cookies sont `Secure`, le bouclier envoie HSTS (`Strict-Transport-Security`, un an), et `mw.https()` (qui fait partie du bouclier strict) redirige les requêtes dont le proxy dit qu'elles sont arrivées en HTTP en clair (`X-Forwarded-Proto: http`). Rien n'est détecté : la redirection vient de `mw.https()`, que vous ajoutez, les cookies `Secure` du mode production (`facile serve`), et l'adresse du visiteur de `client_ip` ([plus bas](#l-adresse-du-client-derriere-un-proxy)). Un proxy qui n'envoie pas `X-Forwarded-Proto` doit rediriger lui-même vers HTTPS.
 
 Sans proxy, le serveur parle HTTPS lui-même, avec TLS 1.2 et 1.3 et HTTP/2 : `settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem" redirect: 80}})`, ou `TLS_CERT` et `TLS_KEY` (voir [Déployer](/docs/deploy#https-sans-proxy)). Alors :
 
@@ -182,18 +182,18 @@ Sans proxy, le serveur parle HTTPS lui-même, avec TLS 1.2 et 1.3 et HTTP/2 : `s
 La limite de débit compte les requêtes **par adresse**, et `req.ip()` la donne à vos handlers. Par défaut, c'est l'adresse de la connexion : rien de ce qu'un client écrit ne peut la changer. Derrière un proxy, toutes les connexions viennent du proxy, et l'adresse du visiteur est dans un en-tête que le proxy pose : dites lequel.
 
 ```rythme
-app("Boutique") |> settings({client_ip: :heroku})
+app("Boutique") |> settings({client_ip: :forwarded})
 ```
 
 | `client_ip` | L'adresse est lue dans |
 |---|---|
 | `:direct` | la connexion (par défaut) |
-| `:forwarded`, `:heroku` | la dernière adresse de `X-Forwarded-For`, celle que le proxy le plus proche a ajoutée : Heroku, Render, un répartiteur AWS, un Nginx |
+| `:forwarded` | la dernière adresse de `X-Forwarded-For`, celle que le proxy le plus proche a ajoutée : le proxy de votre hébergeur, un répartiteur de charge, un Nginx |
 | `:cloudflare` | `CF-Connecting-IP` |
 | `:fly` | `Fly-Client-IP` |
 | `"x-real-ip"` | l'en-tête de ce nom, qui porte une adresse |
 
-Sur **Heroku**, il n'y a rien à écrire : Facile voit qu'il y tourne (la variable `DYNO`) et lit l'adresse que le routeur ajoute. Ailleurs derrière un proxy, réglez `client_ip` : sinon tous les visiteurs partagent l'adresse du proxy, et la limite de débit les compte tous ensemble. Quand l'en-tête manque ou ne porte pas d'adresse, c'est l'adresse de la connexion qui sert.
+Derrière un proxy, réglez toujours `client_ip` : Facile ne le devine pas. Sinon tous les visiteurs partagent l'adresse du proxy, et la limite de débit les compte tous ensemble. Quand l'en-tête manque ou ne porte pas d'adresse, c'est l'adresse de la connexion qui sert.
 
 > Ne nommez un proxy que si l'application n'est joignable **que** par lui. Sinon n'importe qui peut envoyer l'en-tête et choisir son adresse. C'est pourquoi `X-Forwarded-For` n'est pas cru par défaut, et pourquoi ses premières adresses, que le client a pu écrire, ne sont jamais lues.
 

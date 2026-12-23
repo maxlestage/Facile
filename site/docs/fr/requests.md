@@ -35,7 +35,7 @@ end
 
 `req.session()` est la session du visiteur, un enregistrement gardé dans un cookie signé (ou sur le serveur, avec `settings(app {session: {store: :kv}})`), et `req.user()` l'utilisateur connecté, quand l'application a des comptes : voir [Authentification](/docs/authentication).
 
-`req.ip()` est l'adresse de la connexion. Derrière un proxy, c'est celle du proxy : nommez le proxy avec `settings(app {client_ip: :heroku})` (ou `:forwarded`, `:cloudflare`, `:fly`) et `req.ip()` est celle du visiteur, lue dans l'en-tête que ce proxy pose. Sur Heroku, c'est fait pour vous. Voir [Sécurité](/docs/security).
+`req.ip()` est l'adresse de la connexion. Derrière un proxy, c'est celle du proxy : nommez le proxy avec `settings(app {client_ip: :forwarded})` (ou `:cloudflare`, `:fly`) et `req.ip()` est celle du visiteur, lue dans l'en-tête que ce proxy pose. Voir [Sécurité](/docs/security).
 
 Comme tout `valeur.nom()` de Rythme, ce sont aussi des fonctions de leur nom : `req.ip()` est `ip(req)`, `req.cookie("theme")` est `cookie(req "theme")`. `facile check` les connaît toutes, dans un texte aussi (`"Bonjour {req.ip()}"`) ; un nom qu'il ne connaît pas après le point est un avertissement (`W005`), avec le nom le plus proche qu'il connaît.
 

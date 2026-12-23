@@ -1,5 +1,8 @@
 # The texts of the site, in French and in English.
 
+## The version of Facile the site shows; a test keeps it equal to the crate's.
+version = "0.8"
+
 fr = {
   lang: "fr"
   titre: "Facile — le framework web de Rythme"
@@ -13,7 +16,7 @@ fr = {
   menu: "Menu"
   aller_au_contenu: "Aller au contenu"
   badge: "Nouveau"
-  badge_texte: "Facile 0.6 pour Rythme 4.0"
+  badge_texte: "Facile {version} pour Rythme 4.0"
   hero_1: "Le web,"
   hero_2: "en Rythme."
   hero_lead: "Facile est le framework full-stack du langage Rythme : <strong>un serveur aussi rapide que Vitesse</strong>, qui parle HTTPS, HTTP/2 et HTTP/3, des middlewares, un ORM qui parle à toutes vos bases, des comptes, des WebSockets et un front-end qui tourne en <strong>WebAssembly</strong>. Une seule langue, du serveur au navigateur."
@@ -51,7 +54,7 @@ fr = {
     ["pouls" "Prêt pour l'exploitation" "`health()`, `metrics()` pour Prometheus et `api_docs()` : un bilan de santé, des métriques et une documentation OpenAPI faite à partir de vos routes, chacun en une ligne."]
     ["coche" "Des tests écrits en Rythme" "`facile test` lance vos tests contre l'application, en mémoire, sans ouvrir de port : `client.get`, `client.post`, `client.login`. Chaque test part d'une base vide."]
     ["terminal" "Une commande pour chaque chose" "`facile new` écrit une page et ses tests, rien de plus. Puis `facile add page`, `add api`, `add island`, `add auth`... ajoutent le reste, avec `routes`, `db:migrate` et `doctor`, qui vérifie ce dont le projet a besoin."]
-    ["fusee" "Déploiement en un clic" "`facile deploy heroku` écrit un Dockerfile, `heroku.yml` et `app.json` ; `facile deploy github`, une CI qui fusionne les branches vertes puis déploie sur Heroku, même depuis un téléphone."]
+    ["fusee" "Déploiement prêt à l'emploi" "`facile deploy docker` écrit l'image qui fait tourner l'application chez n'importe quel hôte Docker ; `facile deploy github` ajoute une CI qui teste chaque push et fusionne les branches vertes."]
   ]
   pile_eyebrow: "La pile"
   pile_titre: "Six faces, un seul framework."
@@ -101,22 +104,36 @@ fr = {
   footer_docs: "Documentation"
   footer_eco: "Écosystème"
   footer_ressources: "Ressources"
-  newsletter_label: "Votre adresse e-mail"
-  newsletter_bouton: "S'abonner"
-  newsletter_note: "Une lettre par version, rien d'autre. Désabonnement en un clic."
-  newsletter_merci: "Merci ! Vous recevrez la prochaine lettre de Facile."
-  newsletter_erreur: "Cette adresse ne semble pas valide."
-  newsletter_deja: "Cette adresse est déjà inscrite. Merci !"
-  statut: "Tous les systèmes fonctionnent"
+  suivre: "Suivre Facile et choisir la langue"
+  flux_nouveautes: "Flux des nouveautés"
+  pied_ilots: "Îlots"
+  pied_reference: "Référence"
+  pied_deployer: "Déployer"
+  nouveautes: "Nouveautés"
+  signaler: "Signaler un problème"
+  meme_auteur: "Du même auteur"
+  informations: "Informations légales"
+  installer: "Installer l'application"
+  installer_texte: "La documentation sur l'écran d'accueil. Les pages déjà lues s'ouvrent aussi sans connexion."
+  installer_bouton: "Installer"
+  installer_comment: "Comment l'installer"
+  installer_etapes: [
+    ["iPhone et iPad" "dans Safari, touchez Partager, puis « Sur l'écran d'accueil »."]
+    ["Android" "dans Chrome, ouvrez le menu ⋮, puis « Installer l'application »."]
+    ["Ordinateur" "dans Chrome ou Edge, cliquez l'icône d'installation de la barre d'adresse."]
+  ]
+  capture_telephone: "Facile sur un téléphone"
+  capture_ordinateur: "Facile sur un ordinateur"
+  hors_ligne_titre: "Pas de connexion."
+  hors_ligne_texte: "Cette page n'a pas encore été lue sur cet appareil. Celles que vous avez déjà ouvertes restent disponibles."
   droits: "Tous droits réservés."
   auteur: "Conçu et développé par Maxime Nathan Lestage"
   licence: "Licence"
-  independant: "Facile est un projet indépendant, sans lien avec Heroku ni GitHub. Les noms et marques cités appartiennent à leurs propriétaires."
-  fait_avec: "Fait avec Rythme et Facile"
+  independant: "Facile est un projet indépendant, sans lien avec GitHub. Les noms et marques cités appartiennent à leurs propriétaires."
   mentions: "Mentions légales"
   confidentialite: "Confidentialité"
   plan: "Plan du site"
-  haut: "Haut de page"
+  haut: "Retour en haut de la page"
   docs_titre: "Documentation"
   sur_page: "Sur cette page"
   precedent: "Précédent"
@@ -140,7 +157,7 @@ en = {
   menu: "Menu"
   aller_au_contenu: "Skip to content"
   badge: "New"
-  badge_texte: "Facile 0.6 for Rythme 4.0"
+  badge_texte: "Facile {version} for Rythme 4.0"
   hero_1: "The web,"
   hero_2: "in Rythme."
   hero_lead: "Facile is the full-stack framework of the Rythme language: <strong>a server as fast as Vitesse</strong> that speaks HTTPS, HTTP/2 and HTTP/3, middlewares, an ORM that talks to all your databases, accounts, WebSockets and a front end that runs in <strong>WebAssembly</strong>. One language, from the server to the browser."
@@ -178,7 +195,7 @@ en = {
     ["pouls" "Ready for operations" "`health()`, `metrics()` for Prometheus and `api_docs()`: a health check, metrics and an OpenAPI documentation built from your routes, one line each."]
     ["coche" "Tests written in Rythme" "`facile test` runs your tests against the application, in memory, without a port: `client.get`, `client.post`, `client.login`. Each test starts on an empty database."]
     ["terminal" "One command for each thing" "`facile new` writes a page and its tests, nothing more. Then `facile add page`, `add api`, `add island`, `add auth`... add the rest, with `routes`, `db:migrate` and `doctor`, which checks what the project needs."]
-    ["fusee" "One-click deploys" "`facile deploy heroku` writes a Dockerfile, `heroku.yml` and `app.json`; `facile deploy github`, a CI that merges the green branches and deploys them to Heroku, even from a phone."]
+    ["fusee" "Ready to deploy" "`facile deploy docker` writes the image that runs the application on any Docker host; `facile deploy github` adds a CI that tests each push and merges the green branches."]
   ]
   pile_eyebrow: "The stack"
   pile_titre: "Six faces, one framework."
@@ -228,18 +245,32 @@ en = {
   footer_docs: "Documentation"
   footer_eco: "Ecosystem"
   footer_ressources: "Resources"
-  newsletter_label: "Your email address"
-  newsletter_bouton: "Subscribe"
-  newsletter_note: "One letter per release, nothing else. Unsubscribe in one click."
-  newsletter_merci: "Thank you! You will get the next letter of Facile."
-  newsletter_erreur: "This address does not look valid."
-  newsletter_deja: "This address is already subscribed. Thank you!"
-  statut: "All systems operational"
+  suivre: "Follow Facile and choose the language"
+  flux_nouveautes: "Feed of what is new"
+  pied_ilots: "Islands"
+  pied_reference: "Reference"
+  pied_deployer: "Deploying"
+  nouveautes: "What's new"
+  signaler: "Report an issue"
+  meme_auteur: "By the same author"
+  informations: "Legal"
+  installer: "Install the app"
+  installer_texte: "The documentation on your home screen. The pages you have read open without a connection too."
+  installer_bouton: "Install"
+  installer_comment: "How to install it"
+  installer_etapes: [
+    ["iPhone and iPad" "in Safari, tap Share, then “Add to Home Screen”."]
+    ["Android" "in Chrome, open the ⋮ menu, then “Install app”."]
+    ["Computer" "in Chrome or Edge, click the install icon in the address bar."]
+  ]
+  capture_telephone: "Facile on a phone"
+  capture_ordinateur: "Facile on a computer"
+  hors_ligne_titre: "No connection."
+  hors_ligne_texte: "This page has not been read on this device yet. The ones you have opened stay available."
   droits: "All rights reserved."
   auteur: "Designed and developed by Maxime Nathan Lestage"
   licence: "License"
-  independant: "Facile is an independent project, not affiliated with Heroku or GitHub. The names and trademarks quoted belong to their owners."
-  fait_avec: "Made with Rythme and Facile"
+  independant: "Facile is an independent project, not affiliated with GitHub. The names and trademarks quoted belong to their owners."
   mentions: "Legal notice"
   confidentialite: "Privacy"
   plan: "Sitemap"

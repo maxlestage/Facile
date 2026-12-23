@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-23
+
+Facile no longer favours any host: `facile deploy` writes what Docker and GitHub Actions
+need, and the application says itself what is in front of it.
+
+### Removed
+
+- **`facile deploy` knows two targets, `docker` and `github`.** The one that wrote the files
+  of a single host is gone, and `facile new --full` no longer writes them (11 files instead
+  of 14). `facile deploy github` writes the Docker files and `.github/workflows/ci.yml`,
+  which checks and tests each push and merges the green branches into the default branch: it
+  asks for no secret and deploys nothing. The files an application already has are not
+  touched.
+- **Nothing is detected from the host's environment any more.** A variable set by one host
+  used to change, by itself, where the client's address is read and whether the certificates
+  of PostgreSQL and Redis are checked. The value of `client_ip` that named that host is
+  refused, with the list of those that exist.
+
+### How to migrate
+
+- **Behind a proxy, set `client_ip`**: `settings(app {client_ip: :forwarded})` reads the last
+  address of `X-Forwarded-For`, exactly as before. Without it, every visitor has the proxy's
+  address and shares one rate limit.
+- **A database whose certificate is its own** (self-signed): add `?sslmode=require` to the
+  address of PostgreSQL, and `#insecure` or `?insecure=true` to a `rediss://` address. The
+  connection is encrypted, the certificate is not checked.
+- **HTTPS behind a proxy does not change**: in production cookies are `Secure`, and
+  `mw.https()` redirects the requests that come with `X-Forwarded-Proto: http`.
+- **An older `.github/workflows/ci.yml`** ends by starting a deployment workflow. To get the
+  one that only tests and merges, delete it and run `facile deploy github`.
+
+### Added
+
+- **`pwa()` takes `shortcuts`, `screenshots` and `dir`**: the pages a long press on the icon
+  opens, the pictures a phone and a computer show before installing, the direction of the
+  text. A missing name, address or size is said when the application loads.
+- The service worker asks the server for the files it saves at installation, not the copy the
+  browser may have kept from the version before.
+
+### Website
+
+- The site of Facile installs as an application, in French and in English, and the pages
+  already read open without a network. Its footer is complete on every page: the links of
+  the site, how to install it, the author's other projects, the legal pages.
+- The newsletter's form is gone: a static site has nothing to receive it.
+
+### Changed
+
+- The name of the image `facile deploy docker` prints is in lowercase, as Docker asks
+  (`facile new Shop` printed a `docker build` that Docker refuses).
+- `facile deploy docker` prints a `docker run` line with a volume when the application keeps
+  data, and reminds of `APP_KEY`. The guide *Deploying* explains Docker on any host, a server
+  with the `facile` program and systemd, a proxy in front, and GitHub Actions for the tests.
+
 ## 0.7.0 — 2026-12-23
 
 New license: Facile is now proprietary, © 2026 Maxime Nathan Lestage, all rights reserved.
@@ -82,8 +136,9 @@ an application made before works as it did.
   are in French; without `--lang`, in English, whatever the locale.
 - **`facile new NAME --full` writes the application `facile new` used to
   write** (14 files): a page, a model and its REST API, an island,
-  `public/style.css`, a health check, tests, the `Dockerfile`, `heroku.yml`,
-  `app.json`, `.env.example`, `.dockerignore` and the two GitHub workflows.
+  `public/style.css`, a health check, tests, the `Dockerfile` and the other
+  files of a deployment, `.env.example`, `.dockerignore` and the GitHub
+  workflows.
   `--minimal` is now the default, and still accepted.
 - **`facile help` shows six commands**, one line each (`new`, `dev`, `test`,
   `check`, `add`, `deploy`); `facile help all` gives the whole list it gave
@@ -100,15 +155,13 @@ an application made before works as it did.
   page about`, `facile add api Post title:string`, `facile add auth`...
 - **`facile make:island NAME`** (`facile add island counter`): a component in
   `client/counter.ry`, shown on a page of its own at `/counter`, with a test.
-- **`facile deploy docker|heroku|github`** (or `facile make:deploy ...`):
-  writes the files of a deployment that are not there yet, and prints what
-  to run next. `docker`: `Dockerfile`, `.dockerignore`, `.env.example`;
-  `heroku`: the same with `heroku.yml` and `app.json` (with the Postgres
-  add-on only when the application has models or accounts); `github`: the
-  same with the CI that tests, merges and deploys. A file that exists is
-  kept.
+- **`facile deploy docker`, `facile deploy github`** (or `facile
+  make:deploy ...`): writes the files of a deployment that are not there
+  yet, and prints what to run next. `docker`: `Dockerfile`,
+  `.dockerignore`, `.env.example`; `github`: the same with the CI that
+  tests and merges. A file that exists is kept.
 - **The documentation starts in one screen**: the README and the guide
-  *Getting started* go from installing Rythme to `facile deploy heroku` in
+  *Getting started* go from installing Rythme to `facile deploy` in
   six steps; the tour of everything Facile does follows.
 
 ## 0.2.0 — 2026-11-29
@@ -135,12 +188,10 @@ What an application written for 0.1 must know.
 - **The client's address is the connection's.** `req.ip()` and the rate
   limits used to read the first address of `X-Forwarded-For`, which any
   client can write. They now use the address of the connection, unless the
-  application names its proxy: `settings(app {client_ip: :forwarded})` or
-  `:heroku` (the last address of `X-Forwarded-For`, the one the proxy
-  added), `:cloudflare`, `:fly`, or a header's name (`"x-real-ip"`). On
-  Heroku (`DYNO` is set) the router's address is read without any setting.
-  **Behind another proxy, set `client_ip`**, or every visitor has the
-  proxy's address.
+  application names its proxy: `settings(app {client_ip: :forwarded})`
+  (the last address of `X-Forwarded-For`, the one the proxy added),
+  `:cloudflare`, `:fly`, or a header's name (`"x-real-ip"`). **Behind a
+  proxy, set `client_ip`**, or every visitor has the proxy's address.
 - **The server stops within 10 seconds of `SIGTERM`**: the responses being
   written are finished and the streams of events ended; a client that does
   not read, or a handler still running then, no longer keeps the server
@@ -415,7 +466,7 @@ What an application written for 0.1 must know.
   ["https://shop.example.com" :same]}`, `{origins: :any}`). Limits, as
   options of `on_ws`: `max_message` (1 MiB), `idle` (a socket silent for 90
   seconds is closed), `ping` (a silent socket is pinged every 30 seconds:
-  Heroku's router keeps it open), `max_connections` (10,000), `protocols`.
+  a proxy then keeps it open), `max_connections` (10,000), `protocols`.
   A client that does not read is not read, and is closed once 4 MiB of a
   room's messages wait for it.
 - **Islands live on a socket**: the effects `ws_open(url to_message)`,
@@ -726,8 +777,7 @@ What an application written for 0.1 must know.
   Without one a random key is drawn at startup, and a warning says so in
   every mode; `facile dev` keeps it from one reload to the next. After a
   change, the old keys are still accepted: `APP_KEY_PREVIOUS` (separated by
-  commas) or `{previous_secret: [...]}`. `facile new` asks Heroku for an
-  `APP_KEY` in `app.json`.
+  commas) or `{previous_secret: [...]}`.
 - **Accounts**: `auth.accounts(app options)` adds `GET/POST /register`,
   `/login` (then `?next=`, a path of the site only, or the home),
   `POST /logout`, `GET/POST /forgot-password`, `/reset-password?token=`,
@@ -945,11 +995,7 @@ What an application written for 0.1 must know.
   in `.gitignore`, and GitHub workflows: `.github/workflows/ci.yml` runs
   `facile check` and `facile test`, then merges every branch whose checks
   and tests pass into the default branch (a fast-forward when it can; never
-  a branch named `wip/...`) and starts `.github/workflows/heroku.yml`,
-  which deploys through Heroku's API with the secret `HEROKU_API_KEY` and
-  the variables `HEROKU_APP_NAME` and `HEROKU_REGION` (the app is made when
-  it does not exist), and can be run again by hand; `deploy.md` tells every
-  step from a phone. The `Dockerfile` runs the application as a user that
+  a branch named `wip/...`). The `Dockerfile` runs the application as a user that
   is not root, who owns `/app/data`. It
   is written in English all through (`models/task.ry`,
   `client/counter.ry`, `fn home`, tests named in English), and `facile

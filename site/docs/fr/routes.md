@@ -188,7 +188,7 @@ fn remplir() = if db.count(taches) > 0 then Ok([]) else db.insert_all(taches [{t
 app("Tâches") |> models([taches]) |> on_start(remplir)
 ```
 
-`on_start` est appelé **une fois**, avant que les workers ne commencent à servir. Quand il renvoie `Err(...)`, le serveur ne démarre pas : `facile serve` dit `` `on_start` a renvoyé `Err` : ... `` avec ce que contient l'erreur, et se termine sur un statut autre que 0 (sur Heroku, le dyno s'arrête et le journal dit pourquoi). Une erreur pendant qu'il s'exécute fait de même. `facile check` ne l'exécute pas.
+`on_start` est appelé **une fois**, avant que les workers ne commencent à servir. Quand il renvoie `Err(...)`, le serveur ne démarre pas : `facile serve` dit `` `on_start` a renvoyé `Err` : ... `` avec ce que contient l'erreur, et se termine sur un statut autre que 0 (un conteneur s'arrête, et son journal dit pourquoi). Une erreur pendant qu'il s'exécute fait de même. `facile check` ne l'exécute pas.
 
 Le serveur ne démarre pas non plus quand son port est pris : `le port 3000 est déjà pris : un autre programme (ou un autre facile) l'écoute`, dit avant de toucher à la base. Les workers d'un serveur se partagent le port ; un second serveur sur le même port, de Facile ou d'un autre programme, est refusé.
 
@@ -203,7 +203,7 @@ app("Boutique") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloud
 | `port` | le port d'écoute, quand ni `--port` ni `PORT` ne le disent | `3000` |
 | `workers` | le nombre de workers, quand ni `--workers` ni `WEB_CONCURRENCY` ne le disent | un par cœur |
 | `quiet` | `true` : pas de ligne de démarrage, et pas de journal des requêtes même avec `mw.logger()` | `false` |
-| `client_ip` | où lire l'adresse du client (voir [Sécurité](/docs/security)) | la connexion ; sur Heroku, son routeur |
+| `client_ip` | où lire l'adresse du client (voir [Sécurité](/docs/security)) | la connexion |
 | `cache` | `false` : pas de cache des réponses pures | `true` |
 | `body_limit` | le plus gros corps que le serveur lit, en octets | 8 Mio |
 | `lang` | la langue des pages et des messages de Facile (voir [La langue](#la-langue)) | l'anglais, sauf si l'environnement dit autre chose |
@@ -242,4 +242,4 @@ Tous les textes que Facile écrit lui-même, ses pages 404 et 500 par défaut, l
 3. sinon la locale de l'environnement : `RYTHME_LANG`, puis `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` (`fr_FR.UTF-8` est le français) ;
 4. sinon **l'anglais**.
 
-Un conteneur (Docker, Heroku) n'a pas de locale : sans `lang`, une application y répond en anglais, quelle que soit la langue de la machine où elle a été écrite. Les textes de Facile sont en anglais et en français ; une autre langue (`es`, `de`...) est écrite dans le `lang` des pages, et les textes de Facile sont alors en anglais.
+Un conteneur (Docker) n'a pas de locale : sans `lang`, une application y répond en anglais, quelle que soit la langue de la machine où elle a été écrite. Les textes de Facile sont en anglais et en français ; une autre langue (`es`, `de`...) est écrite dans le `lang` des pages, et les textes de Facile sont alors en anglais.

@@ -33,7 +33,7 @@ fn remplir() = if db.count(taches) > 0
   else db.insert_all(taches [
     {titre: "Lire le guide de Facile"}
     {titre: "Écrire une page en Rythme"}
-    {titre: "Déployer sur Heroku" fait: false}
+    {titre: "Déployer avec Docker" fait: false}
   ])
 
 app("Tâches")

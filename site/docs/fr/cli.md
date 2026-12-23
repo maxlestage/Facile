@@ -11,7 +11,7 @@
 | `facile routes [APP]` | liste les routes, avec ce que fait chacune (une route WebSocket est notée `WS`) |
 | `facile doctor [APP]` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le certificat de HTTPS, le port... |
 | `facile add GENRE ...`, `facile make:GENRE ...` | générateurs (`page`, `model`, `api`, `island`, `auth`, `admin`, `migration`, `test`) : ils écrivent le code et l'ajoutent à `app.ry` (voir [Générateurs](/docs/generators)) |
-| `facile deploy docker\|heroku\|github` | écrit les fichiers d'un déploiement, ceux qui ne sont pas encore là (voir [Déployer](#deployer)) |
+| `facile deploy docker\|github` | écrit les fichiers d'un déploiement, ceux qui ne sont pas encore là (voir [Déployer](#deployer)) |
 | `facile help [all\|make\|deploy]` | les commandes d'une première application ; `all` : toutes les commandes, comme ce tableau |
 | `facile db:migrate [APP]` | exécute les migrations qui ne sont pas encore passées, puis crée ou complète les tables des modèles |
 | `facile db:status [APP]` | liste les migrations : passée (et quand) ou en attente |
@@ -45,29 +45,28 @@ facile new mon-app
 | `README.md` | les quatre commandes du projet : `dev`, `test`, `add`, `deploy` |
 | `.gitignore` | tient `data/`, les bases et `.env` hors de Git |
 
-C'est tout : le reste vient quand vous en avez besoin, une commande pour chaque chose. `facile add page about` écrit une page, `facile add api Post title:string` un modèle avec son API REST, `facile add island counter` un composant qui vit dans le navigateur (voir [Générateurs](/docs/generators)), et `facile deploy heroku` les fichiers d'un déploiement (plus bas).
+C'est tout : le reste vient quand vous en avez besoin, une commande pour chaque chose. `facile add page about` écrit une page, `facile add api Post title:string` un modèle avec son API REST, `facile add island counter` un composant qui vit dans le navigateur (voir [Générateurs](/docs/generators)), et `facile deploy docker` les fichiers d'un déploiement (plus bas).
 
 Le premier modèle (ou `facile add auth`) donne sa base à l'application : `nuage("data")` la garde avec [Nuage DB](/docs/nuage) dans le dossier `data/` pendant le développement (rien à installer ; le dossier est dans `.gitignore`), et `NUAGE_URL` avec `NUAGE_TOKEN` la dirigent vers un serveur Nuage DB en production, sans changer le code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) choisit toujours une autre base. Les tests ne touchent jamais à `data/`.
 
-`facile new mon-app --full` écrit l'application plus grande qu'écrivait `facile new` jusqu'ici (14 fichiers) : une page, un modèle (`models/task.ry`) avec son API REST sur `/api/tasks`, un îlot (`client/counter.ry`), `public/style.css`, un bilan de santé, ses tests, et tous les fichiers du [déploiement](#deployer) ci-dessous. `--minimal` est le choix par défaut, et reste accepté.
+`facile new mon-app --full` écrit l'application plus grande qu'écrivait `facile new` jusqu'ici (11 fichiers) : une page, un modèle (`models/task.ry`) avec son API REST sur `/api/tasks`, un îlot (`client/counter.ry`), `public/style.css`, un bilan de santé, ses tests, et tous les fichiers du [déploiement](#deployer) ci-dessous. `--minimal` est le choix par défaut, et reste accepté.
 
 Ce qu'écrit `facile new` est en anglais, noms et commentaires, comme ce qu'écrivent les générateurs ; avec `--lang fr`, les commentaires et les textes de la petite application sont en français. `facile check` n'a rien à dire ni de l'une ni de l'autre.
 
-`facile new` lance ensuite `git init` dans le dossier (sur la branche `main`, celle qu'on pousse sur Heroku), et le dit : rien n'est ajouté ni commité. Il ne le fait pas quand `git` n'est pas installé, ni quand le dossier est déjà dans un dépôt (une application créée dans un dossier d'un projet plus grand appartient au dépôt de ce projet) ; l'application est aussi complète sans.
+`facile new` lance ensuite `git init` dans le dossier (sur la branche `main`), et le dit : rien n'est ajouté ni commité. Il ne le fait pas quand `git` n'est pas installé, ni quand le dossier est déjà dans un dépôt (une application créée dans un dossier d'un projet plus grand appartient au dépôt de ce projet) ; l'application est aussi complète sans.
 
-Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide. Le nom s'écrit avec des lettres ASCII, des chiffres, `-` et `_`, en commençant par une lettre, 64 caractères au plus (`mon-app`, `blog2`, `liste_de_taches`, `Boutique`) : il est écrit dans `app.ry`, le README et `app.json`. Un autre est refusé avant que rien ne soit écrit : `` `Mon App` n'est pas un nom valide : utilisez des lettres, des chiffres, `-` et `_`, en commençant par une lettre ``. Paquets demande des minuscules, parce que son nom est celui d'un paquet Cargo ; rien dans Facile n'en a besoin.
+Le nom est celui du dossier : un chemin est permis (`facile new sites/blog`), un dossier qui existe doit être vide. Le nom s'écrit avec des lettres ASCII, des chiffres, `-` et `_`, en commençant par une lettre, 64 caractères au plus (`mon-app`, `blog2`, `liste_de_taches`, `Boutique`) : il est écrit dans `app.ry` et le README. Un autre est refusé avant que rien ne soit écrit : `` `Mon App` n'est pas un nom valide : utilisez des lettres, des chiffres, `-` et `_`, en commençant par une lettre ``. Paquets demande des minuscules, parce que son nom est celui d'un paquet Cargo ; rien dans Facile n'en a besoin.
 
 ## Déployer
 
-`facile deploy` écrit, dans le dossier de l'application, les fichiers dont un déploiement a besoin ; un fichier déjà là est gardé tel quel, et rien n'est envoyé nulle part : la commande affiche ce qu'il faut lancer ensuite. `facile make:deploy heroku` dit la même chose.
+`facile deploy` écrit, dans le dossier de l'application, les fichiers dont un déploiement a besoin ; un fichier déjà là est gardé tel quel, et rien n'est envoyé nulle part : la commande affiche ce qu'il faut lancer ensuite. `facile make:deploy docker` dit la même chose.
 
 | Commande | Écrit |
 |---|---|
 | `facile deploy docker` | `Dockerfile` (une image légère, lancée par un utilisateur qui n'est pas root), `.dockerignore`, `.env.example` (les réglages, à copier dans `.env`) |
-| `facile deploy heroku` | la même chose, avec `heroku.yml` et `app.json` ; l'extension Postgres n'est dans `app.json` que quand l'application a des modèles ou des comptes |
-| `facile deploy github` | la même chose que `heroku`, avec `.github/workflows/ci.yml` (à chaque envoi : `facile check .` et `facile test .` ; quand ils passent, la branche est fusionnée dans la branche par défaut, sauf `wip/...`) et `.github/workflows/heroku.yml` (déploie la branche par défaut sur Heroku par son API : `HEROKU_API_KEY`, `HEROKU_APP_NAME`, `HEROKU_REGION`) |
+| `facile deploy github` | la même chose, avec `.github/workflows/ci.yml` (à chaque envoi : `facile check .` et `facile test .` ; quand ils passent, la branche est fusionnée dans la branche par défaut, sauf `wip/...` ; rien n'est déployé) |
 
-Voir [Déployer](/docs/deploy) pour chaque hébergeur, et [depuis GitHub, même depuis un téléphone](/docs/deploy#depuis-github-meme-depuis-un-telephone).
+Voir [Déployer](/docs/deploy) : Docker chez n'importe quel hébergeur, [un serveur à vous](/docs/deploy#un-serveur-a-vous), [GitHub Actions](/docs/deploy#github-actions).
 
 ## Servir
 
@@ -130,7 +129,7 @@ Une ligne par route : sa méthode, son chemin, et ce qu'elle fait quand quelque 
 
 ```sh
 facile doctor
-# facile 0.7.0 (Rythme 4.0.0)
+# facile 0.8.0 (Rythme 4.0.0)
 #
 #   ✓ l'application se charge : Blog, 14 route(s)
 #   ✓ la base de données répond : nuage, local (data)

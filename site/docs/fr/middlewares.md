@@ -89,7 +89,7 @@ Les middlewares de `mw` sont écrits en Rust et tournent dans le moteur, avant l
 | `mw.idempotency()` | un `POST` ou `PATCH` envoyé deux fois avec la même `Idempotency-Key` ne s'exécute qu'une fois |
 | `mw.etag()` | un `ETag` sur les réponses des handlers, et `304` quand le navigateur a cette version |
 | `mw.compress()` | Brotli ou gzip des textes, JSON, SVG et WebAssembly de 1 ko ou plus, comme le navigateur les préfère (les qualités de `Accept-Encoding` ; Brotli à égalité) ; calculé une fois pour les réponses en cache |
-| `mw.timeout(10)` | une requête qui prend plus de 10 s reçoit 503 (voir [Le temps et la concurrence](#le-temps-et-la-concurrence-mwtimeout-mwconcurrency)) |
+| `mw.timeout(10)` | une requête qui prend plus de 10 s reçoit 503 (voir [Le temps et la concurrence](#le-temps-et-la-concurrence-mw-timeout-mw-concurrency)) |
 | `mw.concurrency(4)` | au plus 4 requêtes en cours à la fois, sur tous les workers ; les autres reçoivent 503 et `Retry-After` |
 | `mw.decompress()` | les corps de requête envoyés compressés (`Content-Encoding: gzip`, `deflate`, `br`) sont lus décompressés, avant tout le reste ; jamais plus que la limite de corps une fois décompressés (`{max: octets}`) : 413 au-delà, sans décompresser le reste, 400 pour un corps qui n'est pas ce qu'il dit, 415 pour un autre codage |
 | `mw.request_id()` | un `X-Request-Id` sur chaque réponse |
@@ -166,7 +166,7 @@ app("Boutique")
   |> middleware(mw.maintenance({retry_after: 600 exempt: ["/health"] allow: ["203.0.113.7"]}))
 ```
 
-Tant que la variable d'environnement `MAINTENANCE` est définie (à autre chose que `0`, `false`, `off` ou `no`), chaque requête reçoit `503` avec `Retry-After` (300 secondes quand `retry_after` ne dit rien) et `Cache-Control: no-store` : une page pour les navigateurs, `{"error": ...}` pour les programmes, avec votre `message` quand vous en donnez un. Les chemins d'`exempt` (et ce qui est dessous) sont encore servis, et les adresses d'`allow` entrent encore, pour vérifier le site avant de le rouvrir. La variable est lue au démarrage du serveur : `heroku config:set MAINTENANCE=1` le redémarre en maintenance, `heroku config:unset MAINTENANCE` y met fin. `{on: true}` et `{on: false}` décident à sa place. Éteint, le middleware ne coûte rien : il n'est pas là.
+Tant que la variable d'environnement `MAINTENANCE` est définie (à autre chose que `0`, `false`, `off` ou `no`), chaque requête reçoit `503` avec `Retry-After` (300 secondes quand `retry_after` ne dit rien) et `Cache-Control: no-store` : une page pour les navigateurs, `{"error": ...}` pour les programmes, avec votre `message` quand vous en donnez un. Les chemins d'`exempt` (et ce qui est dessous) sont encore servis, et les adresses d'`allow` entrent encore, pour vérifier le site avant de le rouvrir. La variable est lue au démarrage du serveur : redémarrez-le avec `MAINTENANCE=1` pour le mettre en maintenance, et sans elle pour y mettre fin. `{on: true}` et `{on: false}` décident à sa place. Éteint, le middleware ne coûte rien : il n'est pas là.
 
 ## Le temps et la concurrence : `mw.timeout()`, `mw.concurrency()`
 

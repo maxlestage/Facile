@@ -212,7 +212,7 @@ pub fn coding(accept: Option<&str>, br: bool, gzip: bool) -> Coding {
     }
 }
 
-/// Where the client's address is read (`settings(app {client_ip: :heroku})`).
+/// Where the client's address is read (`settings(app {client_ip: :forwarded})`).
 ///
 /// A header is only believed when the application chose it: anyone can
 /// write `X-Forwarded-For` in a request sent straight to the server.
@@ -222,7 +222,7 @@ pub enum IpSource {
     #[default]
     Direct,
     /// The last address of `X-Forwarded-For`: the one the nearest proxy
-    /// added (Heroku's router, Render, an AWS load balancer, one Nginx).
+    /// added (a load balancer, one Nginx).
     /// The addresses before it were written by the client.
     Forwarded,
     /// A header holding one address, set by the platform

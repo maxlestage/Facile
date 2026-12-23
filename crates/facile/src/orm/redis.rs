@@ -119,7 +119,7 @@ impl Write for Stream {
 #[derive(Clone, Debug, PartialEq)]
 struct Address {
     tls: bool,
-    /// `#insecure` after a `rediss://` address: encrypted, the certificate not checked.
+    /// `#insecure` (or `?insecure=true`) after a `rediss://` address: encrypted, the certificate not checked.
     verify: bool,
     host: String,
     port: u16,
@@ -269,9 +269,7 @@ impl Conn {
         let stream = if address.tls {
             #[cfg(feature = "tls")]
             {
-                // Heroku's Redis has a certificate of its own, like its PostgreSQL.
-                let verify = address.verify && std::env::var("DYNO").is_err();
-                let config = super::tls::config(verify)?;
+                let config = super::tls::config(address.verify)?;
                 let name = rustls::pki_types::ServerName::try_from(address.host.clone()).map_err(|e| format!("Redis: {e}"))?;
                 let client = rustls::ClientConnection::new(std::sync::Arc::new(config), name).map_err(|e| format!("Redis: {e}"))?;
                 Stream::Tls(Box::new(rustls::StreamOwned::new(client, tcp)))
@@ -1017,7 +1015,11 @@ mod tests {
                 prefix: "boutique".into(),
             }
         );
-        // A password alone, as Heroku gives it; an IPv6 address.
+        // The certificate is checked, unless the address says not to: with `#insecure`, or in the options.
+        let checked = |url: &str| Address::parse(url).unwrap().verify;
+        assert!(checked("rediss://cache.example.com") && checked("rediss://cache.example.com?insecure=false"));
+        assert!(!checked("rediss://cache.example.com?insecure=true") && !checked("rediss://cache.example.com/1?prefix=a&insecure=1"));
+        // A password alone; an IPv6 address.
         let a = Address::parse("redis://:secret@[::1]:7000/").unwrap();
         assert_eq!((a.user, a.password.as_deref(), a.host.as_str(), a.port), (None, Some("secret"), "::1", 7000));
         assert!(Address::parse("redis://host:port").unwrap_err().contains("redis://"));

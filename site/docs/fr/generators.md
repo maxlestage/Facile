@@ -12,7 +12,7 @@
 | `facile add admin Post Comment` | rien | les modèles dans `admin_panel({models: [...]})` |
 | `facile add migration add_slug` | `migrations/0001_add_slug.ry` | `migrations("migrations")` |
 | `facile add test checkout` | `tests/checkout_test.ry` | rien |
-| `facile deploy heroku` (`make:deploy`) | les fichiers d'un déploiement : voir [la commande](/docs/cli#deployer) | rien |
+| `facile deploy docker` (`make:deploy`) | les fichiers d'un déploiement : voir [la commande](/docs/cli#deployer) | rien |
 
 `add model` prend aussi `--api` (comme `add api`) et `--admin` (le modèle va dans le [panneau d'administration](/docs/admin)). `facile make` (ou `facile help make`) liste les générateurs.
 

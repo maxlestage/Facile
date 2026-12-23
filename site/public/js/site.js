@@ -224,6 +224,26 @@ if (fine && !reduced) {
   }
 }
 
+// ----- the button that installs the application -----------------------------
+
+const install = document.querySelector("[data-install]");
+if (install) {
+  let asked = null;
+  addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    asked = e;
+    install.hidden = false;
+  });
+  install.addEventListener("click", async () => {
+    if (!asked) return;
+    asked.prompt();
+    await asked.userChoice;
+    asked = null;
+    install.hidden = true;
+  });
+  addEventListener("appinstalled", () => (install.hidden = true));
+}
+
 // ----- the menu of the docs: folded on phones, open beside the text --------
 
 const wide = matchMedia("(min-width: 861px)");

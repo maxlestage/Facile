@@ -15,7 +15,7 @@ Models, queries, relations, aggregates, pages, transactions, `resource`, `db.sql
 - **Nothing to install while you develop**: the engine is inside `facile`. The folder is made at the first start.
 - **It looks after itself**: each change is written to a log and synced to disk before it is answered, the database is recovered when it starts after a crash, pages and log carry checksums.
 - **On disk, not limited by memory**: tables and indexes live in one file with a bounded cache; a row found by its id or by an indexed field is read alone.
-- **A server for production**, one program configured by variables: backups to a folder or to S3-compatible storage (restored on their own on an empty disk, which makes Heroku work), a console (`/admin`), a live dashboard (`/app`), **branches** made in an instant for previews, and a **key-value store** next to each database.
+- **A server for production**, one program configured by variables: backups to a folder or to S3-compatible storage (restored on their own on an empty disk), a console (`/admin`), a live dashboard (`/app`), **branches** made in an instant for previews, and a **key-value store** next to each database.
 
 ## Development and production
 
@@ -36,7 +36,7 @@ If the server cannot be reached or refuses the token, the application does not s
 
 `nuage(app "data")` (or `nuage(app)`: `data` is the default) keeps the database in `data/`: a page file, `nuage.db`, and its log, `wal/`. Add `/data` to `.gitignore` (and to `.dockerignore` if you have one).
 
-It is the engine a Nuage DB server runs, in the process of your application: the workers share it, each with its own transactions. The folder belongs to **one process at a time**: `facile db:migrate` or a second server on a folder a running server holds is refused, with a message that says so. With Docker, mount the folder as a volume (`-v blog-data:/app/data`); on a host whose disk is emptied at each start (Heroku), use a server.
+It is the engine a Nuage DB server runs, in the process of your application: the workers share it, each with its own transactions. The folder belongs to **one process at a time**: `facile db:migrate` or a second server on a folder a running server holds is refused, with a message that says so. With Docker, mount the folder as a volume (`-v blog-data:/app/data`); on a host whose disk is emptied at each start, use a server.
 
 `NUAGE_ENCRYPTION_KEY` (64 hexadecimal digits, the base64 of 32 bytes, or a passphrase) encrypts the folder, as a server encrypts its own. The folder mode needs the feature `nuage` of `facile`, which is on unless you turned the default features off; a server is reached without it.
 
@@ -57,7 +57,7 @@ NUAGE_URL=http://localhost:8080 NUAGE_TOKEN=dev-token facile dev
 # Facile · Blog · http://localhost:3000 · 8 workers · development · nuage (http://localhost:8080)
 ```
 
-The console is at `http://localhost:8080/admin`, the dashboard at `/app`. Deploying the server (Heroku, Docker, a machine of yours), its backups and its settings are in the [Nuage repository](https://github.com/maxlestage/Nuage); keep its `NUAGE_ENCRYPTION_KEY`, without which its data cannot be read.
+The console is at `http://localhost:8080/admin`, the dashboard at `/app`. Deploying the server (Docker, a machine of yours), its backups and its settings are in the [Nuage repository](https://github.com/maxlestage/Nuage); keep its `NUAGE_ENCRYPTION_KEY`, without which its data cannot be read.
 
 ## Connect your application
 
@@ -68,8 +68,9 @@ export NUAGE_URL=https://my-nuage.example.com NUAGE_ADMIN_TOKEN=...   # the serv
 facile nuage create               # named after the folder; or: facile nuage create shop "The shop"
 # ✓ application `my-app` created on https://my-nuage.example.com, with its own database
 #   .env: NUAGE_URL and NUAGE_TOKEN written: `facile dev` runs on it
-#   production: set the same two variables on your host, e.g. on Heroku:
-#   heroku config:set NUAGE_URL=https://my-nuage.example.com NUAGE_TOKEN=nuage_...
+#   production: set the same two variables on your host:
+#   NUAGE_URL=https://my-nuage.example.com
+#   NUAGE_TOKEN=nuage_...
 ```
 
 `NUAGE_ADMIN_TOKEN` is the server's (its settings): it opens every application of the server, so it is read from the environment of your terminal only, never from `.env`. `facile nuage create --print` shows the two lines instead of writing them, and `facile nuage list` lists the applications of the server. `.env` is added to `.gitignore` when it is not there.
@@ -85,7 +86,7 @@ The application starts, checks the token, makes the tables of its models and run
 
 ## Branches for previews
 
-A branch is a copy of the database made in an instant, whatever its size: it shares every page of its parent and stores only its own changes. Set `NUAGE_BRANCH` next to `NUAGE_URL` on a preview application (a Heroku review app, a staging server):
+A branch is a copy of the database made in an instant, whatever its size: it shares every page of its parent and stores only its own changes. Set `NUAGE_BRANCH` next to `NUAGE_URL` on a preview application (one per pull request, a staging server):
 
 ```text
 NUAGE_URL=https://my-nuage.example.com

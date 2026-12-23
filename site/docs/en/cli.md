@@ -11,7 +11,7 @@
 | `facile routes [APP]` | lists the routes, with what each one does (a WebSocket route is shown as `WS`) |
 | `facile doctor [APP]` | checks what the project needs: the application, the database, `APP_KEY`, the certificate of HTTPS, the port... |
 | `facile add KIND ...`, `facile make:KIND ...` | generators (`page`, `model`, `api`, `island`, `auth`, `admin`, `migration`, `test`): they write the code and add it to `app.ry` (see [Generators](/en/docs/generators)) |
-| `facile deploy docker\|heroku\|github` | writes the files of a deployment, those that are not there yet (see [Deploying](#deploying)) |
+| `facile deploy docker\|github` | writes the files of a deployment, those that are not there yet (see [Deploying](#deploying)) |
 | `facile help [all\|make\|deploy]` | the commands of a first application; `all`: every command, as this table |
 | `facile db:migrate [APP]` | runs the migrations that have not run yet, then makes or completes the tables of the models |
 | `facile db:status [APP]` | lists the migrations: applied (and when) or pending |
@@ -45,29 +45,28 @@ facile new my-app
 | `README.md` | the four commands of the project: `dev`, `test`, `add`, `deploy` |
 | `.gitignore` | keeps `data/`, the databases and `.env` out of Git |
 
-That is all: the rest comes when you need it, one command each. `facile add page about` writes a page, `facile add api Post title:string` a model with its REST API, `facile add island counter` a component that lives in the browser (see [Generators](/en/docs/generators)), and `facile deploy heroku` the files of a deployment (below).
+That is all: the rest comes when you need it, one command each. `facile add page about` writes a page, `facile add api Post title:string` a model with its REST API, `facile add island counter` a component that lives in the browser (see [Generators](/en/docs/generators)), and `facile deploy docker` the files of a deployment (below).
 
 The first model (or `facile add auth`) gives the application its database: `nuage("data")` keeps it with [Nuage DB](/en/docs/nuage) in the folder `data/` while you develop (nothing to install; the folder is in `.gitignore`), and `NUAGE_URL` with `NUAGE_TOKEN` point it to a Nuage DB server in production, without changing the code. `DATABASE_URL` (PostgreSQL, MySQL, SQLite...) still chooses another database. The tests never touch `data/`.
 
-`facile new my-app --full` writes the larger application `facile new` used to write (14 files): a page, a model (`models/task.ry`) with its REST API at `/api/tasks`, an island (`client/counter.ry`), `public/style.css`, a health check, its tests, and every file of [deploying](#deploying) below. `--minimal` is the default, and still accepted.
+`facile new my-app --full` writes the larger application `facile new` used to write (11 files): a page, a model (`models/task.ry`) with its REST API at `/api/tasks`, an island (`client/counter.ry`), `public/style.css`, a health check, its tests, and every file of [deploying](#deploying) below. `--minimal` is the default, and still accepted.
 
 What `facile new` writes is in English, names and comments, like what the generators write; with `--lang fr`, the comments and the texts of the small application are in French. `facile check` has nothing to say about either.
 
-`facile new` then runs `git init` in the folder (on the branch `main`, the one pushed to Heroku), and says so: nothing is added nor committed. It does not when `git` is not installed, nor when the folder is already inside a repository (an application made in a folder of a larger project belongs to that project's repository); the application is as complete without it.
+`facile new` then runs `git init` in the folder (on the branch `main`), and says so: nothing is added nor committed. It does not when `git` is not installed, nor when the folder is already inside a repository (an application made in a folder of a larger project belongs to that project's repository); the application is as complete without it.
 
-The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty. The name is ASCII letters, digits, `-` and `_`, starting with a letter, 64 characters at most (`my-app`, `blog2`, `todo_list`, `Shop`): it is written in `app.ry`, the README and `app.json`. Another one is refused before anything is written: `` `My App` is not a valid name: use letters, digits, `-` and `_`, starting with a letter ``. Paquets asks for lowercase letters, because its name is a Cargo package's; nothing in Facile needs it.
+The name is the folder's: a path is allowed (`facile new sites/blog`), a folder that exists must be empty. The name is ASCII letters, digits, `-` and `_`, starting with a letter, 64 characters at most (`my-app`, `blog2`, `todo_list`, `Shop`): it is written in `app.ry` and the README. Another one is refused before anything is written: `` `My App` is not a valid name: use letters, digits, `-` and `_`, starting with a letter ``. Paquets asks for lowercase letters, because its name is a Cargo package's; nothing in Facile needs it.
 
 ## Deploying
 
-`facile deploy` writes, in the folder of the application, the files a deployment needs; a file that is there already is kept as it is, and nothing is sent anywhere: it prints what to run next. `facile make:deploy heroku` says the same.
+`facile deploy` writes, in the folder of the application, the files a deployment needs; a file that is there already is kept as it is, and nothing is sent anywhere: it prints what to run next. `facile make:deploy docker` says the same.
 
 | Command | Writes |
 |---|---|
 | `facile deploy docker` | `Dockerfile` (a light image, run by a user that is not root), `.dockerignore`, `.env.example` (the settings, to copy to `.env`) |
-| `facile deploy heroku` | the same, with `heroku.yml` and `app.json`; the Postgres add-on is in `app.json` only when the application has models or accounts |
-| `facile deploy github` | the same as `heroku`, with `.github/workflows/ci.yml` (on each push: `facile check .` and `facile test .`; when they pass, the branch is merged into the default branch, but `wip/...`) and `.github/workflows/heroku.yml` (deploys the default branch to Heroku through its API: `HEROKU_API_KEY`, `HEROKU_APP_NAME`, `HEROKU_REGION`) |
+| `facile deploy github` | the same, with `.github/workflows/ci.yml` (on each push: `facile check .` and `facile test .`; when they pass, the branch is merged into the default branch, but `wip/...`; nothing is deployed) |
 
-See [Deploying](/en/docs/deploy) for each host, and [from GitHub, even from a phone](/en/docs/deploy#from-github-even-from-a-phone).
+See [Deploying](/en/docs/deploy): Docker on any host, [a server of yours](/en/docs/deploy#a-server-of-yours), [GitHub Actions](/en/docs/deploy#github-actions).
 
 ## Serving
 
@@ -130,7 +129,7 @@ One line per route: its method, its path, and what it does when something says i
 
 ```sh
 facile doctor
-# facile 0.7.0 (Rythme 4.0.0)
+# facile 0.8.0 (Rythme 4.0.0)
 #
 #   ✓ the application loads: Blog, 14 route(s)
 #   ✓ the database answers: nuage, local (data)

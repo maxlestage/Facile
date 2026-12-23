@@ -7,7 +7,7 @@ L'ORM de Facile décrit les données avec des **modèles**, les cherche avec des
 | `memory://` (par défaut) | en mémoire, partagée par les workers, vidée quand le serveur s'arrête | toujours |
 | `memory://data/app.facile` | en mémoire, gardée dans un fichier et relue au démarrage | toujours |
 | `sqlite://app.db` | SQLite, dans un fichier : rien à installer | oui |
-| `postgres://user:mdp@hote/base` | PostgreSQL, en TLS (Heroku Postgres, Supabase...) | oui |
+| `postgres://user:mdp@hote/base` | PostgreSQL, en TLS (`?sslmode=require` quand le certificat est celui du serveur lui-même) | oui |
 | `mysql://user:mdp@hote/base`, `mariadb://...` | MySQL et MariaDB | oui |
 | `redis://hote:6379`, `rediss://...` | Redis | oui |
 | `mongodb://hote/base`, `mongodb+srv://...` | MongoDB | avec la fonctionnalité `mongodb` |
@@ -500,7 +500,7 @@ Tout ce que décrit cette page fonctionne sur chacune : modèles, colonnes ajout
 
 Le fichier est du texte, un changement par ligne, chacun avec une somme de contrôle. Un changement est ajouté à la fin, en une écriture, quand il est gardé (à la fin de sa transaction) : il survit à un plantage du serveur. Une ligne coupée par un plantage se reconnaît à sa somme et est écartée au démarrage suivant (une copie du fichier est gardée à côté, avec `.damaged`). De temps en temps, et à chaque démarrage, le fichier est réécrit en entier, plus court : dans un fichier voisin, qui prend ensuite sa place d'un coup, si bien que le fichier n'est jamais à moitié écrit.
 
-Il lui faut un disque qui reste (pas celui de Heroku), et un seul processus serveur : deux processus ne doivent pas ouvrir le même fichier.
+Il lui faut un disque qui reste, et un seul processus serveur : deux processus ne doivent pas ouvrir le même fichier.
 
 **Chiffré.** Avec `MEMORY_ENCRYPTION_KEY`, le fichier est chiffré : rien des tables ne s'y lit, et il ne s'ouvre pas sans sa clé.
 
@@ -518,7 +518,7 @@ Les tables sont créées en `utf8mb4` avec la collation `utf8mb4_bin` : les text
 
 ### Redis
 
-`redis://hote:6379`, `redis://:motdepasse@hote:6379/0`, `rediss://...` pour TLS (ajoutez `#insecure` quand le certificat est celui du serveur lui-même, comme sur Heroku). Chaque ligne est un objet JSON dans un hash, lisible par d'autres programmes (`HGET facile:{taches}:rows 1`) ; `?prefix=boutique` met un autre mot que `facile` devant les clés, pour que plusieurs applications partagent un serveur.
+`redis://hote:6379`, `redis://:motdepasse@hote:6379/0`, `rediss://...` pour TLS (ajoutez `#insecure` ou `?insecure=true` quand le certificat est celui du serveur lui-même : chiffré, le certificat n'est pas vérifié). Chaque ligne est un objet JSON dans un hash, lisible par d'autres programmes (`HGET facile:{taches}:rows 1`) ; `?prefix=boutique` met un autre mot que `facile` devant les clés, pour que plusieurs applications partagent un serveur.
 
 Une ligne demandée par son id est lue seule. Toute autre requête lit les lignes de sa table et Facile l'exécute sur elles, comme `memory://` : bien pour des milliers de lignes, pas pour des millions. Chaque écriture est un script que Redis exécute seul ; une transaction est envoyée entière à sa fin, et refusée (puis recommencée) quand un autre client a changé ses tables entre-temps.
 

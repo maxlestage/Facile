@@ -898,10 +898,12 @@ fn stopping_the_server_closes_the_sockets() {
         .spawn()
         .unwrap();
     wait_for(port);
-    let mut clients: Vec<Client> = (0..6).map(|i| Client::connect(port, &format!("/room/hall/c{i}"))).collect();
-    for (i, c) in clients.iter_mut().enumerate() {
-        for later in i..6 {
-            assert_eq!(c.read_text(), format!("* c{later} joined"));
+    // One after the other: the sockets of two workers may otherwise join in another order.
+    let mut clients: Vec<Client> = Vec::new();
+    for i in 0..6 {
+        clients.push(Client::connect(port, &format!("/room/hall/c{i}")));
+        for c in clients.iter_mut() {
+            assert_eq!(c.read_text(), format!("* c{i} joined"));
         }
     }
     // SIGTERM, as a host stops a server: every socket is told the server goes away.

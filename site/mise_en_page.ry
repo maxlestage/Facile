@@ -24,7 +24,7 @@ fn entete(lang actuel) = do
   t = textes.textes(lang)
   header({class: "site-header"} [
     div({class: "wrap"} [
-      a({class: "brand" href: textes.lien(lang "/") "aria-label": "Facile"} [span({class: "brand-mark"} "F") "Facile" small(["0.6"])])
+      a({class: "brand" href: textes.lien(lang "/") "aria-label": "Facile"} [span({class: "brand-mark"} "F") "Facile" small([textes.version])])
       button({class: "menu-toggle" type: "button" "aria-expanded": "false" "aria-controls": "navigation" "aria-label": t.menu} [span([])])
       nav({class: "site-nav" id: "navigation" "aria-label": "Navigation"} [
         a({href: textes.lien(lang "/") + "#fonctionnalites"} [t.nav_fonctionnalites])
@@ -42,9 +42,24 @@ fn entete(lang actuel) = do
   ])
 end
 
-fn _colonne(titre liens) = div({class: "footer-col"} [
-  h4([titre])
+fn _colonne(titre liens) = nav({class: "footer-col" "aria-label": titre} [
+  h2([titre])
   ul(liens.map(fn([texte href]) = li([a({href} texte)])))
+])
+
+## The site of another project of the same author.
+fn _projet(nom) = [nom "https://maxlestage.github.io/{nom}/"]
+
+## How to install the site as an application: a button where the browser
+## offers one (site.js shows it), and the steps for the others.
+fn _installer(t) = div({class: "footer-install"} [
+  h2([t.installer])
+  p([t.installer_texte])
+  button({class: "btn btn-primary" type: "button" hidden: true "data-install": true} [t.installer_bouton])
+  details([
+    summary([t.installer_comment])
+    ul(t.installer_etapes.map(fn([ou comment]) = li([strong([ou]) if t.lang == "fr" then " : " else ": " comment])))
+  ])
 ])
 
 fn pied(lang actuel) = do
@@ -55,44 +70,49 @@ fn pied(lang actuel) = do
     div({class: "wrap"} [
       div({class: "footer-top"} [
         div({class: "footer-brand"} [
-          a({class: "brand" href: l("/")} [span({class: "brand-mark"} "F") "Facile"])
+          a({class: "brand" href: l("/")} [span({class: "brand-mark"} "F") "Facile" small([textes.version])])
           p([t.footer_texte])
-          form({class: "newsletter" method: "post" action: "/newsletter"} [
-            h("input" {type: "hidden" name: "lang" value: lang})
-            label({class: "sr-only" for: "courriel"} [t.newsletter_label])
-            h("input" {id: "courriel" type: "email" name: "email" required: true placeholder: t.newsletter_label autocomplete: "email"})
-            button({type: "submit"} t.newsletter_bouton)
-          ])
-          p({class: "newsletter-note"} t.newsletter_note)
-          div({class: "socials"} [
+          nav({class: "socials" "aria-label": t.suivre} [
             a({href: depot "aria-label": "GitHub" rel: "noopener"} [icones.github])
             a({href: l("/docs/start") "aria-label": t.footer_docs} [icones.livre])
-            a({href: depot + "/releases.atom" "aria-label": "RSS" rel: "noopener"} [icones.rss])
+            a({href: depot + "/commits/master.atom" "aria-label": t.flux_nouveautes rel: "noopener"} [icones.rss])
+            a({class: "langue" href: textes.lien("fr" actuel) hreflang: "fr" lang: "fr" "aria-current": if lang == "fr" then "true" else ()} ["Français"])
+            a({class: "langue" href: textes.lien("en" actuel) hreflang: "en" lang: "en" "aria-current": if lang == "en" then "true" else ()} ["English"])
           ])
         ])
+        _installer(t)
+      ])
+      div({class: "footer-cols"} [
         _colonne(t.footer_produit [
           [t.nav_fonctionnalites l("/") + "#fonctionnalites"]
-          [t.nav_performances l("/benchmark")]
           [t.nav_essayer l("/") + "#essayer"]
-          ["Changelog" depot + "/blob/master/CHANGELOG.md"]
+          [t.nav_performances l("/benchmark")]
+          [t.commencer l("/docs/start")]
         ])
         _colonne(t.footer_docs [
-          [if lang == "en" then "Getting started" else "Démarrer" l("/docs/start")]
-          [if lang == "en" then "Routes" else "Routes" l("/docs/routes")]
+          ["Routes" l("/docs/routes")]
           ["ORM" l("/docs/orm")]
-          [if lang == "en" then "Islands" else "Îlots" l("/docs/islands")]
-          [if lang == "en" then "Deploying" else "Déployer" l("/docs/deploy")]
+          [t.pied_ilots l("/docs/islands")]
+          [t.pied_reference l("/docs/reference")]
+          [t.pied_deployer l("/docs/deploy")]
+        ])
+        _colonne(t.footer_ressources [
+          [t.voir_code depot]
+          [t.nav_exemples depot + "/tree/master/examples"]
+          [t.nouveautes depot + "/blob/master/CHANGELOG.md"]
+          [t.signaler depot + "/issues"]
         ])
         _colonne(t.footer_eco [
-          ["Rythme" "https://github.com/maxlestage/Rythme"]
+          _projet("Rythme")
           ["Paquets" "https://github.com/maxlestage/Paquets"]
           ["Vitesse" "https://github.com/maxlestage/Vitesse"]
           ["Memoire" "https://github.com/maxlestage/Memoire"]
         ])
-        _colonne(t.footer_ressources [
-          ["GitHub" depot]
-          [if lang == "en" then "Examples" else "Exemples" depot + "/tree/master/examples"]
-          [if lang == "en" then "Report an issue" else "Signaler un problème" depot + "/issues"]
+        _colonne(t.meme_auteur (["FERRO" "RYVEX" "VYRON" "HOSTRIX" "RUNIX"] |> map(_projet)))
+        _colonne(t.informations [
+          [t.mentions l("/legal")]
+          [t.confidentialite l("/privacy")]
+          [t.licence depot + "/blob/master/LICENSE"]
           [t.plan "/sitemap.xml"]
         ])
       ])
@@ -102,14 +122,8 @@ fn pied(lang actuel) = do
           span(["© 2026 Maxime Nathan Lestage. " t.droits])
           span(t.independant)
           span({class: "footer-auteur"} t.auteur)
-          span([a({href: depot + "/blob/master/LICENSE"} t.licence) " · " t.fait_avec])
         ])
         a({class: "top-link" href: "#haut" "aria-label": t.haut} [span({"aria-hidden": "true"} "↑")])
-        span({class: "status"} t.statut)
-        nav({"aria-label": t.mentions} [
-          a({href: l("/legal")} t.mentions)
-          a({href: l("/privacy")} t.confidentialite)
-        ])
       ])
     ])
   ])
@@ -127,7 +141,7 @@ fn document(lang actuel reglages contenu) = do
     site_name: "Facile"
     theme_color: "#07070d"
     icon: "/static/img/favicon.svg"
-    manifest: "/manifest.webmanifest"
+    manifest: if lang == "en" then "/en/manifest.webmanifest" else "/manifest.webmanifest"
     alternates: {fr: textes.lien("fr" actuel) en: textes.lien("en" actuel) "x-default": textes.lien("fr" actuel)}
     css: ["/static/css/site.css"]
     base_css: false

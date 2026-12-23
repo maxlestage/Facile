@@ -88,7 +88,10 @@ fn scenario(url: &str) {
         other_ids(rt);
     });
     // Another database next to this one, whatever this one is: the in-memory database kept in a file.
-    let other = std::env::temp_dir().join(format!("facile-orm-autre-{}", std::process::id())).join("autre.facile");
+    // One file per call: the tests run at the same time, each writes in its own.
+    static OTHERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let nth = OTHERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let other = std::env::temp_dir().join(format!("facile-orm-autre-{}", std::process::id())).join(format!("autre-{nth}.facile"));
     with_app(url, move |rt| {
         let (s, b) = get(rt, &format!("/ailleurs?url=memory://{}", other.display()));
         assert_eq!((s, b.as_str()), (200, "ok"), "{b}");

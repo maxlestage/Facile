@@ -188,7 +188,7 @@ fn fill() = if db.count(tasks) > 0 then Ok([]) else db.insert_all(tasks [{title:
 app("Tasks") |> models([tasks]) |> on_start(fill)
 ```
 
-`on_start` is called **once**, before the workers start serving. When it returns `Err(...)`, the server does not start: `facile serve` says `` `on_start` returned `Err`: ... `` with what the error holds, and ends with a status other than 0 (on Heroku, the dyno crashes and the log says why). An error while it runs does the same. `facile check` does not run it.
+`on_start` is called **once**, before the workers start serving. When it returns `Err(...)`, the server does not start: `facile serve` says `` `on_start` returned `Err`: ... `` with what the error holds, and ends with a status other than 0 (a container stops, and its log says why). An error while it runs does the same. `facile check` does not run it.
 
 The server does not start either when its port is taken: `the port 3000 is already in use: another program (or another facile) listens on it`, said before the database is touched. The workers of one server share the port; a second server on the same port, of Facile or another program, is refused.
 
@@ -203,7 +203,7 @@ app("Shop") |> settings({port: 8080 workers: 4 quiet: true client_ip: :cloudflar
 | `port` | the port to listen on, when neither `--port` nor `PORT` says | `3000` |
 | `workers` | the number of worker threads, when neither `--workers` nor `WEB_CONCURRENCY` says | one per core |
 | `quiet` | `true`: no startup line, and no request log even with `mw.logger()` | `false` |
-| `client_ip` | where the client's address is read (see [Security](/en/docs/security)) | the connection; on Heroku, its router |
+| `client_ip` | where the client's address is read (see [Security](/en/docs/security)) | the connection |
 | `cache` | `false`: no cache of pure responses | `true` |
 | `body_limit` | the largest body the server reads, in bytes | 8 MiB |
 | `lang` | the language of the pages and of Facile's messages (see [The language](#the-language)) | English, unless the environment says |
@@ -242,4 +242,4 @@ Every text Facile writes by itself, its default 404 and 500 pages, the pages of 
 3. otherwise the locale of the environment: `RYTHME_LANG`, then `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` (`fr_FR.UTF-8` is French);
 4. otherwise **English**.
 
-A container (Docker, Heroku) has no locale: without `lang`, an application answers in English there, whatever the language of the machine it was written on. Facile's texts are in English and French; another language (`es`, `de`...) is written in the `lang` of the pages, and Facile's own texts are in English.
+A container (Docker) has no locale: without `lang`, an application answers in English there, whatever the language of the machine it was written on. Facile's texts are in English and French; another language (`es`, `de`...) is written in the `lang` of the pages, and Facile's own texts are in English.

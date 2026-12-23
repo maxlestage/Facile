@@ -49,7 +49,7 @@ facile add page about               # une page sur /about, avec son test
 facile add api Post title:string    # une table de la base et son API REST
 facile add island counter           # un composant qui vit dans le navigateur
 facile test                         # les tests, en mémoire
-facile deploy heroku                # Dockerfile, heroku.yml, app.json ; puis `git push heroku main`
+facile deploy docker                # Dockerfile, .dockerignore, .env.example ; puis `docker build`
 ```
 
 `facile help` liste ces commandes, `facile help all` toutes. Avec `--lang fr`, `facile new` écrit
@@ -121,7 +121,7 @@ chaque requête.
 | `facile fix` | applique les corrections sûres que trouve `facile check` (réécrit le code d'avant Rythme 3.0) |
 | `facile test` | lance les tests écrits en Rythme contre l'application, en mémoire (`--filter NOM`, `--sqlite`) |
 | `facile add page about`, `add model`, `add api`, `add island`, `add auth`, `add admin`, `add migration`, `add test` | générateurs : ils écrivent le code et l'ajoutent à `app.ry` (`facile make:page about` dit la même chose) |
-| `facile deploy docker`, `deploy heroku`, `deploy github` | écrit les fichiers d'un déploiement : `Dockerfile`, `heroku.yml` et `app.json`, des workflows GitHub Actions qui testent, fusionnent et déploient |
+| `facile deploy docker`, `deploy github` | écrit les fichiers d'un déploiement : un `Dockerfile` pour n'importe quel hôte Docker, un workflow GitHub Actions qui teste chaque envoi et fusionne les branches vertes |
 | `facile routes` | liste les routes, avec ce que fait chacune |
 | `facile doctor` | vérifie ce dont le projet a besoin : l'application, la base, `APP_KEY`, le certificat de HTTPS, le port |
 | `facile db:migrate`, `db:status`, `db:seed` | exécute les migrations qui ne sont pas encore passées, les liste, exécute les données de départ |
@@ -448,15 +448,15 @@ lui-même (TLS 1.2 et 1.3), HTTP/2 avec les clients qui le demandent et `wss://`
 avec les limites dont un serveur a besoin ; `http3: true` ajoute HTTP/3 sur QUIC, sur le port UDP
 du même numéro, dans un `facile` compilé avec `--features http3`. Les routes, les middlewares et
 le cache ne changent pas ; un certificat renouvelé est relu sur `SIGHUP`, et `facile doctor` lit
-les fichiers comme le serveur le ferait. Derrière le routeur de Heroku, un proxy ou un CDN, ne
-donnez pas `tls` : il n'y a rien à faire.
+les fichiers comme le serveur le ferait. Derrière un proxy ou un CDN, ne donnez pas `tls` et
+dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`.
 
 `facile serve` est le serveur de production : un worker par cœur, un arrêt propre sur `SIGTERM` (ce
 qui est en train de répondre a 10 secondes), un refus de démarrer sur un port déjà pris, sur deux
 routes pour un même chemin, ou sur un `on_start` qui renvoie `Err`. Le `Dockerfile` (un
-utilisateur qui n'est pas root), `heroku.yml` et `app.json` qu'écrit `facile deploy heroku` (ou `facile new --full`) déploient
-l'application telle quelle, et ses workflows GitHub fusionnent les branches dont les tests passent
-et les déploient sur Heroku.
+utilisateur qui n'est pas root) qu'écrit `facile deploy docker` (ou `facile new --full`) fait
+tourner l'application telle quelle chez n'importe quel hôte Docker, et le workflow de
+`facile deploy github` fusionne les branches dont les tests passent.
 
 ### Tests
 

@@ -192,7 +192,9 @@ app("Tâches")
 | `icons: [{src sizes type purpose}]` | les icônes ; `type` se lit dans le nom du fichier, `purpose` vaut `:any` ou `:maskable` |
 | `start_url` | la page qu'ouvre l'icône (`"/"` sans elle) |
 | `display` | `:standalone` (sans elle), `:fullscreen`, `"minimal-ui"` ou `:browser` |
-| `scope`, `id`, `orientation`, `lang`, `categories: [...]` | les autres champs du manifeste |
+| `scope`, `id`, `orientation`, `lang`, `dir`, `categories: [...]` | les autres champs du manifeste |
+| `shortcuts: [{name url short_name description icons}]` | les pages qu'ouvre un appui long sur l'icône ; `name` et `url` sont obligatoires |
+| `screenshots: [{src sizes type form_factor label}]` | les images de la fenêtre d'installation ; `src` et `sizes` sont obligatoires, `form_factor` vaut `:narrow` (un téléphone) ou `:wide` (un ordinateur) |
 | `offline` | la page montrée quand une page n'a jamais été visitée et que le réseau manque (la page de départ sans elle) |
 | `precache: [...]` | d'autres adresses à télécharger à l'installation (votre feuille de style, une police) ; chacune doit exister : un fichier manquant annule l'installation |
 | `network_only: [...]` | d'autres débuts de chemin qui passent toujours par le réseau |

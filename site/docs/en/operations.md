@@ -22,7 +22,7 @@ app("Tasks") |> health("/healthz")  # another path
 `GET /health` answers `200` with
 
 ```json
-{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.7.0"}
+{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.8.0"}
 ```
 
 and `503`, with `"status": "error"` and `"ok": false`, when the database does not answer: the worker that receives the request asks its own connection (`SELECT 1` on SQLite, PostgreSQL, MySQL and Nuage DB in a folder, `PING` on Redis, `ping` on MongoDB, `GET /v1/ping` on a Nuage DB server). `kind` is `memory`, `sqlite`, `postgres`, `mysql`, `redis`, `mongodb` or `nuage`. Without a database, or with the one in memory (kept in a file or not), nothing can fail: `"kind": "memory"`, `"ok": true`.
@@ -55,7 +55,7 @@ The metrics tell how busy the application is: they are not for everyone.
 - Without a token, `/metrics` answers **this machine only**: the requests that come from a local address (`127.0.0.1`, `::1`) and were not relayed by a proxy (no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header). The others get a `403`.
 - When the `METRICS_TOKEN` environment variable is set, it answers the requests that carry it, wherever they come from, and no other: `Authorization: Bearer <token>`. The token is compared in constant time.
 
-Behind a proxy (Heroku's router, Nginx), every request is relayed: set `METRICS_TOKEN`.
+Behind a proxy (Nginx, a load balancer), every request is relayed: set `METRICS_TOKEN`.
 
 ```sh
 METRICS_TOKEN=a-long-random-text facile serve
@@ -165,4 +165,4 @@ A text alone is the summary: `describe(app :get "/stats" "Statistics")`. Describ
 
 - [Views and SEO](/en/docs/views): the built-in theme, faster page changes, an installable application.
 - [Security](/en/docs/security): the shield and the Content-Security-Policy.
-- [Deploying](/en/docs/deploy): Docker and Heroku.
+- [Deploying](/en/docs/deploy): Docker, a server of yours, GitHub Actions.

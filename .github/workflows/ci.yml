@@ -100,6 +100,7 @@ jobs:
         run: |
           cargo build --release -p facile
           ./target/release/facile check site
+          ./target/release/facile test site
           ./target/release/facile check examples/taches
           ./target/release/facile check bench/app.ry
       - name: The tests of the example pass

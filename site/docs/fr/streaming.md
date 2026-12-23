@@ -112,7 +112,7 @@ Le pas tourne quand la requête est terminée : ce dont il a besoin va dans l'é
 - **Les connexions inactives** : une connexion qui n'écrit rien pendant 75 s est fermée, comme toute connexion. Les commentaires de `keep_alive` gardent en vie les clients de `on_sse` et de `sse.stream` ; un `stream` silencieux plus longtemps doit envoyer quelque chose.
 - **Quand le serveur s'arrête** (SIGTERM), chaque flux se termine avec son dernier morceau, et les navigateurs se reconnectent ailleurs.
 - **HTTP/1.1** : un navigateur ouvre au plus six connexions vers un site, et un `EventSource` en garde une. En HTTP/2 et HTTP/3, ce sont des flux d'une seule connexion, sans cette limite.
-- **Derrière un proxy** : le routeur de Heroku passe les événements à mesure qu'ils arrivent, et ferme une connexion silencieuse pendant 55 s : `keep_alive` (15 s) reste en dessous. Nginx demande `proxy_buffering off` (les réponses disent `X-Accel-Buffering: no`, que Nginx suit).
+- **Derrière un proxy** : beaucoup ferment une connexion restée silencieuse une minute ; `keep_alive` (15 s) reste en dessous. Nginx demande `proxy_buffering off` (les réponses disent `X-Accel-Buffering: no`, que Nginx suit).
 - **La compression** : `mw.compress` laisse ces corps tels quels.
 
 ## Dans les tests

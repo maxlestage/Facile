@@ -245,7 +245,7 @@ impl Default for Config {
     }
 }
 
-/// Set by SIGTERM (Heroku, Docker) or Ctrl-C: the workers finish and stop.
+/// Set by SIGTERM (Docker, systemd) or Ctrl-C: the workers finish and stop.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// Once told to stop, a worker gives what is being written this long to leave.

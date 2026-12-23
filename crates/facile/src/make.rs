@@ -33,7 +33,7 @@ pub fn usage() -> String {
   facile make:migration add_slug
                            a versioned migration (migrations/0001_add_slug.ry)
   facile make:test checkout    a test file (tests/checkout_test.ry)
-  facile make:deploy heroku    the files of a deployment: `facile deploy` (docker, heroku, github)
+  facile make:deploy docker    the files of a deployment: `facile deploy` (docker, github)
 
 Field kinds: string, text, int, float, bool, date, datetime, json, belongs_to.
 `?` after the kind makes the field optional; `:unique` and `:index` follow it.",
@@ -54,7 +54,7 @@ Field kinds: string, text, int, float, bool, date, datetime, json, belongs_to.
   facile make:migration add_slug
                            une migration versionnée (migrations/0001_add_slug.ry)
   facile make:test checkout    un fichier de tests (tests/checkout_test.ry)
-  facile make:deploy heroku    les fichiers d'un déploiement : `facile deploy` (docker, heroku, github)
+  facile make:deploy docker    les fichiers d'un déploiement : `facile deploy` (docker, github)
 
 Genres de champs : string, text, int, float, bool, date, datetime, json, belongs_to.
 `?` après le genre rend le champ facultatif ; `:unique` et `:index` le suivent.",

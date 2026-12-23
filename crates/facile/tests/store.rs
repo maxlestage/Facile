@@ -845,7 +845,7 @@ fn nuage_create_makes_the_application_and_writes_the_env_file() {
     assert!(out.contains(&format!("application `{name}` created on https://db.example.com")), "{out}");
     assert!(
         out.contains(".gitignore: .env added")
-            && out.contains("heroku config:set NUAGE_URL=https://db.example.com NUAGE_TOKEN=nuage_secret1"),
+            && out.contains("on your host:\n  NUAGE_URL=https://db.example.com\n  NUAGE_TOKEN=nuage_secret1"),
         "{out}"
     );
     assert_eq!(

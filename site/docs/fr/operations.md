@@ -22,7 +22,7 @@ app("Tâches") |> health("/healthz")  # un autre chemin
 `GET /health` répond `200` avec
 
 ```json
-{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.7.0"}
+{"status": "ok", "database": {"kind": "postgres", "ok": true}, "uptime_seconds": 42, "facile": "0.8.0"}
 ```
 
 et `503`, avec `"status": "error"` et `"ok": false`, quand la base ne répond pas : le worker qui reçoit la requête interroge sa propre connexion (`SELECT 1` sur SQLite, PostgreSQL, MySQL et Nuage DB dans un dossier, `PING` sur Redis, `ping` sur MongoDB, `GET /v1/ping` sur un serveur Nuage DB). `kind` vaut `memory`, `sqlite`, `postgres`, `mysql`, `redis`, `mongodb` ou `nuage`. Sans base, ou avec celle en mémoire (gardée dans un fichier ou non), rien ne peut échouer : `"kind": "memory"`, `"ok": true`.
@@ -55,7 +55,7 @@ Les métriques disent à quel point l'application est occupée : elles ne sont p
 - Sans jeton, `/metrics` ne répond qu'à **cette machine** : aux requêtes qui viennent d'une adresse locale (`127.0.0.1`, `::1`) et qu'aucun proxy n'a relayées (pas d'en-tête `X-Forwarded-For`, `Forwarded` ni `X-Real-IP`). Les autres reçoivent un `403`.
 - Quand la variable d'environnement `METRICS_TOKEN` est définie, il répond aux requêtes qui le portent, d'où qu'elles viennent, et à aucune autre : `Authorization: Bearer <jeton>`. Le jeton est comparé en temps constant.
 
-Derrière un proxy (le routeur de Heroku, Nginx), toutes les requêtes sont relayées : définissez `METRICS_TOKEN`.
+Derrière un proxy (Nginx, un répartiteur de charge), toutes les requêtes sont relayées : définissez `METRICS_TOKEN`.
 
 ```sh
 METRICS_TOKEN=un-long-texte-au-hasard facile serve
@@ -165,4 +165,4 @@ Un texte seul est le résumé : `describe(app :get "/chiffres" "Statistiques")`.
 
 - [Vues et SEO](/docs/views) : le thème intégré, des changements de page plus rapides, une application installable.
 - [Sécurité](/docs/security) : le bouclier et la Content-Security-Policy.
-- [Déployer](/docs/deploy) : Docker et Heroku.
+- [Déployer](/docs/deploy) : Docker, un serveur à vous, GitHub Actions.

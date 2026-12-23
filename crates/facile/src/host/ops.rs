@@ -266,7 +266,10 @@ const PWA: &[(&str, Is)] = &[
     ("id", Is::Name),
     ("orientation", Is::Name),
     ("lang", Is::Name),
+    ("dir", Is::Name),
     ("categories", Is::List),
+    ("shortcuts", Is::List),
+    ("screenshots", Is::List),
     ("offline", Is::Name),
     ("precache", Is::List),
     ("network_only", Is::List),
@@ -277,33 +280,54 @@ fn pwa(_: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
     let app = app_arg(a, "pwa", span)?;
     let options = options_arg(a, 1, "pwa", span)?;
     check(&options, "pwa", PWA, span)?;
-    if let Some(Value::List(icons)) = options.get("icons") {
-        for icon in icons.iter() {
-            let ok = match icon {
+    const ICON: &[(&str, Is)] = &[("src", Is::Name), ("sizes", Is::Name), ("type", Is::Name), ("purpose", Is::Name)];
+    const SHORTCUT: &[(&str, Is)] =
+        &[("name", Is::Name), ("url", Is::Name), ("short_name", Is::Name), ("description", Is::Name), ("icons", Is::List)];
+    const SCREENSHOT: &[(&str, Is)] =
+        &[("src", Is::Name), ("sizes", Is::Name), ("type", Is::Name), ("form_factor", Is::Name), ("label", Is::Name)];
+    let records = |list: &Record, key: &str, fields: &[(&str, Is)], needed: &[&str], en: &str, fr: &str| -> Fallible<()> {
+        let Some(Value::List(entries)) = list.get(key) else { return Ok(()) };
+        for entry in entries.iter() {
+            let ok = match entry {
                 Value::Record(r) => {
-                    check(r, "pwa", &[("src", Is::Name), ("sizes", Is::Name), ("type", Is::Name), ("purpose", Is::Name)], span)?;
-                    r.get("src").is_some()
+                    check(r, "pwa", fields, span)?;
+                    needed.iter().all(|k| r.get(k).is_some())
                 }
                 _ => false,
             };
             if !ok {
-                return Err(error(
-                    "pwa",
-                    tr(
-                        &format!(
-                            "an icon is a record with its address (`{{src: \"/icon-192.png\" sizes: \"192x192\"}}`), not {}",
-                            util::short(icon)
-                        ),
-                        &format!(
-                            "une icône est un enregistrement avec son adresse (`{{src: \"/icon-192.png\" sizes: \"192x192\"}}`), pas {}",
-                            util::short(icon)
-                        ),
-                    ),
-                    span,
-                ));
+                let said = util::short(entry);
+                return Err(error("pwa", tr(&format!("{en}, not {said}"), &format!("{fr}, pas {said}")), span));
+            }
+        }
+        Ok(())
+    };
+    let icon_en = "an icon is a record with its address (`{src: \"/icon-192.png\" sizes: \"192x192\"}`)";
+    let icon_fr = "une icône est un enregistrement avec son adresse (`{src: \"/icon-192.png\" sizes: \"192x192\"}`)";
+    records(&options, "icons", ICON, &["src"], icon_en, icon_fr)?;
+    records(
+        &options,
+        "shortcuts",
+        SHORTCUT,
+        &["name", "url"],
+        "a shortcut is a record with its name and its page (`{name: \"New task\" url: \"/tasks/new\"}`)",
+        "un raccourci est un enregistrement avec son nom et sa page (`{name: \"Nouvelle tâche\" url: \"/taches/nouvelle\"}`)",
+    )?;
+    if let Some(Value::List(shortcuts)) = options.get("shortcuts") {
+        for shortcut in shortcuts.iter() {
+            if let Value::Record(r) = shortcut {
+                records(r, "icons", ICON, &["src"], icon_en, icon_fr)?;
             }
         }
     }
+    records(
+        &options,
+        "screenshots",
+        SCREENSHOT,
+        &["src", "sizes"],
+        "a screenshot is a record with its address and its size (`{src: \"/phone.png\" sizes: \"780x1688\" form_factor: :narrow}`)",
+        "une capture est un enregistrement avec son adresse et sa taille (`{src: \"/telephone.png\" sizes: \"780x1688\" form_factor: :narrow}`)",
+    )?;
     Ok(ask(app, "pwa", Value::Record(Rc::new(options))))
 }
 
@@ -321,8 +345,8 @@ pub static OPS: &[Builtin] = &[
         "Describes a route for the API documentation: `describe(app :get \"/stats\" {summary: \"Statistics\" tags: [\"stats\"]})`. Also `description`, `query: {q: \"...\"}`, `body: model`, `returns: model`, `responses: {\"404\": \"...\"}`, `deprecated: true`, `hidden: true`.",
         "Décrit une route pour la documentation de l'API : `describe(app :get \"/stats\" {summary: \"Statistiques\" tags: [\"stats\"]})`. Aussi `description`, `query: {q: \"...\"}`, `body: modèle`, `returns: modèle`, `responses: {\"404\": \"...\"}`, `deprecated: true`, `hidden: true`."),
     host!("pwa", "pwa(app options)", 1, 2, pwa,
-        "An installable application that works offline: serves the web app manifest (`/manifest.webmanifest`) and a service worker (`/sw.js`), and every `page` links them. Options: `{name short_name description theme_color background_color icons: [{src sizes type purpose}] start_url display scope id orientation lang categories offline precache: [...] network_only: [...]}`.",
-        "Une application installable qui marche hors ligne : sert le manifeste (`/manifest.webmanifest`) et un service worker (`/sw.js`), et chaque `page` les relie. Options : `{name short_name description theme_color background_color icons: [{src sizes type purpose}] start_url display scope id orientation lang categories offline precache: [...] network_only: [...]}`."),
+        "An installable application that works offline: serves the web app manifest (`/manifest.webmanifest`) and a service worker (`/sw.js`), and every `page` links them. Options: `{name short_name description theme_color background_color icons: [{src sizes type purpose}] start_url display scope id orientation lang dir categories shortcuts: [{name url short_name description icons}] screenshots: [{src sizes type form_factor label}] offline precache: [...] network_only: [...]}`.",
+        "Une application installable qui marche hors ligne : sert le manifeste (`/manifest.webmanifest`) et un service worker (`/sw.js`), et chaque `page` les relie. Options : `{name short_name description theme_color background_color icons: [{src sizes type purpose}] start_url display scope id orientation lang dir categories shortcuts: [{name url short_name description icons}] screenshots: [{src sizes type form_factor label}] offline precache: [...] network_only: [...]}`."),
 ];
 
 // ----- the handlers of the routes Facile serves itself ---------------------

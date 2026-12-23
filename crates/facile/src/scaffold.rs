@@ -28,15 +28,8 @@ pub const DOCKER: &[(&str, &str)] = &[
     (".env.example", include_str!("../templates/env.example")),
 ];
 
-/// What Heroku needs besides the image: `facile deploy heroku`.
-pub const HEROKU: &[(&str, &str)] =
-    &[("heroku.yml", include_str!("../templates/heroku.yml")), ("app.json", include_str!("../templates/app.json"))];
-
-/// The workflows of GitHub Actions: `facile deploy github`.
-pub const GITHUB: &[(&str, &str)] = &[
-    (".github/workflows/ci.yml", include_str!("../templates/ci.yml")),
-    (".github/workflows/heroku.yml", include_str!("../templates/heroku-workflow.yml")),
-];
+/// The workflow of GitHub Actions: `facile deploy github`.
+pub const GITHUB: &[(&str, &str)] = &[(".github/workflows/ci.yml", include_str!("../templates/ci.yml"))];
 
 /// `--full`: a page, a model with its REST API, an island in the browser, tests.
 const FULL: &[(&str, &str)] = &[
@@ -58,8 +51,8 @@ const FULL_FILES: &str = "| File | Role |
 | `tests/` | the tests, run by `facile test` |
 | `public/` | files served at `/static` |
 | `.env.example` | the settings, to copy to `.env` |
-| `Dockerfile`, `heroku.yml`, `app.json` | deployment |
-| `.github/workflows/` | `ci.yml` checks and tests each push, then merges the green branches; `heroku.yml` deploys |";
+| `Dockerfile`, `.dockerignore` | deployment |
+| `.github/workflows/` | `ci.yml` checks and tests each push, then merges the green branches |";
 
 fn tr(en: &str, fr: &str) -> String {
     facile_core::util::tr(en, fr)
@@ -67,11 +60,25 @@ fn tr(en: &str, fr: &str) -> String {
 
 /// Whether `name` can name an application: ASCII letters, digits, `-` and
 /// `_`, starting with a letter, 64 characters at most. It is written in
-/// `app.ry`, `app.json`, the README, and it becomes the folder.
+/// `app.ry` and the README, and it becomes the folder.
 pub fn valid_name(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The name of the application's Docker image: `Shop` gives `shop`. Docker
+/// refuses capitals, some runs of `-` and `_`, and a name that ends with one.
+pub fn image_name(name: &str) -> String {
+    let mut image = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            image.push(c.to_ascii_lowercase());
+        } else if !image.ends_with(['-', '_']) {
+            image.push(c);
+        }
+    }
+    image.trim_end_matches(['-', '_']).to_string()
 }
 
 /// What `facile new` writes.
@@ -100,14 +107,14 @@ pub fn create(name: &str, kind: Kind, french: bool) -> Result<(), String> {
     let files: Vec<(&str, &str)> = match kind {
         Kind::Start if french => START_FR.to_vec(),
         Kind::Start => START.to_vec(),
-        Kind::Full => FULL.iter().chain(DOCKER).chain(HEROKU).chain(GITHUB).copied().collect(),
+        Kind::Full => FULL.iter().chain(DOCKER).chain(GITHUB).copied().collect(),
     };
     for (path, content) in &files {
         let file = dir.join(path);
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        let content = content.replace("{{files}}", FULL_FILES).replace("{{name}}", &shown);
+        let content = content.replace("{{files}}", FULL_FILES).replace("{{image}}", &image_name(&shown)).replace("{{name}}", &shown);
         std::fs::write(&file, content).map_err(|e| format!("{}: {e}", file.display()))?;
     }
     let n = files.len();
@@ -125,8 +132,8 @@ pub fn create(name: &str, kind: Kind, french: bool) -> Result<(), String> {
             "Base de données : Nuage DB, dans data/ pendant le développement ; donnez NUAGE_URL et NUAGE_TOKEN (ou DATABASE_URL) en production.\nEnsuite : `facile add page about`, `facile add api Post title:string` ; `facile help` liste les commandes.\n",
         ),
         Kind::Start => tr(
-            "Then, one command each, in its folder:\n  facile add page about                a page at /about\n  facile add model Post title:string   a table of the database (`add api`: with its REST API)\n  facile add island counter            a component that lives in the browser\n  facile deploy heroku                 the files to deploy it (or docker, github)\n",
-            "Ensuite, une commande pour chaque chose, dans son dossier :\n  facile add page about                une page sur /about\n  facile add model Post title:string   une table de la base (`add api` : avec son API REST)\n  facile add island counter            un composant qui vit dans le navigateur\n  facile deploy heroku                 les fichiers pour la déployer (ou docker, github)\n",
+            "Then, one command each, in its folder:\n  facile add page about                a page at /about\n  facile add model Post title:string   a table of the database (`add api`: with its REST API)\n  facile add island counter            a component that lives in the browser\n  facile deploy docker                 the files to deploy it (`github`: with a CI too)\n",
+            "Ensuite, une commande pour chaque chose, dans son dossier :\n  facile add page about                une page sur /about\n  facile add model Post title:string   une table de la base (`add api` : avec son API REST)\n  facile add island counter            un composant qui vit dans le navigateur\n  facile deploy docker                 les fichiers pour la déployer (`github` : avec une CI aussi)\n",
         ),
     };
     println!(
@@ -143,7 +150,7 @@ pub fn create(name: &str, kind: Kind, french: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The branch of the repository of a new application: the one its README pushes (`git push heroku main`).
+/// The branch of the repository of a new application.
 const BRANCH: &str = "main";
 
 /// `git init` in the folder of a new application, when `git` is there and

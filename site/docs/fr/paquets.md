@@ -15,7 +15,7 @@ Facile fait ce que fait [Paquets](https://github.com/maxlestage/Paquets), avec l
 | `req.header(nom)`, `req.cookie(nom)` | `req.header(nom)`, `req.cookie(nom)` : `Some(texte)` ou `None` |
 | `req.json::<T>()`, `req.form::<T>()`, `req.text()`, `req.bytes()` | `req.json()` (`Ok(valeur)` ou `Err(message)`), `req.form()` (un enregistrement de textes), `req.body()`, `req.bytes()` (une liste d'octets) |
 | `req.multipart()` | `req.multipart()` : `Ok({fields files})`, chaque fichier avec `save(chemin)`, `bytes()` et `body()` |
-| `ClientIp`, `ClientIpSource::heroku()` | `req.ip()`, `settings(app {client_ip: :heroku})` |
+| `ClientIp`, `ClientIpSource` | `req.ip()`, `settings(app {client_ip: :forwarded})` |
 | `req.state::<T>()`, `app.state(valeur)` | une valeur en haut d'`app.ry` (elle ne change jamais), ou le stockage clé-valeur `kv` (partagé par les workers) |
 | `req.db()` | `db.all(requete)`, `db.insert(modele enregistrement)`... partout où le code s'exécute |
 | `res::status(s).json(v)`, `(StatusCode, corps)` | `json(v s)`, `"texte" \|> status(s)` |

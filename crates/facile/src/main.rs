@@ -34,7 +34,7 @@ fn short_usage() -> String {
   facile test            run its tests
   facile check           find its mistakes, without running it
   facile add page NAME   add a page; also `add model`, `add api`, `add island`, `add auth`...
-  facile deploy heroku   write the files a deployment needs; also `docker`, `github`
+  facile deploy docker   write the files a deployment needs; also `github`
 
 Every command and option: facile help all",
         "Facile : des applications web écrites en Rythme.
@@ -44,7 +44,7 @@ Every command and option: facile help all",
   facile test            lance ses tests
   facile check           trouve ses erreurs, sans la lancer
   facile add page NOM    ajoute une page ; aussi `add model`, `add api`, `add island`, `add auth`...
-  facile deploy heroku   écrit les fichiers d'un déploiement ; aussi `docker`, `github`
+  facile deploy docker   écrit les fichiers d'un déploiement ; aussi `github`
 
 Toutes les commandes et les options : facile help all",
     )
@@ -71,9 +71,9 @@ Usage:
   facile add KIND ...      the same as `facile make:KIND ...`: `facile add page about`
   facile make:model, make:api, make:page, make:island, make:migration, make:test, make:auth,
   make:admin, make:deploy  generators: `facile make` lists them
-  facile deploy docker|heroku|github
-                           write the files of a deployment (Dockerfile, heroku.yml, app.json,
-                           GitHub Actions workflows): `facile help deploy`
+  facile deploy docker|github
+                           write the files of a deployment (Dockerfile, a GitHub Actions
+                           workflow): `facile help deploy`
   facile db:migrate [APP]  run the migrations that have not run yet
   facile db:status [APP]   list the migrations, and which ones ran
   facile db:seed [APP]     run the functions given to `seed(app ...)`
@@ -105,9 +105,9 @@ Utilisation :
   facile add GENRE ...     la même chose que `facile make:GENRE ...` : `facile add page about`
   facile make:model, make:api, make:page, make:island, make:migration, make:test, make:auth,
   make:admin, make:deploy  générateurs : `facile make` les liste
-  facile deploy docker|heroku|github
-                           écrit les fichiers d'un déploiement (Dockerfile, heroku.yml, app.json,
-                           workflows GitHub Actions) : `facile help deploy`
+  facile deploy docker|github
+                           écrit les fichiers d'un déploiement (Dockerfile, un workflow
+                           GitHub Actions) : `facile help deploy`
   facile db:migrate [APP]  exécute les migrations qui ne sont pas encore passées
   facile db:status [APP]   liste les migrations, et celles qui sont passées
   facile db:seed [APP]     exécute les fonctions données à `seed(app ...)`

@@ -168,7 +168,7 @@ The options change a preset too: `mw.shield({preset: :strict without: [:https] r
 
 ## HTTPS
 
-Behind Heroku's router, a proxy or a CDN, HTTPS is theirs: in production cookies are `Secure`, the shield sends HSTS (`Strict-Transport-Security`, one year), and `mw.https()` (part of the strict shield) redirects the requests the proxy says came in plain HTTP (`X-Forwarded-Proto: http`).
+Behind a proxy or a CDN, HTTPS is theirs: in production cookies are `Secure`, the shield sends HSTS (`Strict-Transport-Security`, one year), and `mw.https()` (part of the strict shield) redirects the requests the proxy says came in plain HTTP (`X-Forwarded-Proto: http`). Nothing is detected: the redirect comes from `mw.https()`, which you add, the `Secure` cookies from production (`facile serve`), and the visitor's address from `client_ip` ([below](#the-client-s-address-behind-a-proxy)). A proxy that does not send `X-Forwarded-Proto` must redirect to HTTPS itself.
 
 Without a proxy, the server speaks HTTPS itself, with TLS 1.2 and 1.3 and HTTP/2: `settings(app {tls: {cert: "fullchain.pem" key: "privkey.pem" redirect: 80}})`, or `TLS_CERT` and `TLS_KEY` (see [Deploying](/en/docs/deploy#https-without-a-proxy)). Then:
 
@@ -182,18 +182,18 @@ Without a proxy, the server speaks HTTPS itself, with TLS 1.2 and 1.3 and HTTP/2
 The rate limit counts requests **per address**, and `req.ip()` gives it to your handlers. By default it is the address of the connection: nothing a client writes can change it. Behind a proxy every connection comes from the proxy, and the visitor's address is in a header the proxy sets: say which one.
 
 ```rythme
-app("Shop") |> settings({client_ip: :heroku})
+app("Shop") |> settings({client_ip: :forwarded})
 ```
 
 | `client_ip` | The address is read from |
 |---|---|
 | `:direct` | the connection (the default) |
-| `:forwarded`, `:heroku` | the last address of `X-Forwarded-For`, the one the nearest proxy added: Heroku, Render, an AWS load balancer, one Nginx |
+| `:forwarded` | the last address of `X-Forwarded-For`, the one the nearest proxy added: your host's proxy, a load balancer, one Nginx |
 | `:cloudflare` | `CF-Connecting-IP` |
 | `:fly` | `Fly-Client-IP` |
 | `"x-real-ip"` | the header of that name, holding one address |
 
-On **Heroku** nothing is to write: Facile sees it runs there (the `DYNO` variable) and reads the address the router adds. Elsewhere behind a proxy, set `client_ip`: otherwise every visitor shares the proxy's address, and the rate limit counts them all together. When the header is missing or holds no address, the connection's address is used.
+Behind a proxy, always set `client_ip`: Facile does not guess it. Otherwise every visitor shares the proxy's address, and the rate limit counts them all together. When the header is missing or holds no address, the connection's address is used.
 
 > Only name a proxy when the application can be reached **only** through it. Otherwise anyone can send the header and choose their address. This is why `X-Forwarded-For` is not believed by default, and why its first addresses, which the client may have written, are never read.
 

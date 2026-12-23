@@ -648,9 +648,9 @@ mod pg {
 
     impl Postgres {
         pub fn open(url: &str) -> Result<Postgres, String> {
-            // Heroku Postgres asks for TLS with a certificate of its own: `sslmode=require`
-            // means encrypted, as libpq does, so certificates are not checked then.
-            let require_only = url.contains("sslmode=require") || std::env::var("DYNO").is_ok();
+            // `sslmode=require` means encrypted, as for libpq: the certificate, which may be
+            // the server's own, is not checked then.
+            let require_only = url.contains("sslmode=require");
             let tls = tokio_postgres_rustls::MakeRustlsConnect::new(crate::orm::tls::config(!require_only)?);
             // A server on this machine, or `sslmode=disable`: in clear.
             let local = ["@localhost", "@127.0.0.1", "@[::1]", "host=localhost", "host=/"].iter().any(|h| url.contains(h))

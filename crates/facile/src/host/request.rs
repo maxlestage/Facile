@@ -534,8 +534,8 @@ pub static ACCESSORS: [Builtin; 8] = [
         0,
         0,
         ip,
-        "The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :heroku})` names it.",
-        "L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :heroku})` le nomme."
+        "The client's address: the connection's, or the one a proxy gives when `settings(app {client_ip: :forwarded})` names it.",
+        "L'adresse du client : celle de la connexion, ou celle que donne un proxy quand `settings(app {client_ip: :forwarded})` le nomme."
     ),
     host!(
         "session",

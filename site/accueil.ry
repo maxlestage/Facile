@@ -149,7 +149,7 @@ fn demos(t) = section({class: "section" id: "essayer"} [
         island(compteur.component {depart: 0})
       ])
       div({class: "demo" "data-reveal": 1} [
-        span({class: "live"} "Rythme 1.0")
+        span({class: "live"} "Rythme 4.0")
         h3([t.demo_essai])
         p([t.demo_essai_texte])
         island(essai.component {code: essai.exemples[0][1]})
@@ -201,7 +201,7 @@ fn appel(t lang) = section({class: "section"} [
         div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile new mon-app && cd mon-app")])
         div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile dev")])
         div({class: "comment"} "✓ Facile · mon-app · http://localhost:3000")
-        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile deploy heroku")])
+        div([span({class: "prompt"} "$ ") span({class: "cmd"} "facile deploy docker")])
       ])
       div({class: "cta" style: {"justify-content": "center"}} [
         a({class: "btn btn-primary" href: textes.lien(lang "/docs/start") "data-magnetic": true} [t.commencer icones.fleche])

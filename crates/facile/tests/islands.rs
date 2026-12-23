@@ -334,3 +334,12 @@ fn the_documentation_says_what_the_modules_weigh() {
         assert!((said - scene_br).abs() <= 0.1, "{page} says {said}{unit}{brotli} for the 3D, scene.wasm is {scene_br:.2}");
     }
 }
+
+/// The site names the version of Facile in its header: this one.
+#[test]
+fn the_site_names_the_version_of_facile() {
+    let texts = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/textes.ry")).unwrap();
+    let version: Vec<&str> = env!("CARGO_PKG_VERSION").split('.').take(2).collect();
+    let line = format!("version = \"{}\"", version.join("."));
+    assert!(texts.lines().any(|l| l == line), "site/textes.ry must say `{line}`");
+}

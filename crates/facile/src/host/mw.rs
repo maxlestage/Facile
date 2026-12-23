@@ -817,7 +817,7 @@ pub static MW: &[Builtin] = &[
     host!("cache_control", "mw.cache_control(value)", 1, 1, cache_control,
         "A `Cache-Control` header on every response.", "Un en-tête `Cache-Control` sur chaque réponse."),
     host!("https", "mw.https()", 0, 0, https,
-        "Behind a proxy (Heroku), redirects `http://` to `https://` in production. A server that speaks HTTPS itself (`settings(app {tls: ...})`) redirects from its plain port: `{tls: {... redirect: 80}}`.", "Derrière un proxy (Heroku), redirige `http://` vers `https://` en production. Un serveur qui parle HTTPS lui-même (`settings(app {tls: ...})`) redirige depuis son port en clair : `{tls: {... redirect: 80}}`."),
+        "Behind a proxy, redirects `http://` to `https://` in production. A server that speaks HTTPS itself (`settings(app {tls: ...})`) redirects from its plain port: `{tls: {... redirect: 80}}`.", "Derrière un proxy, redirige `http://` vers `https://` en production. Un serveur qui parle HTTPS lui-même (`settings(app {tls: ...})`) redirige depuis son port en clair : `{tls: {... redirect: 80}}`."),
     host!("waf", "mw.waf(options)", 0, 1, waf,
         "A web application firewall: refuses SQL injections, XSS, path traversal, Log4Shell and command injections in paths, queries and headers (403). `{headers: false}` reads the path and the query only.",
         "Un pare-feu applicatif : refuse les injections SQL, le XSS, la remontée de dossiers, Log4Shell et les injections de commandes dans les chemins, les requêtes et les en-têtes (403). `{headers: false}` ne lit que le chemin et la requête."),

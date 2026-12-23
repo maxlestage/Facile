@@ -15,7 +15,7 @@ Facile does what [Paquets](https://github.com/maxlestage/Paquets) does, with the
 | `req.header(name)`, `req.cookie(name)` | `req.header(name)`, `req.cookie(name)`: `Some(text)` or `None` |
 | `req.json::<T>()`, `req.form::<T>()`, `req.text()`, `req.bytes()` | `req.json()` (`Ok(value)` or `Err(message)`), `req.form()` (a record of texts), `req.body()`, `req.bytes()` (a list of bytes) |
 | `req.multipart()` | `req.multipart()`: `Ok({fields files})`, each file with `save(path)`, `bytes()` and `body()` |
-| `ClientIp`, `ClientIpSource::heroku()` | `req.ip()`, `settings(app {client_ip: :heroku})` |
+| `ClientIp`, `ClientIpSource` | `req.ip()`, `settings(app {client_ip: :forwarded})` |
 | `req.state::<T>()`, `app.state(value)` | a value at the top of `app.ry` (it never changes), or the key-value store `kv` (shared by the workers) |
 | `req.db()` | `db.all(query)`, `db.insert(model record)`... wherever the code runs |
 | `res::status(s).json(v)`, `(StatusCode, body)` | `json(v s)`, `"text" \|> status(s)` |

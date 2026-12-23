@@ -89,7 +89,7 @@ The middlewares of `mw` are written in Rust and run in the engine, before the ca
 | `mw.idempotency()` | a `POST` or `PATCH` sent twice with the same `Idempotency-Key` runs once |
 | `mw.etag()` | an `ETag` on the responses of the handlers, and `304` when the browser has that version |
 | `mw.compress()` | Brotli or gzip for texts, JSON, SVG and WebAssembly of 1 kB or more, as the browser prefers them (the qualities of `Accept-Encoding`; Brotli when they are equal); computed once for cached responses |
-| `mw.timeout(10)` | a request that takes longer than 10 s gets 503 (see [Time and concurrency](#time-and-concurrency-mwtimeout-mwconcurrency)) |
+| `mw.timeout(10)` | a request that takes longer than 10 s gets 503 (see [Time and concurrency](#time-and-concurrency-mw-timeout-mw-concurrency)) |
 | `mw.concurrency(4)` | at most 4 requests in progress at once, on every worker; the others get 503 and `Retry-After` |
 | `mw.decompress()` | request bodies sent compressed (`Content-Encoding: gzip`, `deflate`, `br`) are read decompressed, before everything else; never more than the body limit once decompressed (`{max: bytes}`): 413 past it, without decompressing the rest, 400 for a body that is not what it says, 415 for another coding |
 | `mw.request_id()` | an `X-Request-Id` on every response |
@@ -166,7 +166,7 @@ app("Shop")
   |> middleware(mw.maintenance({retry_after: 600 exempt: ["/health"] allow: ["203.0.113.7"]}))
 ```
 
-While the `MAINTENANCE` variable of the environment is set (to something else than `0`, `false`, `off` or `no`), every request gets `503` with `Retry-After` (300 seconds when `retry_after` does not say) and `Cache-Control: no-store`: a page for browsers, `{"error": ...}` for programs, with your `message` when you give one. The paths of `exempt` (and what is below them) are still served, and the addresses of `allow` still get in, to check the site before opening it again. The variable is read when the server starts: `heroku config:set MAINTENANCE=1` starts it again in maintenance, `heroku config:unset MAINTENANCE` ends it. `{on: true}` and `{on: false}` decide in its place. Off, the middleware costs nothing: it is not there.
+While the `MAINTENANCE` variable of the environment is set (to something else than `0`, `false`, `off` or `no`), every request gets `503` with `Retry-After` (300 seconds when `retry_after` does not say) and `Cache-Control: no-store`: a page for browsers, `{"error": ...}` for programs, with your `message` when you give one. The paths of `exempt` (and what is below them) are still served, and the addresses of `allow` still get in, to check the site before opening it again. The variable is read when the server starts: start it again with `MAINTENANCE=1` to open maintenance, and without it to end it. `{on: true}` and `{on: false}` decide in its place. Off, the middleware costs nothing: it is not there.
 
 ## Time and concurrency: `mw.timeout()`, `mw.concurrency()`
 

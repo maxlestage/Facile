@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 /// What a connection checks of the server: its certificate against the
 /// usual authorities with `verify`, nothing otherwise (encrypted all the
-/// same: what `sslmode=require` means for libpq, and what the databases of
-/// Heroku, with certificates of their own, need).
+/// same: what `sslmode=require` means for libpq, and what a server with a
+/// certificate of its own needs).
 pub fn config(verify: bool) -> Result<rustls::ClientConfig, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());

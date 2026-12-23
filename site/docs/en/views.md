@@ -192,7 +192,9 @@ app("Tasks")
 | `icons: [{src sizes type purpose}]` | the icons; `type` is read from the file's name, `purpose` is `:any` or `:maskable` |
 | `start_url` | the page the icon opens (`"/"` without it) |
 | `display` | `:standalone` (without it), `:fullscreen`, `"minimal-ui"` or `:browser` |
-| `scope`, `id`, `orientation`, `lang`, `categories: [...]` | the other fields of the manifest |
+| `scope`, `id`, `orientation`, `lang`, `dir`, `categories: [...]` | the other fields of the manifest |
+| `shortcuts: [{name url short_name description icons}]` | the pages a long press on the icon opens; `name` and `url` are required |
+| `screenshots: [{src sizes type form_factor label}]` | the pictures of the installation's window; `src` and `sizes` are required, `form_factor` is `:narrow` (a phone) or `:wide` (a computer) |
 | `offline` | the page shown when a page was never visited and the network is down (the start page without it) |
 | `precache: [...]` | more addresses to download at installation (your stylesheet, a font); each one must exist: a missing file cancels the installation |
 | `network_only: [...]` | more path prefixes that always go to the network |

@@ -73,13 +73,12 @@ Chacune écrit du Rythme ordinaire, ajoute ses lignes à `app.ry` et un test ; l
 ## 6. Déployer
 
 ```sh
-facile deploy heroku      # Dockerfile, heroku.yml, app.json
-git add . && git commit -m "Première version"
-heroku create --stack container
-git push heroku main
+facile deploy docker      # Dockerfile, .dockerignore, .env.example
+docker build -t mon-app .
+docker run -p 3000:3000 -v mon-app-data:/app/data mon-app
 ```
 
-`facile deploy docker` écrit l'image seule ; `facile deploy github` ajoute des workflows qui testent chaque envoi et déploient les branches vertes, même depuis un téléphone. Voir [Déployer](/docs/deploy).
+Le volume `mon-app-data` garde la base. L'image tourne chez n'importe quel hébergeur Docker ; `facile deploy github` ajoute un workflow qui teste chaque envoi et fusionne les branches vertes. Voir [Déployer](/docs/deploy).
 
 `facile new mon-app --full` démarre avec tout cela d'un coup : une page, un modèle et son API REST, un îlot, et les fichiers d'un déploiement (voir [La commande facile](/docs/cli#une-nouvelle-application)).
 
@@ -90,7 +89,7 @@ git push heroku main
 - [Vues et SEO](/docs/views), [Îlots WebAssembly](/docs/islands) et [La 3D dans un îlot](/docs/3d) : les pages et les modèles, et des composants en Rythme dans le navigateur ;
 - [WebSocket](/docs/websocket) et [Flux et Server-Sent Events](/docs/streaming) : sockets, salons, îlots en direct, fils d'événements, corps faits au fil du temps ;
 - [Authentification](/docs/authentication) et [Panneau d'administration](/docs/admin) : sessions, comptes, et un panneau pour vos modèles ;
-- [Sécurité](/docs/security), [Exploitation](/docs/operations) et [Déployer](/docs/deploy) : le bouclier, bilan de santé et métriques, Docker, Heroku, HTTPS sans proxy ;
+- [Sécurité](/docs/security), [Exploitation](/docs/operations) et [Déployer](/docs/deploy) : le bouclier, bilan de santé et métriques, Docker, un serveur à vous, HTTPS sans proxy ;
 - [La commande facile](/docs/cli), [Générateurs](/docs/generators) et [Tests](/docs/testing) : `facile add`, `facile deploy`, `facile test`, `facile doctor` ;
 - [Référence](/docs/reference) : toutes les fonctions ;
 - [Venir de Paquets](/docs/paquets) : les noms de Paquets dans Facile, et ce qui diffère.

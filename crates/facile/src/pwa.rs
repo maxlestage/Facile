@@ -84,6 +84,71 @@ fn texts(v: &Value, k: &str) -> Vec<String> {
     }
 }
 
+/// The records of a list among the options.
+fn records(v: &Value, k: &str) -> Vec<Value> {
+    match field(v, k) {
+        Some(Value::List(l)) => l.iter().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// An icon: its address, its sizes, its type, its purpose.
+type Icon = (String, String, String, String);
+
+/// The icons `{src sizes type purpose}` of the application, or of a shortcut.
+fn icons_of(v: &Value) -> Vec<Icon> {
+    let mut icons = Vec::new();
+    for icon in records(v, "icons") {
+        let Some(src) = opt_text(&icon, "src") else { continue };
+        let kind = opt_text(&icon, "type").unwrap_or_else(|| crate::http::content_type(&src).to_string());
+        let sizes = opt_text(&icon, "sizes").unwrap_or_else(|| "any".into());
+        let purpose = field(&icon, "purpose").and_then(name_of).unwrap_or_else(|| "any".into());
+        icons.push((src, sizes, kind, purpose));
+    }
+    icons
+}
+
+fn icons_json(icons: &[Icon]) -> Json {
+    icons.iter().map(|(src, sizes, kind, purpose)| json!({"src": src, "sizes": sizes, "type": kind, "purpose": purpose})).collect()
+}
+
+/// `shortcuts: [{name url short_name description icons}]`.
+fn shortcuts(options: &Value) -> Vec<Json> {
+    let mut out = Vec::new();
+    for shortcut in records(options, "shortcuts") {
+        let mut m = Map::new();
+        for key in ["name", "short_name", "description", "url"] {
+            if let Some(v) = opt_text(&shortcut, key) {
+                m.insert(key.into(), json!(v));
+            }
+        }
+        let icons = icons_of(&shortcut);
+        if !icons.is_empty() {
+            m.insert("icons".into(), icons_json(&icons));
+        }
+        out.push(Json::Object(m));
+    }
+    out
+}
+
+/// `screenshots: [{src sizes type form_factor label}]`.
+fn screenshots(options: &Value) -> Vec<Json> {
+    let mut out = Vec::new();
+    for shot in records(options, "screenshots") {
+        let Some(src) = opt_text(&shot, "src") else { continue };
+        let mut m = Map::new();
+        m.insert("type".into(), json!(opt_text(&shot, "type").unwrap_or_else(|| crate::http::content_type(&src).to_string())));
+        m.insert("src".into(), json!(src));
+        for key in ["sizes", "form_factor", "label"] {
+            if let Some(v) = opt_text(&shot, key) {
+                m.insert(key.into(), json!(v));
+            }
+        }
+        out.push(Json::Object(m));
+    }
+    out
+}
+
 /// The start page as a path of the site (`./` and `.` are the root).
 fn start_page(start: &str) -> String {
     match start {
@@ -180,24 +245,17 @@ impl Pwa {
         }
         m.insert("theme_color".into(), json!(theme_color));
         m.insert("background_color".into(), json!(opt_text(options, "background_color").unwrap_or_else(|| "#ffffff".into())));
-        if let Some(v) = opt_text(options, "lang") {
-            m.insert("lang".into(), json!(v));
+        for key in ["lang", "dir"] {
+            if let Some(v) = opt_text(options, key) {
+                m.insert(key.into(), json!(v));
+            }
         }
         let categories = texts(options, "categories");
         if !categories.is_empty() {
             m.insert("categories".into(), json!(categories));
         }
         // The icons: `{src sizes type purpose}`, or Facile's.
-        let mut icons: Vec<(String, String, String, String)> = Vec::new();
-        if let Some(Value::List(list)) = field(options, "icons") {
-            for icon in list.iter() {
-                let Some(src) = opt_text(icon, "src") else { continue };
-                let kind = opt_text(icon, "type").unwrap_or_else(|| crate::http::content_type(&src).to_string());
-                let sizes = opt_text(icon, "sizes").unwrap_or_else(|| "any".into());
-                let purpose = field(icon, "purpose").and_then(name_of).unwrap_or_else(|| "any".into());
-                icons.push((src, sizes, kind, purpose));
-            }
-        }
+        let mut icons = icons_of(options);
         let mut apple = None;
         if icons.is_empty() {
             icons = ICONS
@@ -214,15 +272,16 @@ impl Pwa {
                 .max_by_key(|(_, sizes, _, _)| sizes.split('x').next().and_then(|w| w.parse::<u32>().ok()))
                 .map(|(src, _, _, _)| src.clone())
         });
-        m.insert(
-            "icons".into(),
-            Json::Array(
-                icons
-                    .iter()
-                    .map(|(src, sizes, kind, purpose)| json!({"src": src, "sizes": sizes, "type": kind, "purpose": purpose}))
-                    .collect(),
-            ),
-        );
+        m.insert("icons".into(), icons_json(&icons));
+        // The pages a long press on the icon opens, and the pictures of the installation's window.
+        let shortcuts = shortcuts(options);
+        if !shortcuts.is_empty() {
+            m.insert("shortcuts".into(), Json::Array(shortcuts));
+        }
+        let screenshots = screenshots(options);
+        if !screenshots.is_empty() {
+            m.insert("screenshots".into(), Json::Array(screenshots));
+        }
         let manifest = Json::Object(m.clone()).to_string();
         let localized = start_url.contains(LANG);
 
@@ -353,6 +412,11 @@ impl Pwa {
                     *text = text.replace(LANG, lang);
                 }
             }
+            for shortcut in m.get_mut("shortcuts").and_then(Json::as_array_mut).into_iter().flatten() {
+                if let Some(Json::String(text)) = shortcut.get_mut("url") {
+                    *text = text.replace(LANG, lang);
+                }
+            }
         }
         Json::Object(m).to_string()
     }
@@ -367,9 +431,10 @@ const ACCOUNT_PAGES = __ACCOUNT_PAGES__;
 const OFFLINE = __OFFLINE__;
 
 self.addEventListener("install", (event) => {
+  // "reload": from the server, never an old copy of the browser's own cache.
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE))
+      .then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "reload" }))))
       .then(() => self.skipWaiting()),
   );
 });

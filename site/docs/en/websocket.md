@@ -299,10 +299,10 @@ Also:
 ## In production
 
 - **Over the server's own HTTPS** (`settings(app {tls: ...})`, see [Deploying](/en/docs/deploy#https-without-a-proxy)), sockets open with `wss://` on the same port, as they are. A browser that speaks HTTP/2 with the server opens a WebSocket on a second connection, in HTTP/1.1, by itself.
-- **Heroku** supports WebSocket (use `wss://` with your application's HTTPS address). Its router closes a connection that stays silent for 55 seconds: the pings of every 30 seconds keep it open, with nothing to write.
+- **Your host's proxy** must support WebSocket (use `wss://` with your application's HTTPS address). Many proxies close a connection that stays silent for a minute: the pings of every 30 seconds keep it open, with nothing to write.
 - **Behind Nginx**, the proxy must pass the upgrade, and the `Host` header for the origin check: `proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host;`. Caddy does it by itself.
 - **Restarts**: when the server stops (a deployment, `SIGTERM`), every socket gets its `:close` event and is closed with the code `1001`. Islands connect again by themselves; make your own scripts do the same, which they need anyway for network drops.
-- **Several servers**: rooms live in the memory of one server, shared by its workers. With several dynos or machines, a broadcast reaches the sockets of the server where it was made: keep such an application on one server, or send what must reach everyone through each server (a route called on each, a queue they all read).
+- **Several servers**: rooms live in the memory of one server, shared by its workers. With several containers or machines, a broadcast reaches the sockets of the server where it was made: keep such an application on one server, or send what must reach everyone through each server (a route called on each, a queue they all read).
 - A WebSocket uses HTTP/1.1.
 
 ## Testing
@@ -341,4 +341,4 @@ In a browser, the console does it too: `new WebSocket("ws://localhost:3000/echo"
 - [WebAssembly islands](/en/docs/islands): the effects of a component.
 - [Authentication](/en/docs/authentication): `req.user()`, `auth.login_required`.
 - [Security](/en/docs/security): the shield in front of every handshake.
-- [Deploying](/en/docs/deploy): WebSocket works on Heroku as it is.
+- [Deploying](/en/docs/deploy): Docker, a server of yours, a proxy in front.

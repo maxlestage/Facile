@@ -241,7 +241,7 @@ pub struct Settings {
     pub port: Option<u16>,
     /// `settings(app {quiet: true})`: no startup line, no request log.
     pub quiet: bool,
-    /// `settings(app {client_ip: :heroku})`: where the client's address is read.
+    /// `settings(app {client_ip: :forwarded})`: where the client's address is read.
     pub client_ip: IpSource,
     /// `settings(app {tls: {cert: "cert.pem" key: "key.pem"}})`: HTTPS in the server.
     pub tls: Option<TlsSettings>,
@@ -313,30 +313,19 @@ pub fn choose_port(option: Option<u16>, env: Option<&str>, setting: Option<u16>)
     option.or_else(|| env.and_then(|p| p.trim().parse().ok())).or(setting).unwrap_or(3000)
 }
 
-/// Where the client's address is read when the application does not say:
-/// from the connection, and behind Heroku's router (which sets `DYNO`)
-/// from the address the router adds to `X-Forwarded-For`.
-pub fn default_ip_source() -> IpSource {
-    static HEROKU: OnceLock<bool> = OnceLock::new();
-    if *HEROKU.get_or_init(|| std::env::var_os("DYNO").is_some_and(|d| !d.is_empty())) {
-        IpSource::Forwarded
-    } else {
-        IpSource::Direct
-    }
-}
-
 /// `client_ip` as the application wrote it (`settings` checked it).
 fn ip_source(v: Option<&Value>) -> IpSource {
     match v {
         Some(Value::Symbol(s)) => match &*s.name() {
-            "forwarded" | "heroku" => IpSource::Forwarded,
+            "forwarded" => IpSource::Forwarded,
             "cloudflare" => IpSource::Header("cf-connecting-ip"),
             "fly" => IpSource::Header("fly-client-ip"),
             _ => IpSource::Direct,
         },
         // Kept for the life of the process: applications are loaded a few times, not per request.
         Some(Value::Text(name)) => IpSource::Header(Box::leak(name.to_ascii_lowercase().into_boxed_str())),
-        _ => default_ip_source(),
+        // Nothing said: the address of the connection.
+        _ => IpSource::Direct,
     }
 }
 

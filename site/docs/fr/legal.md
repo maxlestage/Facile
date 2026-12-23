@@ -4,11 +4,11 @@ Ce site présente Facile, conçu et développé par Maxime Nathan Lestage. Son c
 
 ## Hébergement
 
-Le site est servi par Facile lui-même, depuis l'hébergeur choisi pour le déployer (par exemple Heroku, Salesforce, Inc., 415 Mission Street, San Francisco, CA 94105, États-Unis).
+Le site est un export statique de l'application (des pages HTML, des scripts et des images), hébergé sur GitHub Pages : GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.
 
 ## Propriété intellectuelle
 
-© 2026 Maxime Nathan Lestage. Tous droits réservés. Facile, les textes et le code du site sont sous [licence propriétaire](https://github.com/maxlestage/Facile/blob/master/LICENSE) : utiliser les versions officielles est gratuit et vos applications sont à vous, mais copier, modifier ou redistribuer Facile demande un accord écrit. Les noms et marques cités (Rust, Heroku, GitHub...) appartiennent à leurs propriétaires.
+© 2026 Maxime Nathan Lestage. Tous droits réservés. Facile, les textes et le code du site sont sous [licence propriétaire](https://github.com/maxlestage/Facile/blob/master/LICENSE) : utiliser les versions officielles est gratuit et vos applications sont à vous, mais copier, modifier ou redistribuer Facile demande un accord écrit. Les noms et marques cités (Rust, GitHub...) appartiennent à leurs propriétaires.
 
 ## Contact
 

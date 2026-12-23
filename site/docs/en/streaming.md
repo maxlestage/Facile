@@ -112,7 +112,7 @@ The step runs when the request is over: what it needs goes in the state (`stream
 - **Idle connections**: a connection that writes nothing for 75 s is closed, like any connection. The comments of `keep_alive` keep the clients of `on_sse` and `sse.stream` alive; a `stream` that is quiet longer than that should send something.
 - **When the server stops** (SIGTERM), every stream ends with its last piece, and the browsers connect again elsewhere.
 - **HTTP/1.1**: a browser opens at most six connections to a site, and an `EventSource` keeps one. Over HTTP/2 and HTTP/3, they are streams of one connection, without that limit.
-- **Behind a proxy**: Heroku's router passes the events as they come, and closes a connection silent for 55 s: `keep_alive` (15 s) stays below. Nginx needs `proxy_buffering off` (the responses say `X-Accel-Buffering: no`, which Nginx follows).
+- **Behind a proxy**: many close a connection that stays silent for a minute; `keep_alive` (15 s) stays below. Nginx needs `proxy_buffering off` (the responses say `X-Accel-Buffering: no`, which Nginx follows).
 - **Compression**: `mw.compress` leaves these bodies as they are.
 
 ## In tests

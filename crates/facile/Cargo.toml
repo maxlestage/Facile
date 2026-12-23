@@ -26,7 +26,7 @@ templates = ["dep:minijinja"]
 nuage = ["dep:nuage", "dep:memoire-orm"]
 ## SQLite databases (`DATABASE_URL=sqlite://app.db`), compiled in.
 sqlite = ["dep:rusqlite"]
-## PostgreSQL, with TLS (Heroku Postgres, Supabase...).
+## PostgreSQL, with TLS (`postgres://...`).
 postgres = ["dep:postgres", "dep:tokio-postgres-rustls", "tls"]
 ## MySQL and MariaDB (`mysql://...`, `mariadb://...`), with TLS.
 mysql = ["dep:mysql", "tls"]

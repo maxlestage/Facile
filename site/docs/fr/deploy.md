@@ -8,73 +8,76 @@ facile serve mon-app --port 8080 --workers 4
 
 ## Docker
 
-`facile deploy docker` (ou `heroku`, `github` ; `facile new --full` aussi) écrit un `Dockerfile` pour une image légère : l'installeur de Rythme, puis `rythme install facile`, y posent les programmes prêts à l'emploi (sans Rust), avec l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs. [HTTP/3](#http-3) et [MongoDB](#bases-de-donnees) demandent Facile compilé depuis sa source, dans une étape de compilation (plus bas).
+`facile deploy docker` (ou `github` ; `facile new --full` aussi) écrit un `Dockerfile` pour une image légère : l'installeur de Rythme, puis `rythme install facile`, y posent les programmes prêts à l'emploi (sans Rust), avec l'application, lancée par un utilisateur qui n'est pas root (`app`, uid 10001), à qui appartient `/app/data` et qui ne peut écrire nulle part ailleurs. Ces programmes connaissent aussi [HTTP/3](#http-3) et [MongoDB](#bases-de-donnees).
 
 ```sh
 docker build -t mon-app .
 docker run -p 3000:3000 -v mon-app-data:/app/data mon-app
 ```
 
-Une application qui a des modèles garde ses données avec [Nuage DB](/docs/nuage) dans le dossier `data/` (`/app/data` dans l'image) : montez-le comme un volume, comme ci-dessus, ou nommez une autre base (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///data/app.db`). `.dockerignore` tient votre propre `data/` et `.env` hors de l'image.
+Une application qui a des modèles garde ses données avec [Nuage DB](/docs/nuage) dans le dossier `data/` (`/app/data` dans l'image) : montez-le comme un volume, comme ci-dessus, ou nommez une autre base (`-e NUAGE_URL=... -e NUAGE_TOKEN=...`, `-e DATABASE_URL=sqlite:///app/data/app.db`, dans le même volume). `.dockerignore` tient votre propre `data/` et `.env` hors de l'image.
 
-## Heroku
-
-`facile deploy heroku` écrit `heroku.yml` et `app.json` à côté du `Dockerfile`. Commitez-les, puis (l'extension seulement pour une application qui a des modèles ou des comptes ; `facile deploy heroku` affiche ces lignes) :
+L'image tourne chez n'importe quel hébergeur qui fait tourner Docker. Donnez-lui là-bas ses réglages, en variables du conteneur :
 
 ```sh
-heroku create mon-app --stack container
-heroku addons:create heroku-postgresql:essential-0
-heroku config:set APP_KEY="$(openssl rand -base64 48)"    # pour les sessions et les comptes
-git push heroku main
+docker run -d --restart unless-stopped -p 3000:3000 -v mon-app-data:/app/data \
+  -e APP_KEY="..." mon-app
 ```
 
-Heroku donne `PORT` et `DATABASE_URL` ; Facile se connecte à PostgreSQL en TLS et crée les tables au démarrage (`DATABASE_URL` l'emporte sur le dossier de `nuage("data")`, que le disque de Heroku ne garderait pas ; avec `NUAGE_URL` et `NUAGE_TOKEN`, l'application tourne à la place sur votre serveur Nuage DB). Avec un autre module, donnez son URL à `DATABASE_URL` : `heroku config:set DATABASE_URL=$(heroku config:get JAWSDB_URL)` pour MySQL (JawsDB), de même avec `REDIS_URL` pour Heroku Key-Value Store (son certificat `rediss://` est accepté tel quel sur Heroku). `APP_KEY` est la clé qui signe les sessions et les connexions (voir [Authentification](/docs/authentication)) ; un bouton Heroku ou une application de revue, qui lisent `app.json`, en reçoivent une toute faite. Derrière le routeur de Heroku, `req.ip()` et la limite de débit lisent l'adresse que le routeur ajoute à `X-Forwarded-For` (Facile voit `DYNO` : rien à régler), et `mw.https()` redirige vers HTTPS.
+`APP_KEY` est la clé qui signe les sessions et les connexions (`openssl rand -base64 48` en fait une ; voir [Authentification](/docs/authentication)) : gardez la même d'un démarrage à l'autre. Chez un hébergeur qui vide le disque à chaque démarrage, pas de volume : nommez une [base](#bases-de-donnees) sur un serveur, `DATABASE_URL` ou `NUAGE_URL` avec `NUAGE_TOKEN` (elles l'emportent sur le dossier de `nuage("data")`). Quand l'hébergeur choisit le port, il le donne dans `PORT`, que Facile lit.
 
-Derrière un autre proxy (Render, Fly.io, Cloudflare, Nginx), dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`, `:fly`, `:cloudflare` (voir [Sécurité](/docs/security)). Sans cela, tous les visiteurs ont l'adresse du proxy et partagent une seule limite de débit.
+## Un serveur à vous
 
-Les WebSockets (`on_ws`) marchent sur Heroku tels quels, en `wss://` avec l'adresse de l'application : le serveur envoie un ping aux sockets silencieux toutes les 30 secondes, sous les 55 secondes du routeur de Heroku. Derrière Nginx, le proxy doit transmettre le changement de protocole et l'en-tête `Host` (voir [WebSocket](/docs/websocket)). Les salons vivent dans la mémoire d'un serveur : avec plusieurs dynos, une diffusion atteint les sockets du dyno où elle a été faite.
+Sur une machine sans Docker, le programme `facile` suffit : `rythme install facile --dir /usr/local/bin` l'y pose, prêt à l'emploi. Copiez le dossier de l'application (sans `data/` ni `.env`), puis laissez systemd la lancer, avec un utilisateur à elle :
 
-### Depuis GitHub, même depuis un téléphone
+```ini
+# /etc/systemd/system/mon-app.service
+[Unit]
+Wants=network-online.target
+After=network-online.target
 
-`facile deploy github` écrit, avec les fichiers de Heroku, deux workflows GitHub, qui mettent l'application en ligne sans la CLI de Heroku ni ordinateur : chaque étape ci-dessous se fait dans le navigateur d'un téléphone.
+[Service]
+User=app
+WorkingDirectory=/srv/mon-app
+ExecStart=/usr/local/bin/facile serve . --port 3000
+# APP_KEY=..., DATABASE_URL=... : un fichier que seul root peut lire.
+EnvironmentFile=/etc/mon-app.env
+Restart=always
 
-| Fichier | Nom dans l'onglet Actions | Tourne | Fait |
-|---|---|---|---|
-| `.github/workflows/ci.yml` | **CI** | à chaque envoi et pull request, et à la main | `facile check .` et `facile test .` ; quand ils passent, fusionne la branche dans la branche par défaut (`main`) et lance le déploiement |
-| `.github/workflows/heroku.yml` | **Deploy to Heroku** | après chaque fusion, à un envoi sur la branche par défaut, à la main | envoie le code à Heroku, qui construit l'image de `heroku.yml`, et écrit l'adresse de l'application dans le résumé du run |
-
-**La fusion.** Seulement pour les envois, sur toute branche sauf celle par défaut, et jamais pour une branche dont le nom commence par `wip/` (`wip/nouveau-design` : testée, jamais fusionnée, pour le travail en cours). Une branche partie de la branche par défaut la fait avancer ; une que la branche par défaut a laissée derrière est fusionnée par un commit `Merge branch '...' into main (auto-merge)`. Une branche déjà dedans ne change rien ; les fusions s'attendent l'une l'autre. Un conflit fait échouer le job et laisse la branche par défaut telle quelle : ramenez-la dans votre branche, corrigez, envoyez à nouveau. Le job lance ensuite le déploiement lui-même, puisqu'un envoi fait par un workflow ne lance aucun autre workflow.
-
-**Régler le déploiement**, une fois, sur github.com (l'application GitHub ne montre pas ces réglages) : le dépôt, **Settings → Secrets and variables → Actions**.
-
-| Nom | Sorte | Valeur |
-|---|---|---|
-| `HEROKU_API_KEY` | secret | la clé d'API de votre compte Heroku : dashboard.heroku.com, **Account settings → API Key → Reveal** (ou un jeton à part : **Applications → Create authorization**) |
-| `HEROKU_APP_NAME` | variable | le nom de l'application Heroku ; le workflow la crée (stack container, un `APP_KEY` fait pour elle, `FACILE_ENV=production`) quand elle n'existe pas |
-| `HEROKU_REGION` | variable, facultative | `us` (par défaut) ou `eu`, lue quand l'application est créée |
-
-Sans le secret et la variable, le déploiement est sauté avec une note, et le run reste vert.
-
-**Déployer depuis un téléphone**, ensuite : modifiez un fichier sur github.com (le crayon), choisissez **Create a new branch for this commit**, confirmez. **CI** le vérifie et le teste ; vert, il fusionne la branche et lance **Deploy to Heroku** ; quelques minutes plus tard (la première construction compile `facile`, ce qui prend un moment), la nouvelle version est en ligne. **Pour redéployer à la main** (après avoir changé une variable de configuration, par exemple) : **Actions → Deploy to Heroku → Run workflow**, sur la branche par défaut. Heroku ne publie qu'une construction réussie : quand une échoue, la version d'avant reste en ligne, et le journal du run dit pourquoi.
-
-L'application que crée ce workflow n'a pas de module de base de données : ajoutez **Heroku Postgres** dans son onglet **Resources** (Heroku donne alors `DATABASE_URL`), ou donnez `NUAGE_URL` et `NUAGE_TOKEN` dans ses **Settings → Config Vars**, avant d'y garder des données : le disque de Heroku est vidé à chaque démarrage.
-
-### Avec le buildpack Rust
-
-Avec le buildpack Rust (`emk/rust`) plutôt que le stack container, le dépôt de Facile montre le montage pour son propre site : `RustConfig` saute la construction par défaut et lance `heroku-build.sh`, qui construit la commande `facile` dans `bin/`, et le `Procfile` sert l'application :
+[Install]
+WantedBy=multi-user.target
+```
 
 ```sh
-heroku buildpacks:set emk/rust
-heroku stack:set heroku-24
+sudo useradd --system app                # une fois : l'utilisateur du service
+sudo systemctl enable --now mon-app      # la lance, et la relance avec la machine
+sudo systemctl restart mon-app           # après une nouvelle version des fichiers
 ```
 
-```text
-web: exec bin/facile serve site
+`systemctl stop` envoie `SIGTERM` : le serveur finit ce qu'il est en train de répondre. L'utilisateur `app` doit pouvoir écrire dans `data/` quand l'application y garde ses données.
+
+## Derrière un proxy
+
+Derrière un proxy (celui de votre hébergeur, Nginx, Caddy, un CDN), dites où est l'adresse du visiteur : `settings(app {client_ip: :forwarded})`, ou `:cloudflare`, `:fly`, le nom d'un en-tête (voir [Sécurité](/docs/security#l-adresse-du-client-derriere-un-proxy)). Elle n'est jamais devinée : sans ce réglage, tous les visiteurs ont l'adresse du proxy et partagent une seule limite de débit. HTTPS est alors l'affaire du proxy : en production les cookies sont `Secure` sans aucun réglage, et `mw.https()` (qui fait partie du bouclier strict) redirige vers HTTPS les requêtes dont le proxy dit qu'elles sont arrivées en HTTP en clair ; le proxy doit pour cela envoyer `X-Forwarded-Proto`.
+
+```rythme
+app("Boutique")
+  |> on_get("/" accueil)
+  |> settings({client_ip: :forwarded})
+  |> middleware(mw.https())
 ```
+
+Les WebSockets (`on_ws`) passent à travers un proxy, en `wss://` avec l'adresse de l'application : le serveur envoie un ping aux sockets silencieux toutes les 30 secondes, ce qui les garde ouverts derrière un proxy qui ferme les connexions silencieuses au bout d'une minute. Le proxy doit transmettre le changement de protocole et l'en-tête `Host` (voir [WebSocket](/docs/websocket)). Les salons vivent dans la mémoire d'un serveur : avec plusieurs, une diffusion atteint les sockets du serveur où elle a été faite.
+
+## GitHub Actions
+
+`facile deploy github` écrit, avec les fichiers de Docker, un workflow GitHub, `.github/workflows/ci.yml` (**CI** dans l'onglet Actions). À chaque envoi et pull request, et à la main, il lance `facile check .` et `facile test .` ; quand ils passent, il fusionne la branche dans la branche par défaut (`main`). Il ne demande aucun secret et ne déploie rien : votre hébergeur construit l'image du `Dockerfile` depuis la branche par défaut, ou vous le faites.
+
+**La fusion.** Seulement pour les envois, sur toute branche sauf celle par défaut, et jamais pour une branche dont le nom commence par `wip/` (`wip/nouveau-design` : testée, jamais fusionnée, pour le travail en cours). Une branche partie de la branche par défaut la fait avancer ; une que la branche par défaut a laissée derrière est fusionnée par un commit `Merge branch '...' into main (auto-merge)`. Une branche déjà dedans ne change rien ; les fusions s'attendent l'une l'autre. Un conflit fait échouer le job et laisse la branche par défaut telle quelle : ramenez-la dans votre branche, corrigez, envoyez à nouveau. Un envoi fait par un workflow ne lance aucun autre workflow : celui que vous ajoutez pour suivre les fusions demande `workflow_run`, pas `push`.
 
 ## HTTPS sans proxy
 
-Sur Heroku et derrière la plupart des proxys et des CDN, HTTPS est géré devant l'application, qui continue de parler HTTP en clair : rien à faire. Sur votre propre machine, le serveur parle HTTPS lui-même. Donnez-lui un certificat et sa clé privée, deux fichiers PEM :
+Derrière la plupart des proxys et des CDN, HTTPS est géré devant l'application, qui continue de parler HTTP en clair (voir [Derrière un proxy](#derriere-un-proxy)). Sur votre propre machine, le serveur parle HTTPS lui-même. Donnez-lui un certificat et sa clé privée, deux fichiers PEM :
 
 ```rythme
 app("Boutique")
@@ -197,7 +200,7 @@ docker build -t mon-app .
 docker run -p 443:443/tcp -p 443:443/udp -p 80:80 -v /etc/facile:/etc/facile:ro -v mon-app-data:/app/data mon-app
 ```
 
-Le certificat reste sur la machine, monté en lecture seule ; `--features "http3 mongodb"` compile les deux.
+Le certificat reste sur la machine, monté en lecture seule.
 
 QUIC lui-même (le chiffrement, les pertes, la congestion) est celui de [quinn-proto](https://github.com/quinn-rs/quinn), le protocole de quinn en machine à états : la boucle d'événements du worker lui donne les datagrammes et l'heure, sans thread ni runtime à lui. HTTP/3 et sa compression d'en-têtes (QPACK, utilisé sans sa table dynamique : un bloc d'en-têtes n'attend jamais un autre flux) sont écrits pour le moteur.
 
@@ -213,23 +216,24 @@ Les deux sont solides. Le HTTPS du serveur, c'est un seul programme à faire tou
 
 | Où vous déployez | Base |
 |---|---|
-| une machine ou un conteneur dont le disque reste | `sqlite:///data/app.db`, `NUAGE_URL=/data/nuage` (Nuage DB dans un dossier), ou `memory:///data/app.facile` pour une petite application (montez `/data` en volume) |
-| Heroku, Render, Fly.io... (le disque est vidé à chaque démarrage) | un serveur : `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`, ou un serveur Nuage DB (`NUAGE_URL=https://...` et `NUAGE_TOKEN`) |
+| une machine ou un conteneur dont le disque reste | `sqlite://data/app.db`, `NUAGE_URL=data` (Nuage DB dans un dossier), ou `memory://data/app.facile` pour une petite application : le dossier `data/` de l'application, qui doit exister pour SQLite (avec Docker il existe, `/app/data` : montez-le en volume) |
+| un hébergeur dont le disque est vidé à chaque démarrage | un serveur : `postgres://...`, `mysql://...`, `redis://...`, `mongodb://...`, ou un serveur Nuage DB (`NUAGE_URL=https://...` et `NUAGE_TOKEN`) |
 
 Une base dans un fichier (`sqlite://`, `memory://fichier`, Nuage DB dans un dossier) appartient à un seul processus serveur : un conteneur, pas plusieurs.
 
-Sur Heroku, une phase de livraison exécute les migrations avant que la nouvelle version ne reçoive les requêtes (elles s'exécutent aussi au démarrage du serveur) :
+Un serveur dont le certificat est le sien (auto-signé) s'accepte dans l'adresse : `?sslmode=require` pour PostgreSQL et MySQL, `#insecure` (ou `?insecure=true`) pour `rediss://`. La connexion est chiffrée, mais le certificat n'est pas vérifié : gardez cela pour un réseau privé.
 
-```text
-release: bin/facile db:migrate site
-web: exec bin/facile serve site
+Quand votre hébergeur sait lancer une commande avant que la nouvelle version ne reçoive les requêtes, donnez-lui les migrations (elles s'exécutent aussi au démarrage du serveur) :
+
+```sh
+facile db:migrate mon-app
 ```
 
 `facile` contient SQLite, PostgreSQL, MySQL/MariaDB, Redis et Nuage DB. MongoDB aussi, dans le programme qu'installe `rythme install facile`.
 
 ## Bilan de santé et métriques
 
-`health(app)` donne aux répartiteurs de charge et aux plateformes de conteneurs un `GET /health` à interroger (`200`, ou `503` quand la base ne répond pas), et `metrics(app)` un `GET /metrics` pour Prometheus. Derrière un proxy comme le routeur de Heroku, les métriques demandent `METRICS_TOKEN` : voir [Exploitation](/docs/operations).
+`health(app)` donne aux répartiteurs de charge et aux plateformes de conteneurs un `GET /health` à interroger (`200`, ou `503` quand la base ne répond pas), et `metrics(app)` un `GET /metrics` pour Prometheus. Derrière un proxy, les métriques demandent `METRICS_TOKEN` : voir [Exploitation](/docs/operations).
 
 ## Variables d'environnement
 
@@ -246,7 +250,6 @@ web: exec bin/facile serve site
 | `NUAGE_ADMIN_TOKEN` | lu par `facile nuage create` et `facile nuage list` seulement, depuis votre terminal : le jeton de gestion du serveur |
 | `TLS_CERT`, `TLS_KEY` | deux fichiers PEM, le certificat et sa clé privée : le serveur parle HTTPS et HTTP/2 lui-même (voir [HTTPS sans proxy](#https-sans-proxy) ; HTTP/3 avec `{tls: {http3: true}}`). L'emportent sur `settings(app {tls: ...})` |
 | `FACILE_ENV` | `development` pour les erreurs détaillées avec `facile serve` |
-| `DYNO` | posée par Heroku : l'adresse du client est alors lue auprès de son routeur |
 | `METRICS_TOKEN` | avec `metrics(app)` : le jeton qui lit `/metrics` (`Authorization: Bearer ...`) |
 | `APP_KEY` | la clé qui signe les sessions et les connexions, 32 octets ou plus (`openssl rand -base64 48`) ; sans elle, une clé est tirée au hasard à chaque démarrage |
 | `APP_KEY_PREVIOUS` | les clés qu'`APP_KEY` remplace, séparées par des virgules : ce qu'elles ont signé est encore lu |

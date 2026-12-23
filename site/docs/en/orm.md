@@ -7,7 +7,7 @@ Facile's ORM describes data with **models**, looks for it with **queries** that 
 | `memory://` (the default) | in memory, shared by the workers, emptied when the server stops | always |
 | `memory://data/app.facile` | in memory, kept in a file and read back at startup | always |
 | `sqlite://app.db` | SQLite, in a file: nothing to install | yes |
-| `postgres://user:pass@host/db` | PostgreSQL, over TLS (Heroku Postgres, Supabase...) | yes |
+| `postgres://user:pass@host/db` | PostgreSQL, over TLS (`?sslmode=require` when the certificate is the server's own) | yes |
 | `mysql://user:pass@host/db`, `mariadb://...` | MySQL and MariaDB | yes |
 | `redis://host:6379`, `rediss://...` | Redis | yes |
 | `mongodb://host/db`, `mongodb+srv://...` | MongoDB | with the feature `mongodb` |
@@ -500,7 +500,7 @@ Every feature of this page works on each of them: models, added columns, validat
 
 The file is text, one change per line, each with a checksum. A change is added at the end, in one write, when it is kept (at the end of its transaction): it survives a crash of the server. A line cut short by a crash is recognised by its checksum and dropped at the next start (a copy of the file is kept next to it, with `.damaged`). From time to time, and at each start, the file is written whole again, shorter: to a file next to it, which then takes its place at once, so the file is never half written.
 
-It needs a disk that stays (not Heroku's), and one server process: two processes must not open the same file.
+It needs a disk that stays, and one server process: two processes must not open the same file.
 
 **Encrypted.** With `MEMORY_ENCRYPTION_KEY`, the file is encrypted: nothing of the tables can be read in it, and it does not open without its key.
 
@@ -518,7 +518,7 @@ Tables are made in `utf8mb4` with the collation `utf8mb4_bin`: texts are compare
 
 ### Redis
 
-`redis://host:6379`, `redis://:password@host:6379/0`, `rediss://...` for TLS (add `#insecure` when the certificate is the server's own, as on Heroku). Each row is a JSON object in a hash, readable by other programs (`HGET facile:{tasks}:rows 1`); `?prefix=shop` puts another word than `facile` in front of the keys, so that several applications share one server.
+`redis://host:6379`, `redis://:password@host:6379/0`, `rediss://...` for TLS (add `#insecure` or `?insecure=true` when the certificate is the server's own: encrypted, the certificate not checked). Each row is a JSON object in a hash, readable by other programs (`HGET facile:{tasks}:rows 1`); `?prefix=shop` puts another word than `facile` in front of the keys, so that several applications share one server.
 
 A row asked for by its id is read alone. Any other query reads the rows of its table and is run on them by Facile, like `memory://`: right for thousands of rows, not for millions. Each write is one script that Redis runs alone; a transaction is sent whole at its end, and refused (then run again) when another client changed its tables meanwhile.
 

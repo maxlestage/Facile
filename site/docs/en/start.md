@@ -73,13 +73,12 @@ Each writes ordinary Rythme, adds its lines to `app.ry` and a test; read it, cha
 ## 6. Deploy
 
 ```sh
-facile deploy heroku      # Dockerfile, heroku.yml, app.json
-git add . && git commit -m "First version"
-heroku create --stack container
-git push heroku main
+facile deploy docker      # Dockerfile, .dockerignore, .env.example
+docker build -t my-app .
+docker run -p 3000:3000 -v my-app-data:/app/data my-app
 ```
 
-`facile deploy docker` writes the image alone; `facile deploy github` adds workflows that test each push and deploy the green branches, even from a phone. See [Deploying](/en/docs/deploy).
+The volume `my-app-data` keeps the database. The image runs on any Docker host; `facile deploy github` adds a workflow that tests each push and merges the green branches. See [Deploying](/en/docs/deploy).
 
 `facile new my-app --full` starts with all of this at once: a page, a model and its REST API, an island, and the files of a deployment (see [The facile command](/en/docs/cli#a-new-application)).
 
@@ -90,7 +89,7 @@ git push heroku main
 - [Views and SEO](/en/docs/views), [WebAssembly islands](/en/docs/islands) and [3D in an island](/en/docs/3d): pages and templates, and Rythme components in the browser;
 - [WebSocket](/en/docs/websocket) and [Streams and Server-Sent Events](/en/docs/streaming): sockets, rooms, live islands, feeds of events, bodies made over time;
 - [Authentication](/en/docs/authentication) and [Admin panel](/en/docs/admin): sessions, accounts, and a panel for your models;
-- [Security](/en/docs/security), [Operations](/en/docs/operations) and [Deploying](/en/docs/deploy): the shield, health checks and metrics, Docker, Heroku, HTTPS without a proxy;
+- [Security](/en/docs/security), [Operations](/en/docs/operations) and [Deploying](/en/docs/deploy): the shield, health checks and metrics, Docker, a server of yours, HTTPS without a proxy;
 - [The facile command](/en/docs/cli), [Generators](/en/docs/generators) and [Testing](/en/docs/testing): `facile add`, `facile deploy`, `facile test`, `facile doctor`;
 - [Reference](/en/docs/reference): every function;
 - [Coming from Paquets](/en/docs/paquets): the names of Paquets in Facile, and what differs.

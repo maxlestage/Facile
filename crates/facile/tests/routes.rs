@@ -391,7 +391,7 @@ fn mistakes_are_told_when_the_application_loads() {
 
 fn facile(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_facile"));
-    c.current_dir(dir).env_remove("PORT").env_remove("DYNO").env_remove("FACILE_TEST_MOT").env("WEB_CONCURRENCY", "1");
+    c.current_dir(dir).env_remove("PORT").env_remove("FACILE_TEST_MOT").env("WEB_CONCURRENCY", "1");
     c
 }
 
@@ -572,7 +572,7 @@ fn with_folder(dir: PathBuf, f: impl FnOnce(&mut Runtime) + Send + 'static) {
 
 #[test]
 fn the_address_of_the_connection_unless_a_proxy_is_named() {
-    // Nothing said (and not on Heroku): the connection. What a client writes in a header is not read.
+    // Nothing said: the connection. What a client writes in a header is not read.
     for (name, setting) in [("default", None), ("direct", Some(":direct"))] {
         with_folder(address_app(name, setting), |rt| {
             let forged = [("x-forwarded-for", "6.6.6.6"), ("cf-connecting-ip", "6.6.6.6"), ("x-real-ip", "6.6.6.6")];
@@ -591,19 +591,17 @@ fn the_address_of_the_connection_unless_a_proxy_is_named() {
 #[test]
 fn the_address_a_proxy_gives() {
     // Behind a proxy that adds to `X-Forwarded-For`: the last address is its word.
-    for (name, setting) in [("forwarded", ":forwarded"), ("heroku", ":heroku")] {
-        with_folder(address_app(name, Some(setting)), |rt| {
-            let proxy = "10.1.2.3";
-            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "203.0.113.1")]), (200, "203.0.113.1".into()));
-            // An address written by the client comes first: it is not believed.
-            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "6.6.6.6, 203.0.113.1")]), (200, "203.0.113.1".into()));
-            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "7.7.7.7, 203.0.113.1")]).0, 429);
-            // Another visitor behind the same proxy has its own count.
-            assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "6.6.6.6, 203.0.113.2")]), (200, "203.0.113.2".into()));
-            // Without the header: the connection.
-            assert_eq!(seen(rt, "203.0.113.3", &[("cf-connecting-ip", "6.6.6.6")]), (200, "203.0.113.3".into()));
-        });
-    }
+    with_folder(address_app("forwarded", Some(":forwarded")), |rt| {
+        let proxy = "10.1.2.3";
+        assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "203.0.113.1")]), (200, "203.0.113.1".into()));
+        // An address written by the client comes first: it is not believed.
+        assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "6.6.6.6, 203.0.113.1")]), (200, "203.0.113.1".into()));
+        assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "7.7.7.7, 203.0.113.1")]).0, 429);
+        // Another visitor behind the same proxy has its own count.
+        assert_eq!(seen(rt, proxy, &[("x-forwarded-for", "6.6.6.6, 203.0.113.2")]), (200, "203.0.113.2".into()));
+        // Without the header: the connection.
+        assert_eq!(seen(rt, "203.0.113.3", &[("cf-connecting-ip", "6.6.6.6")]), (200, "203.0.113.3".into()));
+    });
     // A header with one address, set by the platform.
     for (name, setting, header) in
         [("cloudflare", ":cloudflare", "cf-connecting-ip"), ("fly", ":fly", "fly-client-ip"), ("real-ip", "\"X-Real-IP\"", "x-real-ip")]
@@ -622,18 +620,16 @@ fn the_address_a_proxy_gives() {
 }
 
 #[test]
-fn on_heroku_the_router_gives_the_address() {
-    // `DYNO` is set on Heroku: without `client_ip`, the address its router adds is read.
+fn a_header_is_read_only_when_the_application_names_its_proxy() {
     let port = free_port();
-    let dir = address_app("dyno", None);
-    let forwarded = "x-forwarded-for: 6.6.6.6, 203.0.113.9\r\n";
     let port_text = port.to_string();
-    let (answer, _) = served_with(&dir, &[], &[("PORT", &port_text), ("DYNO", "web.1")], port, forwarded);
-    assert_eq!(answer, Some((200, "203.0.113.9".into())));
-    // Elsewhere, the same request is seen from where it really comes.
-    let (answer, _) = served_with(&dir, &[], &[("PORT", &port_text)], port, forwarded);
-    assert_eq!(answer, Some((200, "127.0.0.1".into())));
-    let _ = std::fs::remove_dir_all(&dir);
+    let forwarded = "x-forwarded-for: 6.6.6.6, 203.0.113.9\r\n";
+    for (name, setting, seen) in [("behind", Some(":forwarded"), "203.0.113.9"), ("alone", None, "127.0.0.1")] {
+        let dir = address_app(name, setting);
+        let (answer, _) = served_with(&dir, &[], &[("PORT", &port_text)], port, forwarded);
+        assert_eq!(answer, Some((200, seen.into())), "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 // ----- what stops the start ---------------------------------------------

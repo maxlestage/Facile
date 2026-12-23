@@ -15,7 +15,7 @@ Les modèles, les requêtes, les relations, les agrégats, les pages, les transa
 - **Rien à installer pour développer** : le moteur est dans `facile`. Le dossier est créé au premier démarrage.
 - **Elle prend soin d'elle-même** : chaque changement est écrit dans un journal et synchronisé sur le disque avant d'être confirmé, la base est rétablie au démarrage après un plantage, les pages et le journal portent des sommes de contrôle.
 - **Sur le disque, sans la limite de la mémoire** : les tables et les index vivent dans un fichier, avec un cache borné ; une ligne trouvée par son id ou par un champ indexé est lue seule.
-- **Un serveur pour la production**, un seul programme réglé par des variables : des sauvegardes vers un dossier ou un stockage compatible S3 (rétablies toutes seules sur un disque vide, ce qui permet Heroku), une console (`/admin`), un tableau de bord en direct (`/app`), des **branches** créées en un instant pour les aperçus, et un **stockage clé-valeur** à côté de chaque base.
+- **Un serveur pour la production**, un seul programme réglé par des variables : des sauvegardes vers un dossier ou un stockage compatible S3 (rétablies toutes seules sur un disque vide), une console (`/admin`), un tableau de bord en direct (`/app`), des **branches** créées en un instant pour les aperçus, et un **stockage clé-valeur** à côté de chaque base.
 
 ## Développement et production
 
@@ -36,7 +36,7 @@ Si le serveur est injoignable ou refuse le jeton, l'application ne démarre pas,
 
 `nuage(app "data")` (ou `nuage(app)` : `data` est le dossier par défaut) garde la base dans `data/` : un fichier de pages, `nuage.db`, et son journal, `wal/`. Ajoutez `/data` à `.gitignore` (et à `.dockerignore` si vous en avez un).
 
-C'est le moteur qu'un serveur Nuage DB fait tourner, dans le processus de votre application : les workers le partagent, chacun avec ses transactions. Le dossier appartient à **un seul processus à la fois** : `facile db:migrate` ou un second serveur sur un dossier qu'un serveur en marche tient est refusé, avec un message qui le dit. Avec Docker, montez le dossier en volume (`-v blog-data:/app/data`) ; chez un hébergeur dont le disque est vidé à chaque démarrage (Heroku), prenez un serveur.
+C'est le moteur qu'un serveur Nuage DB fait tourner, dans le processus de votre application : les workers le partagent, chacun avec ses transactions. Le dossier appartient à **un seul processus à la fois** : `facile db:migrate` ou un second serveur sur un dossier qu'un serveur en marche tient est refusé, avec un message qui le dit. Avec Docker, montez le dossier en volume (`-v blog-data:/app/data`) ; chez un hébergeur dont le disque est vidé à chaque démarrage, prenez un serveur.
 
 `NUAGE_ENCRYPTION_KEY` (64 chiffres hexadécimaux, le base64 de 32 octets, ou une phrase secrète) chiffre le dossier, comme un serveur chiffre le sien. Le dossier demande la fonctionnalité `nuage` de `facile`, présente sauf si vous avez retiré les fonctionnalités par défaut ; un serveur se joint sans elle.
 
@@ -57,7 +57,7 @@ NUAGE_URL=http://localhost:8080 NUAGE_TOKEN=jeton-dev facile dev
 # Facile · Blog · http://localhost:3000 · 8 workers · développement · nuage (http://localhost:8080)
 ```
 
-La console est à `http://localhost:8080/admin`, le tableau de bord à `/app`. Le déploiement du serveur (Heroku, Docker, une machine à vous), ses sauvegardes et ses réglages sont dans le [dépôt Nuage](https://github.com/maxlestage/Nuage) ; gardez sa `NUAGE_ENCRYPTION_KEY`, sans laquelle ses données sont illisibles.
+La console est à `http://localhost:8080/admin`, le tableau de bord à `/app`. Le déploiement du serveur (Docker, une machine à vous), ses sauvegardes et ses réglages sont dans le [dépôt Nuage](https://github.com/maxlestage/Nuage) ; gardez sa `NUAGE_ENCRYPTION_KEY`, sans laquelle ses données sont illisibles.
 
 ## Relier votre application
 
@@ -68,8 +68,9 @@ export NUAGE_URL=https://mon-nuage.example.com NUAGE_ADMIN_TOKEN=...   # le serv
 facile nuage create               # nommée comme le dossier ; ou : facile nuage create boutique "La boutique"
 # ✓ application `mon-app` créée sur https://mon-nuage.example.com, avec sa propre base
 #   .env : NUAGE_URL et NUAGE_TOKEN écrits : `facile dev` tourne dessus
-#   production : définissez les deux mêmes variables chez votre hébergeur, par exemple sur Heroku :
-#   heroku config:set NUAGE_URL=https://mon-nuage.example.com NUAGE_TOKEN=nuage_...
+#   production : définissez les deux mêmes variables chez votre hébergeur :
+#   NUAGE_URL=https://mon-nuage.example.com
+#   NUAGE_TOKEN=nuage_...
 ```
 
 `NUAGE_ADMIN_TOKEN` est celui du serveur (ses réglages) : il ouvre toutes les applications du serveur, il est donc lu dans l'environnement de votre terminal seulement, jamais dans `.env`. `facile nuage create --print` affiche les deux lignes au lieu de les écrire, et `facile nuage list` liste les applications du serveur. `.env` est ajouté à `.gitignore` s'il n'y est pas.
@@ -85,7 +86,7 @@ L'application démarre, vérifie le jeton, crée les tables de ses modèles et e
 
 ## Des branches pour les aperçus
 
-Une branche est une copie de la base faite en un instant, quelle que soit sa taille : elle partage toutes les pages de sa base d'origine et ne garde que ses propres changements. Définissez `NUAGE_BRANCH` à côté de `NUAGE_URL` sur une application d'aperçu (une review app de Heroku, un serveur de recette) :
+Une branche est une copie de la base faite en un instant, quelle que soit sa taille : elle partage toutes les pages de sa base d'origine et ne garde que ses propres changements. Définissez `NUAGE_BRANCH` à côté de `NUAGE_URL` sur une application d'aperçu (une par pull request, un serveur de recette) :
 
 ```text
 NUAGE_URL=https://mon-nuage.example.com

@@ -242,8 +242,14 @@ pub fn nuage(root: &Path, args: &[String], print: bool, admin_token: Option<Stri
             println!(
                 "{}",
                 tr(
-                    &format!("  production: set the same two variables on your host, e.g. on Heroku:\n  heroku config:set NUAGE_URL={} NUAGE_TOKEN={}", made.url, made.token),
-                    &format!("  production : définissez les deux mêmes variables chez votre hébergeur, par exemple sur Heroku :\n  heroku config:set NUAGE_URL={} NUAGE_TOKEN={}", made.url, made.token),
+                    &format!(
+                        "  production: set the same two variables on your host:\n  NUAGE_URL={}\n  NUAGE_TOKEN={}",
+                        made.url, made.token
+                    ),
+                    &format!(
+                        "  production : définissez les deux mêmes variables chez votre hébergeur :\n  NUAGE_URL={}\n  NUAGE_TOKEN={}",
+                        made.url, made.token
+                    ),
                 )
             );
             Ok(())

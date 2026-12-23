@@ -286,7 +286,7 @@ fn an_application_that_writes_sql_is_tested_on_sqlite_in_memory() {
 #[test]
 fn a_full_application_is_checked_tested_and_formatted() {
     let dir = folder("new");
-    facile(&dir, &["new", "my-app", "--full"]).ok().says("✓ my-app created (14 files).").says("Database: Nuage DB, in data/");
+    facile(&dir, &["new", "my-app", "--full"]).ok().says("✓ my-app created (11 files).").says("Database: Nuage DB, in data/");
     let app = dir.join("my-app");
     for file in [
         "app.ry",
@@ -299,10 +299,7 @@ fn a_full_application_is_checked_tested_and_formatted() {
         ".dockerignore",
         "README.md",
         "Dockerfile",
-        "heroku.yml",
-        "app.json",
         ".github/workflows/ci.yml",
-        ".github/workflows/heroku.yml",
     ] {
         assert!(app.join(file).is_file(), "{file} is missing");
     }
@@ -312,10 +309,9 @@ fn a_full_application_is_checked_tested_and_formatted() {
     assert!(main.contains("|> health()") && main.contains("theme: true"));
     assert!(read(&app, ".gitignore").lines().any(|l| l == "/data") && read(&app, ".gitignore").lines().any(|l| l == ".env"));
     assert!(read(&app, ".env.example").contains("# NUAGE_URL=") && read(&app, ".env.example").contains("# APP_KEY="));
-    assert!(read(&app, "app.json").contains("\"NUAGE_TOKEN\"") && read(&app, "app.json").contains("\"name\": \"my-app\""));
     let ci = read(&app, ".github/workflows/ci.yml");
     assert!(ci.contains("- run: facile check .") && ci.contains("- run: facile test ."));
-    // A green branch is brought into the default branch, but `wip/...`; then the deployment starts.
+    // A green branch is brought into the default branch, but `wip/...`; nothing is deployed.
     for line in [
         "needs: test",
         "github.event_name == 'push' &&",
@@ -323,21 +319,13 @@ fn a_full_application_is_checked_tested_and_formatted() {
         "!startsWith(github.ref_name, 'wip/')",
         "git merge --ff-only \"$SHA\"",
         "git push origin \"HEAD:$TARGET\"",
-        "gh workflow run heroku.yml --ref \"$TARGET\"",
     ] {
         assert!(ci.contains(line), "ci.yml has no `{line}`:\n{ci}");
     }
-    let deploy = read(&app, ".github/workflows/heroku.yml");
-    for line in [
-        "secrets.HEROKU_API_KEY",
-        "vars.HEROKU_APP_NAME",
-        "vars.HEROKU_REGION || 'us'",
-        "workflow_dispatch:",
-        "https://api.heroku.com/apps/$APP/builds",
-        r#"\"stack\":\"container\""#,
-    ] {
-        assert!(deploy.contains(line), "heroku.yml has no `{line}`:\n{deploy}");
-    }
+    // The CI is the only workflow: it asks for no secret and starts no other one.
+    let workflows: Vec<_> = app.join(".github/workflows").read_dir().unwrap().map(|f| f.unwrap().file_name()).collect();
+    assert_eq!(workflows, ["ci.yml"]);
+    assert!(!ci.contains("secrets.") && !ci.contains("gh workflow run"), "{ci}");
     // The image runs as a user that is not root, who owns the folder of the database.
     let docker = read(&app, "Dockerfile");
     assert!(
@@ -348,7 +336,7 @@ fn a_full_application_is_checked_tested_and_formatted() {
     assert!(docker.contains("rythme install facile") && !docker.contains("cargo"), "{docker}");
     let ci = read(&app, ".github/workflows/ci.yml");
     assert!(ci.contains("rythme install facile") && !ci.contains("cargo install"), "{ci}");
-    assert!(read(&app, "README.md").contains("HEROKU_API_KEY"));
+    assert!(read(&app, "README.md").contains("docker build -t my-app ."));
     assert!(!read(&app, "README.md").contains("{{"));
     // English all through: the names of the code as well as its comments and what the page says.
     for (file, words) in [
@@ -469,7 +457,7 @@ fn a_new_application_gets_its_git_repository() {
     facile(&app, &["check"]).ok().does_not_say("warning");
     facile(&app, &["test"]).ok().says("2 passed, 0 failed");
     // In a folder of a repository, the application belongs to that repository: no second one inside.
-    facile(&app, &["new", "inner", "--full"]).ok().says("✓ inner created (14 files).").does_not_say("Git");
+    facile(&app, &["new", "inner", "--full"]).ok().says("✓ inner created (11 files).").does_not_say("Git");
     assert!(app.join("inner/app.ry").is_file() && !app.join("inner/.git").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -484,7 +472,7 @@ fn a_new_application_is_small_and_grows_one_command_at_a_time() {
         .ok()
         .says("✓ petite created (4 files).")
         .says("facile add page about")
-        .says("facile deploy heroku")
+        .says("facile deploy docker")
         .does_not_say("Database");
     let app = dir.join("petite");
     let mut files: Vec<String> = rythme_files(&app).into_iter().map(|(p, _)| p).collect();
@@ -494,7 +482,7 @@ fn a_new_application_is_small_and_grows_one_command_at_a_time() {
     }
     files.sort();
     assert_eq!(files, [".gitignore", "README.md", "app.ry", "tests/app_test.ry"]);
-    for absent in ["client", "public", "models", ".env.example", "Dockerfile", "heroku.yml", "app.json", ".github", ".dockerignore"] {
+    for absent in ["client", "public", "models", ".env.example", "Dockerfile", ".github", ".dockerignore"] {
         assert!(!app.join(absent).exists(), "{absent} should not be there");
     }
     assert_formatted(&app);
@@ -503,7 +491,7 @@ fn a_new_application_is_small_and_grows_one_command_at_a_time() {
     assert!(main.contains("app(\"petite\")\n  |> on_get(\"/\" home)\n  |> on_get(\"/hello/:name\" hello)\n"), "{main}");
     assert!(!main.contains("nuage(") && !main.contains("models("), "no database before a model:\n{main}");
     let readme = read(&app, "README.md");
-    for line in ["facile dev", "facile test", "facile deploy heroku"] {
+    for line in ["facile dev", "facile test", "facile deploy docker"] {
         assert!(readme.contains(line), "the README has no `{line}`:\n{readme}");
     }
     assert!(readme.lines().count() <= 12 && !readme.contains("{{"), "{readme}");
@@ -539,31 +527,36 @@ fn a_new_application_is_small_and_grows_one_command_at_a_time() {
     assert!(!app.join("data").exists());
 
     // The files of a deployment, when they are wanted; those that exist are kept.
-    facile(&app, &["deploy"]).ok().says("facile deploy heroku");
-    facile(&app, &["deploy", "docker"]).ok().says("✓ Dockerfile\n✓ .dockerignore\n✓ .env.example\n").says("docker build -t petite .");
-    facile(&app, &["deploy", "heroku"])
+    facile(&app, &["deploy"]).ok().says("facile deploy docker");
+    facile(&app, &["deploy", "docker"])
         .ok()
-        .says("= Dockerfile (already there, kept)")
-        .says("✓ heroku.yml\n✓ app.json\n")
-        .says("heroku addons:create heroku-postgresql")
-        .says("git push heroku main");
-    assert!(read(&app, "app.json").contains("\"name\": \"petite\"") && read(&app, "app.json").contains("heroku-postgresql"));
+        .says("✓ Dockerfile\n✓ .dockerignore\n✓ .env.example\n")
+        .says("docker build -t petite .")
+        .says("docker run -p 3000:3000 -v petite-data:/app/data petite ")
+        .says("APP_KEY");
     facile(&app, &["make:deploy", "github"])
         .ok()
-        .says("✓ .github/workflows/ci.yml\n✓ .github/workflows/heroku.yml\n")
-        .says("HEROKU_API_KEY");
+        .says("= Dockerfile (already there, kept)")
+        .says("✓ .github/workflows/ci.yml\n")
+        .says("the\ngreen branches are merged into the default branch");
     assert!(read(&app, ".github/workflows/ci.yml").contains("- run: facile test ."));
-    facile(&app, &["deploy", "mars"]).fails().says("`mars` is not a place `facile deploy` knows");
-    facile(&dir, &["deploy", "heroku"]).fails().says("no app.ry here");
+    facile(&app, &["deploy", "mars"]).fails().says("`mars` is not a place `facile deploy` knows: docker or github\n");
+    facile(&dir, &["deploy", "docker"]).fails().says("no app.ry here");
     facile(&app, &["check"]).ok();
     facile(&app, &["test"]).ok().says("8 passed, 0 failed");
     assert!(!app.join("data").exists());
 
-    // An application without data gets no database on Heroku.
+    // An application without data gets no volume; `github` writes the image's files with the CI.
     facile(&dir, &["new", "plain"]).ok();
-    facile(&dir.join("plain"), &["deploy", "heroku"]).ok().does_not_say("addons");
-    let json = read(&dir.join("plain"), "app.json");
-    assert!(!json.contains("addons") && json.contains("\"stack\": \"container\",\n  \"env\""), "{json}");
+    let plain = dir.join("plain");
+    facile(&plain, &["deploy", "github"]).ok().says("✓ Dockerfile\n✓ .dockerignore\n✓ .env.example\n✓ .github/workflows/ci.yml\n");
+    facile(&plain, &["deploy", "docker"]).ok().says("docker run -p 3000:3000 plain ").does_not_say("-v plain-data");
+
+    // Docker refuses capitals in the name of an image.
+    facile(&dir, &["new", "Shop", "--full"]).ok();
+    let shop = dir.join("Shop");
+    assert!(read(&shop, "README.md").contains("# Shop\n") && read(&shop, "README.md").contains("docker build -t shop .\n"));
+    facile(&shop, &["deploy", "docker"]).ok().says("docker build -t shop .\n  docker run -p 3000:3000 -v shop-data:/app/data shop ");
 
     // `--lang fr`: the comments and the texts in French, checked and tested the same.
     let french = |dir: &Path, args: &[&str]| {
@@ -998,7 +991,7 @@ fn help_lists_every_command() {
     for short in [facile(&dir, &["help"]).ok().out.clone(), facile(&dir, &["--help"]).ok().out.clone(), facile(&dir, &[]).ok().out.clone()]
     {
         for command in
-            ["facile new NAME", "facile dev", "facile test", "facile check", "facile add page", "facile deploy heroku", "facile help all"]
+            ["facile new NAME", "facile dev", "facile test", "facile check", "facile add page", "facile deploy docker", "facile help all"]
         {
             assert!(short.contains(command), "`facile help` does not list `{command}`:\n{short}");
         }
@@ -1013,7 +1006,7 @@ fn help_lists_every_command() {
         "--full",
         "facile add",
         "make:island",
-        "facile deploy docker|heroku|github",
+        "facile deploy docker|github",
         "facile dev",
         "facile serve",
         "facile check",

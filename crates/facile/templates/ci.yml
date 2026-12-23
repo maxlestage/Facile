@@ -1,7 +1,6 @@
 # Checks and tests every push. When everything is green, the branch is
 # brought into the default branch of the repository (`main`) by itself, but
-# the branches whose name starts with wip/; the default branch is then
-# deployed to Heroku by heroku.yml.
+# the branches whose name starts with wip/. Nothing is deployed from here.
 
 name: CI
 
@@ -33,7 +32,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
     concurrency:
       group: merge-into-the-default-branch
       cancel-in-progress: false
@@ -63,9 +61,3 @@ jobs:
             git merge --no-ff --no-edit "$SHA" -m "Merge branch '$BRANCH' into $TARGET (auto-merge)"
           fi
           git push origin "HEAD:$TARGET"
-      # A push made by a workflow starts no other workflow: start the deployment.
-      - name: Deploy
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET: ${{ github.event.repository.default_branch }}
-        run: gh workflow run heroku.yml --ref "$TARGET" --repo "$GITHUB_REPOSITORY"
