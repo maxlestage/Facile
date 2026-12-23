@@ -47,7 +47,9 @@ fn _application(lang) = do
     background_color: "#07070d"
     theme_color: "#07070d"
     categories: ["developer" "education"]
+    # 180x180 is for the iPhone, which rounds the corners itself: it fills its square.
     icons: [
+      {src: "/static/img/apple-touch-icon.png" sizes: "180x180" type: "image/png" purpose: "any"}
       {src: "/static/img/icon-192.png" sizes: "192x192" type: "image/png" purpose: "any"}
       {src: "/static/img/icon-512.png" sizes: "512x512" type: "image/png" purpose: "any"}
       {src: "/static/img/icon-maskable-512.png" sizes: "512x512" type: "image/png" purpose: "maskable"}
@@ -89,7 +91,7 @@ app("Le site de Facile")
   |> pwa({
     .._application("fr")
     offline: "/offline"
-    precache: ["/" "/static/css/site.css" "/static/js/site.js" "/static/js/scene.js" "/static/img/favicon.svg"]
+    precache: ["/" "/static/css/site.css" "/static/js/site.js" "/static/js/scene.js" "/static/img/favicon.svg" "/static/fonts/bricolage-grotesque.woff2" "/static/fonts/ibm-plex-sans.woff2" "/static/fonts/jetbrains-mono.woff2"]
   })
   |> on_get("/health" sante)
   |> not_found(introuvable)

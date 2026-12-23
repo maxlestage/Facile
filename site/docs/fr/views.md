@@ -189,7 +189,7 @@ app("Tâches")
 |---|---|
 | `name`, `short_name`, `description` | le nom (celui de l'application sans lui), le nom sous l'icône, ce qu'elle fait |
 | `theme_color`, `background_color` | la couleur de la barre d'état, et celle de l'écran montré pendant le démarrage |
-| `icons: [{src sizes type purpose}]` | les icônes ; `type` se lit dans le nom du fichier, `purpose` vaut `:any` ou `:maskable` |
+| `icons: [{src sizes type purpose}]` | les icônes ; un PNG `180x180`, sans coins transparents, est celui de l'écran d'accueil d'un iPhone (sinon, le plus grand) ; `type` se lit dans le nom du fichier, `purpose` vaut `:any` ou `:maskable` |
 | `start_url` | la page qu'ouvre l'icône (`"/"` sans elle) |
 | `display` | `:standalone` (sans elle), `:fullscreen`, `"minimal-ui"` ou `:browser` |
 | `scope`, `id`, `orientation`, `lang`, `dir`, `categories: [...]` | les autres champs du manifeste |

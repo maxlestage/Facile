@@ -264,12 +264,13 @@ impl Pwa {
                 .collect();
             apple = Some(APPLE_ICON.to_string());
         }
-        // On the home screen of an iPhone: the largest PNG that is not cut to a mask.
+        // On the home screen of an iPhone: the PNG of its size (180x180) when there is one, else
+        // the largest that is not cut to a mask.
         let apple = apple.or_else(|| {
             icons
                 .iter()
                 .filter(|(_, _, kind, purpose)| purpose == "any" && kind == "image/png")
-                .max_by_key(|(_, sizes, _, _)| sizes.split('x').next().and_then(|w| w.parse::<u32>().ok()))
+                .max_by_key(|(_, sizes, _, _)| (sizes == "180x180", sizes.split('x').next().and_then(|w| w.parse::<u32>().ok())))
                 .map(|(src, _, _, _)| src.clone())
         });
         m.insert("icons".into(), icons_json(&icons));

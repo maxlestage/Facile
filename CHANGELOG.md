@@ -40,6 +40,8 @@ need, and the application says itself what is in front of it.
   text. A missing name, address or size is said when the application loads.
 - The service worker asks the server for the files it saves at installation, not the copy the
   browser may have kept from the version before.
+- `pwa`: an icon of 180x180 among `icons` is the one of the home screen of an iPhone, which
+  rounds the corners itself. Without it, the largest PNG is taken, as before.
 
 ### Fixed
 
@@ -49,6 +51,9 @@ need, and the application says itself what is in front of it.
 
 ### Website
 
+- The site brings its own fonts (Bricolage Grotesque, IBM Plex Sans, JetBrains Mono). It
+  asked for fonts it did not provide: each device drew the pages with whatever it had.
+- New icons, in full colour, with one of its own for the home screen of an iPhone.
 - The site of Facile installs as an application, in French and in English, and the pages
   already read open without a network. Its footer is complete on every page: the links of
   the site, how to install it, the author's other projects, the legal pages.

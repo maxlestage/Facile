@@ -21,6 +21,10 @@ test "l'application s'installe dans les deux langues"
   assert_eq([fr.id fr.scope] [en.id en.scope])
   assert(client.get("/en/legal").body.contains("href=\"/en/manifest.webmanifest\""))
   assert(client.get("/legal").body.contains("href=\"/manifest.webmanifest\""))
+  # The icon of the home screen of an iPhone, on every page.
+  for chemin in ["/" "/en/" "/docs/start" "/offline"] do
+    assert(client.get(chemin).body.contains("<link rel=\"apple-touch-icon\" href=\"/static/img/apple-touch-icon.png\">") chemin)
+  end
   for m in [fr en] do
     for image in [..m.icons ..m.screenshots] do assert_eq(client.get(image.src).status 200) end
     for raccourci in m.shortcuts do assert_eq(client.get(raccourci.url).status 200) end
@@ -32,4 +36,12 @@ test "sans connexion, une page dans les deux langues"
   page = client.get("/offline")
   assert_eq(page.status 200)
   assert(page.body.contains("Pas de connexion.") and page.body.contains("No connection."))
+end
+
+test "le site fournit ses polices"
+  css = client.get("/static/css/site.css").body
+  for police in ["bricolage-grotesque" "ibm-plex-sans" "jetbrains-mono"] do
+    assert(css.contains("../fonts/{police}.woff2") police)
+    assert_eq(client.get("/static/fonts/{police}.woff2").status 200)
+  end
 end

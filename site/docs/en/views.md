@@ -189,7 +189,7 @@ app("Tasks")
 |---|---|
 | `name`, `short_name`, `description` | the name (the application's without it), the name under the icon, what it does |
 | `theme_color`, `background_color` | the colour of the status bar, and of the screen shown while it starts |
-| `icons: [{src sizes type purpose}]` | the icons; `type` is read from the file's name, `purpose` is `:any` or `:maskable` |
+| `icons: [{src sizes type purpose}]` | the icons; a `180x180` PNG, without transparent corners, is the one of the home screen of an iPhone (else the largest); `type` is read from the file's name, `purpose` is `:any` or `:maskable` |
 | `start_url` | the page the icon opens (`"/"` without it) |
 | `display` | `:standalone` (without it), `:fullscreen`, `"minimal-ui"` or `:browser` |
 | `scope`, `id`, `orientation`, `lang`, `dir`, `categories: [...]` | the other fields of the manifest |

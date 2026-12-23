@@ -440,6 +440,24 @@ fn an_application_is_installable_and_works_offline() {
 }
 
 #[test]
+fn the_icon_of_an_iphone_is_the_one_of_its_size() {
+    const APP: &str = r##"
+fn home(req) = page({title: "Home"} [h1("Hello")])
+
+app("Icons")
+  |> on_get("/" home)
+  |> pwa({icons: [
+    {src: "/icon-180.png" sizes: "180x180"}
+    {src: "/icon-512.png" sizes: "512x512"}
+  ]})
+"##;
+    with_app("pwa-iphone", &[("app.ry", APP)], |rt| {
+        let a = get(rt, "/");
+        assert!(a.body.contains("<link rel=\"apple-touch-icon\" href=\"/icon-180.png\">"), "{}", a.body);
+    });
+}
+
+#[test]
 fn an_installable_application_in_several_languages() {
     const APP: &str = r##"
 fn home(req) = page({title: "Accueil" lang: req.params.lang theme_color: "#111111"} [h1("Bonjour")])
