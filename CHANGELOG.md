@@ -41,6 +41,12 @@ need, and the application says itself what is in front of it.
 - The service worker asks the server for the files it saves at installation, not the copy the
   browser may have kept from the version before.
 
+### Fixed
+
+- HTTP/3: when the server stops, each client is told at once that the connection ends. The
+  message could stay unsent long enough for the connection to be forgotten first; the client
+  then saw a connection cut short.
+
 ### Website
 
 - The site of Facile installs as an application, in French and in English, and the pages

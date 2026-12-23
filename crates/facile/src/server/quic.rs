@@ -148,7 +148,8 @@ impl Quic {
 
     /// How long the loop may sleep: until the next connection asks to be called back, `most` at most.
     pub(super) fn wait(&self, most: Duration) -> Duration {
-        if self.unread || !self.again.is_empty() {
+        // (`dirty`: a connection was closed as the server stops, or swept: what it has to say leaves now.)
+        if self.unread || !self.again.is_empty() || !self.dirty.is_empty() {
             return Duration::ZERO;
         }
         match self.timers.peek() {
@@ -185,6 +186,11 @@ impl Quic {
         let now = Instant::now();
         if readable || self.unread {
             self.receive(now);
+        }
+        // What was already waiting to be said comes before the timers: a connection closed a moment
+        // ago would otherwise be forgotten, its time over, before its client is told.
+        while let Some(handle) = self.dirty.pop() {
+            self.drive(handle, now, req, service);
         }
         while let Some(Reverse((at, handle))) = self.timers.peek().copied() {
             if at > now {
