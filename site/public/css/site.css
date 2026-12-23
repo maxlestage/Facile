@@ -356,7 +356,7 @@ section { position: relative; }
 .socials a:hover { color: var(--fg); border-color: var(--violet-2); transform: translateY(-3px) rotateX(20deg); }
 .socials svg { width: 1.1rem; height: 1.1rem; }
 .footer-bottom { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: center; justify-content: space-between; padding: 1.4rem 0 2.2rem; border-top: 1px solid var(--line); color: var(--dim); font-size: 0.86rem; }
-.footer-legal { display: grid; gap: 0.7rem; }
+.footer-legal { display: grid; gap: 0.7rem; flex: 1 1 14rem; min-width: 0; max-width: 34rem; line-height: 1.6; }
 .footer-auteur { display: flex; align-items: center; gap: 0.9rem; color: var(--fg); font-size: 0.95rem; font-weight: 600; }
 .footer-auteur::before { content: ""; flex: none; width: 2rem; height: 3px; background: var(--grad); }
 .footer-bottom nav { display: flex; flex-wrap: wrap; gap: 1.2rem; }
@@ -364,7 +364,10 @@ section { position: relative; }
 .footer-bottom a:hover { color: var(--fg); }
 .status { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--muted); }
 .status::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
-.top-link { display: inline-flex; align-items: center; gap: 0.4rem; }
+.footer-bottom .top-link { display: flex; flex: none; align-items: center; justify-content: center; width: 3.5rem; height: 3.5rem; border: 1px solid var(--line-2); border-radius: 50%; background: rgba(255,255,255,0.05); color: var(--fg); font-size: 1.35rem; transition: border-color 0.2s; }
+.footer-bottom .top-link:hover { border-color: var(--violet-2); }
+@media (max-width: 899px) { .footer-bottom .top-link { align-self: flex-start; } }
+@media (min-width: 900px) { .footer-bottom .top-link { order: 1; } }
 .footer-giant { font-size: clamp(4rem, 19vw, 16rem); overflow: hidden; font-weight: 900; letter-spacing: -0.07em; line-height: 0.8; text-align: center; margin: 0 0 -0.12em; user-select: none;
   background: linear-gradient(180deg, rgba(255,255,255,0.14), rgba(255,255,255,0)); -webkit-background-clip: text; background-clip: text; color: transparent;
   transform: perspective(600px) rotateX(28deg); transform-origin: bottom; }

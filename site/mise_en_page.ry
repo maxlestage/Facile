@@ -100,14 +100,15 @@ fn pied(lang actuel) = do
       div({class: "footer-bottom"} [
         div({class: "footer-legal"} [
           span(["© 2026 Maxime Nathan Lestage. " t.droits])
+          span(t.independant)
           span({class: "footer-auteur"} t.auteur)
           span([a({href: depot + "/blob/master/LICENSE"} t.licence) " · " t.fait_avec])
         ])
+        a({class: "top-link" href: "#haut" "aria-label": t.haut} [span({"aria-hidden": "true"} "↑")])
         span({class: "status"} t.statut)
         nav({"aria-label": t.mentions} [
           a({href: l("/legal")} t.mentions)
           a({href: l("/privacy")} t.confidentialite)
-          a({class: "top-link" href: "#haut"} [t.haut " ↑"])
         ])
       ])
     ])
