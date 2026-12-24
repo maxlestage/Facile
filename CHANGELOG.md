@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-24
+
+### Changed
+
+- **Rythme 4.0.2.** The messages of the language are clearer: a loop used as a value, the
+  braces of a regex, `unless`, too many nested calls... `rythme steps` shows the loops turn by
+  turn. A program that works gives exactly the same result.
+
+### Fixed
+
+- A test no longer stops with an internal error when a `return` in it gives the result of a
+  call to a function of the file.
+
 ## 0.8.0 — 2026-12-23
 
 Facile no longer favours any host: `facile deploy` writes what Docker and GitHub Actions
