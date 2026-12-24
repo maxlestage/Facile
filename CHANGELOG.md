@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.8.2 — 2026-12-24
+
+### Added
+
+- **`auth.login(credentials)` and `auth.logout()`** log a user in and out from a handler, for an
+  API that answers JSON. The rules are those of the login page: the same count of failures, the
+  same two-factor codes, the same cookie, and requests of another site are refused.
+
 ### Fixed
 
 - A client who connected at the very moment the server started could have its connection cut:

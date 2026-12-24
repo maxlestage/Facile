@@ -53,6 +53,14 @@ end
 
 fn invite(req) = db.insert(auth.users {email: req.query.email name: "Invited"})
 
+# Logging in and out from an API, in JSON.
+fn api_login(req)
+  credentials = req.json()?
+  auth.login(credentials)
+end
+
+fn api_logout(req) = auth.logout()
+
 # A session of the application, next to the login.
 fn visits(req)
   session = req.session()
@@ -82,6 +90,8 @@ app("Accounts")
   |> on_get("/change" change)
   |> on_get("/alter" alter)
   |> on_get("/invite" invite)
+  |> on_post("/api/login" api_login)
+  |> on_post("/api/logout" api_logout)
   |> on_get("/visits" visits)
   |> on_get("/forget" forget)
   |> resource("/api/users" auth.users [:list :show])
