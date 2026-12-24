@@ -487,6 +487,18 @@ fn two_factor_codes(rt: &mut Runtime) {
     assert!(!a.body.contains("<code>"), "no secret is shown any more: {}", a.body);
     assert_eq!(json(&b.get(rt, "/me"))["two_factor"], true);
     what_is_kept_in_the_database(rt, &email, Some(&secret));
+    // From an API: the password is not enough, the code is asked by name.
+    let typed = [("content-type", "application/json")];
+    let body = |code: &str| serde_json::json!({"email": email, "password": "long enough", "code": code}).to_string();
+    let mut program = Browser::default();
+    for (code, reason) in [(String::new(), "code_required"), (wrong(app.current_code()), "code")] {
+        let a = program.send_with(rt, "POST", "/api/login", &typed, &body(&code));
+        assert_eq!((a.status, json(&a)["reason"].as_str()), (401, Some(reason)), "{}", a.body);
+        assert_eq!(program.cookie("facile_user"), None);
+    }
+    let a = program.send_with(rt, "POST", "/api/login", &typed, &body(&app.current_code()));
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(program.get(rt, "/dashboard").status, 200);
     // The next login stops at the code.
     b.post(rt, "/logout", "");
     assert_eq!(Browser::default().get(rt, "/two-factor").header("location"), Some("/login"), "nobody typed a password");
@@ -659,8 +671,46 @@ fn sessions(rt: &mut Runtime) {
     assert_eq!(b.get(rt, "/dashboard").status, 200);
 }
 
+fn logging_in_from_an_api(rt: &mut Runtime) {
+    let email = address("api");
+    assert_eq!(sign_up(&mut Browser::default(), rt, "Api", &email, "long enough").status, 303);
+    let typed = [("accept", "application/json"), ("content-type", "application/json")];
+    let body = |password: &str| serde_json::json!({"email": email, "password": password}).to_string();
+    let mut b = Browser::from("203.0.113.40");
+    let a = b.send_with(rt, "POST", "/api/login", &typed, &body("a guess"));
+    assert_eq!((a.status, json(&a)["reason"].as_str()), (401, Some("credentials")), "{}", a.body);
+    assert!(a.all("set-cookie").is_empty());
+    // The user, without a secret, and the cookie the login page gives.
+    let a = b.send_with(rt, "POST", "/api/login", &typed, &body("long enough"));
+    assert_eq!((a.status, json(&a)["email"].as_str()), (200, Some(email.as_str())), "{}", a.body);
+    assert!(!a.body.contains("password") && !a.body.contains("argon2"), "{}", a.body);
+    assert_eq!(b.get(rt, "/dashboard").body, format!("Dashboard of {email}"));
+    // Another site cannot log anyone in or out.
+    let foreign = [("content-type", "application/json"), ("sec-fetch-site", "cross-site")];
+    let a = Browser::default().send_with(rt, "POST", "/api/login", &foreign, &body("long enough"));
+    assert_eq!(a.status, 403, "{}", a.body);
+    assert_eq!(b.send_with(rt, "POST", "/api/logout", &foreign, "").status, 403);
+    assert_eq!(b.get(rt, "/dashboard").status, 200);
+    assert_eq!(b.send_with(rt, "POST", "/api/logout", &typed, "").status, 204);
+    assert_eq!(b.cookie("facile_user"), None);
+    assert_eq!(b.get(rt, "/dashboard").status, 303);
+    // The page and the API count the same failures.
+    let mut attacker = Browser::from("203.0.113.41");
+    for _ in 0..3 {
+        assert_eq!(log_in(&mut attacker, rt, &email, "a guess").status, 422);
+    }
+    for _ in 0..2 {
+        assert_eq!(attacker.send_with(rt, "POST", "/api/login", &typed, &body("a guess")).status, 401);
+    }
+    let a = attacker.send_with(rt, "POST", "/api/login", &typed, &body("long enough"));
+    assert_eq!((a.status, json(&a)["reason"].as_str()), (429, Some("too_many")), "{}", a.body);
+    assert!((1..=900).contains(&json(&a)["retry_after"].as_i64().unwrap()), "{}", a.body);
+    assert_eq!(log_in(&mut attacker, rt, &email, "long enough").status, 429);
+}
+
 fn scenario(database: Option<String>) {
     with_folder("accounts", database, |rt| {
+        logging_in_from_an_api(rt);
         visitors_are_sent_to_the_login_page(rt);
         the_pages_are_themed_and_have_their_policy(rt);
         let (mut b, email) = signing_up(rt);

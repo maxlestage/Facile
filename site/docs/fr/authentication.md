@@ -174,6 +174,7 @@ end
 app("Tâches") |> auth.accounts({registration: false}) |> on_start(semer)
 ```
 
+- `auth.login({email password code})` et `auth.logout()` connectent et déconnectent depuis un handler, pour une API en JSON, avec les règles de la page de connexion.
 - `auth.create_user({email name password admin})` donne `Ok(utilisateur)`, ou `Err({status: 422 error fields: {email: "Cette adresse a déjà un compte"}})`.
 - `auth.set_password(id mot_de_passe)` (ou `auth.set_password(utilisateur mot_de_passe)`) donne un nouveau mot de passe à l'utilisateur : ses sessions et ses liens de réinitialisation prennent fin.
 - `auth.logout_everywhere(utilisateur)` (ou son identifiant) déconnecte l'utilisateur de tous ses appareils, en gardant son mot de passe (voir [Déconnecté partout](#deconnecte-partout)).

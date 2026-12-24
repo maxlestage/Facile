@@ -174,6 +174,7 @@ end
 app("Tasks") |> auth.accounts({registration: false}) |> on_start(seed)
 ```
 
+- `auth.login({email password code})` and `auth.logout()` log in and out from a handler, for an API in JSON, with the rules of the login page.
 - `auth.create_user({email name password admin})` gives `Ok(user)`, or `Err({status: 422 error fields: {email: "This address already has an account"}})`.
 - `auth.set_password(id password)` (or `auth.set_password(user password)`) gives the user a new password: its sessions and reset links end.
 - `auth.logout_everywhere(user)` (or its id) logs the user out of every device, its password kept (see [Logged out everywhere](#logged-out-everywhere)).

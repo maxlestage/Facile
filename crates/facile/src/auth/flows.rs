@@ -169,13 +169,113 @@ fn too_many(state: &State, wait: u64, view: impl FnOnce(&str) -> String) -> Resp
     r
 }
 
-/// Logs `user` in: the cookie of the login, then the page asked.
-fn log_in(state: &State, user: &User, next: &str) -> Result<Response, String> {
-    let mut r = see_other(safe_next(next, &state.config.home));
+/// The cookies of a login of `user`, on a response.
+fn add_login(state: &State, user: &User, r: &mut Response) -> Result<(), String> {
     r.add_header("set-cookie", cookie_line(USER_COOKIE, &state.session_token(user)?, state.config.session_ttl));
     r.add_header("set-cookie", cookie_line(PENDING_COOKIE, "", 0));
     forget_seen();
+    Ok(())
+}
+
+/// Logs `user` in: the cookie of the login, then the page asked.
+fn log_in(state: &State, user: &User, next: &str) -> Result<Response, String> {
+    let mut r = see_other(safe_next(next, &state.config.home));
+    add_login(state, user, &mut r)?;
     Ok(r)
+}
+
+/// Why a login is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The request comes from a page of another site.
+    OtherSite,
+    /// No account has this address and this password.
+    Credentials,
+    /// The password is right, and the account asks for a code too.
+    CodeRequired,
+    /// The code is wrong.
+    Code,
+    /// Too many failures: the seconds to wait.
+    TooMany(u64),
+}
+
+/// The user of an address and a password. Failures are counted for the
+/// account and the address of the client, whatever way it logs in.
+fn check_password(state: &State, ip: &impl std::fmt::Display, email: &str, password: &str) -> Result<Result<User, Refusal>, String> {
+    let address = users::normalize_email(email);
+    let key = state.throttle_key("login", &format!("{address}|{ip}"));
+    let throttle = state.config.throttle;
+    let failures = match throttle.check(&key)? {
+        Ok(failures) => failures,
+        Err(wait) => return Ok(Err(Refusal::TooMany(wait))),
+    };
+    let user = users::find_by_email(&address)?;
+    // An address without an account (or without a password) takes as long as a wrong password.
+    let valid = match user.as_ref().filter(|u| !u.password_hash.is_empty()) {
+        Some(u) => state.hasher.verify(password, &u.password_hash),
+        None => state.hasher.verify_dummy(password),
+    };
+    let Some(mut user) = user.filter(|_| valid) else {
+        throttle.hit(&key)?;
+        return Ok(Err(Refusal::Credentials));
+    };
+    throttle.succeeded(&key, failures)?;
+    promote(state, &mut user)?;
+    Ok(Ok(user))
+}
+
+/// `auth.login`: the rules of the login page, for a handler that answers
+/// JSON. The response holds the user and the cookie of its login.
+pub fn login_by_code(f: &str, email: &str, password: &str, code: &str, span: Span) -> Fallible<Result<Response, Refusal>> {
+    let state = state_for(f, span)?;
+    let s = seen(f, span)?;
+    if s.cross_site {
+        return Ok(Err(Refusal::OtherSite));
+    }
+    let user = match check_password(&state, &s.ip, email, password).map_err(database(f, span))? {
+        Ok(user) => user,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if state.asks_code(&user) {
+        if code.trim().is_empty() {
+            return Ok(Err(Refusal::CodeRequired));
+        }
+        let key = state.throttle_key("two-factor", &user.email);
+        let right = || state.totp_of(&user).is_some_and(|totp| totp.verify(code));
+        match state.config.throttle.attempt(&key, right).map_err(database(f, span))? {
+            Ok(true) => {}
+            Ok(false) => return Ok(Err(Refusal::Code)),
+            Err(wait) => return Ok(Err(Refusal::TooMany(wait))),
+        }
+    }
+    let mut r = Response::json(200, facile_core::json::to_json_text(&users::value(&user)));
+    r.set_header("cache-control", "no-store");
+    add_login(&state, &user, &mut r).map_err(database(f, span))?;
+    Ok(Ok(r))
+}
+
+/// `auth.logout`: ends the login of the request; an empty response.
+pub fn logout_by_code(f: &str, span: Span) -> Fallible<Result<Response, Refusal>> {
+    let state = state_for(f, span)?;
+    if seen(f, span)?.cross_site {
+        return Ok(Err(Refusal::OtherSite));
+    }
+    let mut r = Response::empty(204);
+    r.set_header("cache-control", "no-store");
+    end_this_login(f, &state, &mut r, span)?;
+    Ok(Ok(r))
+}
+
+/// Ends the login of the request, and takes its cookies back.
+fn end_this_login(f: &str, state: &State, r: &mut Response, span: Span) -> Fallible<()> {
+    // A login kept on the server is deleted: its cookie, copied, no longer opens anything.
+    if let Some(token) = request::current(f, span, |r| r.cookie_text(USER_COOKIE).map(|c| c.into_owned()))? {
+        state.end_login(&token).map_err(database(f, span))?;
+    }
+    r.add_header("set-cookie", cookie_line(USER_COOKIE, "", 0));
+    r.add_header("set-cookie", cookie_line(PENDING_COOKIE, "", 0));
+    forget_seen();
+    Ok(())
 }
 
 /// Marks the administrators named by `auth.accounts(app {admins: [...]})`.
@@ -205,25 +305,13 @@ pub fn login(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
         return done(refused);
     }
     let t = pages::texts(&state.config.lang);
-    let address = users::normalize_email(&s.fields.email);
-    let key = state.throttle_key("login", &format!("{address}|{}", s.ip));
-    let throttle = state.config.throttle;
-    let failures = match throttle.check(&key).map_err(database(f, span))? {
-        Ok(failures) => failures,
-        Err(wait) => return done(too_many(&state, wait, |m| pages::login(&state.config, &s.fields, Some(m), None))),
+    let user = match check_password(&state, &s.ip, &s.fields.email, &s.fields.password).map_err(database(f, span))? {
+        Ok(user) => user,
+        Err(Refusal::TooMany(wait)) => {
+            return done(too_many(&state, wait, |m| pages::login(&state.config, &s.fields, Some(m), None)));
+        }
+        Err(_) => return done(page(422, pages::login(&state.config, &s.fields, Some(t.bad_credentials), None))),
     };
-    let user = users::find_by_email(&address).map_err(database(f, span))?;
-    // An address without an account (or without a password) takes as long as a wrong password.
-    let valid = match user.as_ref().filter(|u| !u.password_hash.is_empty()) {
-        Some(u) => state.hasher.verify(&s.fields.password, &u.password_hash),
-        None => state.hasher.verify_dummy(&s.fields.password),
-    };
-    let Some(mut user) = user.filter(|_| valid) else {
-        throttle.hit(&key).map_err(database(f, span))?;
-        return done(page(422, pages::login(&state.config, &s.fields, Some(t.bad_credentials), None)));
-    };
-    throttle.succeeded(&key, failures).map_err(database(f, span))?;
-    promote(&state, &mut user).map_err(database(f, span))?;
     if state.asks_code(&user) {
         let token = state.pending.sign(&user.claim(), Some(Duration::from_secs(PENDING_SECONDS)));
         let next = safe_next(&s.fields.next, &state.config.home);
@@ -247,14 +335,8 @@ pub fn logout(_: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
             super::end_logins(user.id).map_err(|e| error(f, e.into_iter().map(|(_, m)| m).collect::<Vec<_>>().join(", "), span))?;
         }
     }
-    // A login kept on the server is deleted: its cookie, copied, no longer opens anything.
-    if let Some(token) = request::current(f, span, |r| r.cookie_text(USER_COOKIE).map(|c| c.into_owned()))? {
-        state.end_login(&token).map_err(database(f, span))?;
-    }
     let mut r = see_other(&state.config.path("/login"));
-    r.add_header("set-cookie", cookie_line(USER_COOKIE, "", 0));
-    r.add_header("set-cookie", cookie_line(PENDING_COOKIE, "", 0));
-    forget_seen();
+    end_this_login(f, &state, &mut r, span)?;
     done(r)
 }
 

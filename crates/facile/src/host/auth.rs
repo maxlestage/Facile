@@ -368,6 +368,47 @@ fn logout_everywhere(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value
     })
 }
 
+/// `Err({status error reason})` for a login that is refused; `retry_after`
+/// too, in seconds, after too many failures.
+fn refused(it: &Interp, refusal: flows::Refusal) -> Value {
+    use flows::Refusal::*;
+    let (status, reason, message) = match refusal {
+        OtherSite => (403, "other_site", tr("this request comes from another site", "cette requête vient d'un autre site")),
+        Credentials => (401, "credentials", tr("wrong address or password", "adresse ou mot de passe incorrect")),
+        CodeRequired => (401, "code_required", tr("this account asks for a two-factor code", "ce compte demande un code à deux facteurs")),
+        Code => (401, "code", tr("wrong two-factor code", "code à deux facteurs incorrect")),
+        TooMany(_) => (429, "too_many", tr("too many attempts, try again later", "trop d'essais, réessayez plus tard")),
+    };
+    let mut fields = vec![("status", Value::Int(status)), ("error", Value::text(&message)), ("reason", Value::text(reason))];
+    if let TooMany(wait) = refusal {
+        fields.push(("retry_after", Value::Int(wait.max(1) as i64)));
+    }
+    it.err(util::record(fields))
+}
+
+/// `auth.login({email: "ada@example.com" password: "..." code: "123456"})`.
+fn login(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    util::mark_impure();
+    let r = record_arg(a, 0, "auth.login", span)?;
+    let text = |k: &str| match r.get(k) {
+        Some(Value::Text(t)) => t.to_string(),
+        _ => String::new(),
+    };
+    Ok(match flows::login_by_code("auth.login", &text("email"), &text("password"), &text("code"), span)? {
+        Ok(response) => it.ok(super::respond::to_value(&response)),
+        Err(refusal) => refused(it, refusal),
+    })
+}
+
+/// `auth.logout()`.
+fn logout(it: &mut Interp, _: &[Value], span: Span) -> Fallible<Value> {
+    util::mark_impure();
+    Ok(match flows::logout_by_code("auth.logout", span)? {
+        Ok(response) => it.ok(super::respond::to_value(&response)),
+        Err(refusal) => refused(it, refusal),
+    })
+}
+
 /// `auth.accounts`.
 pub static ACCOUNTS: Builtin = host!(
     "accounts",
@@ -403,6 +444,12 @@ pub static ADMIN_REQUIRED: Builtin = host!(
 
 /// The functions of `auth`, besides its two middlewares and its model.
 pub static AUTH: &[Builtin] = &[
+    host!("login", "auth.login(credentials)", 1, 1, login,
+        "Logs a user in from a handler, for an API: `auth.login({email password code})` gives `Ok(response)`, the user in JSON with the cookie of its login, or `Err({status error reason})`, where `reason` is `credentials`, `code_required`, `code`, `too_many` (with `retry_after`, in seconds) or `other_site`. Failures are counted with those of the login page.",
+        "Connecte un utilisateur depuis un handler, pour une API : `auth.login({email password code})` donne `Ok(réponse)`, l'utilisateur en JSON avec le cookie de sa connexion, ou `Err({status error reason})`, où `reason` vaut `credentials`, `code_required`, `code`, `too_many` (avec `retry_after`, en secondes) ou `other_site`. Les échecs sont comptés avec ceux de la page de connexion."),
+    host!("logout", "auth.logout()", 0, 0, logout,
+        "Logs the user of the request out from a handler, for an API: `Ok(response)`, an empty response that takes the cookie of the login back, or `Err({status: 403 ...})` for a request of another site.",
+        "Déconnecte l'utilisateur de la requête depuis un handler, pour une API : `Ok(réponse)`, une réponse vide qui reprend le cookie de la connexion, ou `Err({status: 403 ...})` pour une requête d'un autre site."),
     host!("create_user", "auth.create_user(user)", 1, 1, create_user,
         "Creates a user from code, with the rules of the sign-up page: `auth.create_user({email: \"ada@example.com\" name: \"Ada\" password: \"...\" admin: true})` gives `Ok(user)`, or `Err({status: 422 error fields})`.",
         "Crée un utilisateur depuis le code, avec les règles de la page d'inscription : `auth.create_user({email: \"ada@example.com\" name: \"Ada\" password: \"...\" admin: true})` donne `Ok(utilisateur)`, ou `Err({status: 422 error fields})`."),
