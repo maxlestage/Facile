@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- A client who connected at the very moment the server started could have its connection cut:
+  the server opened its port to see if it was free, closed it, then opened it again. It now
+  opens it once.
+
 ## 0.8.1 — 2026-12-24
 
 ### Changed

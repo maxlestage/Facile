@@ -292,12 +292,11 @@ where
     free(config.addr)?;
     // One socket per worker when the system spreads connections between them;
     // otherwise one socket that every worker listens to.
-    let shared = match listener(config.addr, true) {
-        Ok(l) => {
-            drop(l);
-            None
-        }
-        Err(_) => Some(listener(config.addr, false)?),
+    // The first one is kept for the first worker: closing a socket that listens
+    // cuts the clients who are already waiting there.
+    let (mut first, shared) = match listener(config.addr, true) {
+        Ok(l) => (Some(l), None),
+        Err(_) => (None, Some(listener(config.addr, false)?)),
     };
     let make = Arc::new(make);
     let mut threads = Vec::new();
@@ -318,7 +317,10 @@ where
         let make = make.clone();
         let socket = match &shared {
             Some(s) => s.try_clone()?,
-            None => listener(config.addr, true)?,
+            None => match first.take() {
+                Some(l) => l,
+                None => listener(config.addr, true)?,
+            },
         };
         // HTTP/3: a UDP socket per worker on the same port (the system gives each
         // client's datagrams to one of them); where it cannot spread them, one worker has it.
@@ -367,13 +369,25 @@ where
 /// program, or another server of this one. The workers of one server share
 /// the port; a second server cannot, because this socket does not share it.
 pub fn free(addr: SocketAddr) -> io::Result<()> {
-    match listener(addr, false) {
+    match look(addr) {
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
         _ => Ok(()),
     }
 }
 
+/// The socket of [`free`]. It does not listen: a client that connects now is
+/// refused and tries again; accepted, it would be cut a moment later.
+fn look(addr: SocketAddr) -> io::Result<socket2::Socket> {
+    bound(addr, false)
+}
+
 fn listener(addr: SocketAddr, reuse_port: bool) -> io::Result<std::net::TcpListener> {
+    let socket = bound(addr, reuse_port)?;
+    socket.listen(4096)?;
+    Ok(socket.into())
+}
+
+fn bound(addr: SocketAddr, reuse_port: bool) -> io::Result<socket2::Socket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
     socket.set_reuse_address(true)?;
@@ -388,8 +402,7 @@ fn listener(addr: SocketAddr, reuse_port: bool) -> io::Result<std::net::TcpListe
     socket.set_tcp_nodelay(true)?;
     socket.set_nonblocking(true)?;
     socket.bind(&addr.into())?;
-    socket.listen(4096)?;
-    Ok(socket.into())
+    Ok(socket)
 }
 
 const LISTENER: Token = Token(usize::MAX);
@@ -1154,6 +1167,18 @@ fn decode_chunked(buf: &[u8], out: &mut Vec<u8>, max: usize) -> Chunked {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Looking if the port is free takes no client in, and still sees a server there.
+    #[test]
+    fn looking_if_the_port_is_free_takes_no_connection() {
+        let addr = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let looking = look(addr).unwrap();
+        assert!(std::net::TcpStream::connect(addr).is_err(), "a connection was accepted");
+        drop(looking);
+        let _server = listener(addr, true).unwrap();
+        assert_eq!(free(addr).unwrap_err().kind(), io::ErrorKind::AddrInUse);
+        assert!(std::net::TcpStream::connect(addr).is_ok());
+    }
 
     #[test]
     fn chunked_bodies() {
