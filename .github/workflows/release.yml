@@ -3,13 +3,13 @@ name: Release
 # Builds the ready-to-use `facile` program for Linux and macOS when a
 # version tag (like v0.2.0) is pushed, or when started by hand (Actions →
 # Release → Run workflow, for the version of Cargo.toml), and puts it on
-# Cloudflare R2, in the bucket `rythme`, under facile/<tag>/ and
-# facile/latest/, with SHA256SUMS.
-# `rythme install facile` downloads it from there and checks the checksum:
-# no Rust or cargo needed. Needs the secrets R2_ACCESS_KEY_ID and
+# GitHub Releases, then on Cloudflare R2, in the bucket `rythme`, under
+# facile/<tag>/ and facile/latest/, with SHA256SUMS.
+# `rythme install facile` downloads it from R2 and checks the checksum: no
+# Rust or cargo needed. R2 needs the secrets R2_ACCESS_KEY_ID and
 # R2_SECRET_ACCESS_KEY (an R2 API token with Object Read & Write on the
-# bucket); without them, the files stay as the artifact `facile-release` of
-# the run.
+# bucket); without them, the files are only on GitHub Releases and in the
+# artifact `facile-release` of the run.
 
 on:
   push:
@@ -132,9 +132,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish on Cloudflare R2
+    name: Publish on GitHub Releases and Cloudflare R2
     needs: [version, build, build-macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       TAG: ${{ needs.version.outputs.tag }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -151,6 +153,16 @@ jobs:
         with:
           name: facile-release
           path: dist
+      - name: GitHub Releases (a published version is never replaced)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::notice::$TAG is already on GitHub Releases: its files are left as they are."
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Facile $TAG" --notes "The changes are in CHANGELOG.md. Check the files with SHA256SUMS."
+          fi
       - name: No R2 secrets
         if: env.AWS_ACCESS_KEY_ID == ''
         run: |
