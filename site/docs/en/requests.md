@@ -158,11 +158,31 @@ json(products)
 
 There is one function for every code: Paquets' `Redirect::to` is `redirect(url 302)`, `Redirect::see_other` is `redirect(url)`, `Redirect::temporary` is `redirect(url 307)` and `Redirect::permanent` is `redirect(url 301)`. Another code is an error that says which ones exist (`a redirection is 301, 302, 303, 307 or 308`).
 
+## A program in another language
+
+`ask` sends a value to a program in any language and reads its answer, both in JSON; `run` starts a program and gives what it writes. The program starts in the application's folder:
+
+```rythme
+fn mean(req)
+  numbers = req.json()?
+  ask("mean.py" numbers {seconds: 5})
+end
+```
+
+```python
+# mean.py
+import json, sys
+numbers = json.load(sys.stdin)
+print(json.dumps(sum(numbers) / len(numbers)))
+```
+
+No shell reads the command: what a visitor sends cannot start anything else. Give `seconds`: the worker waits for the program, and without a limit a program that never ends holds it.
+
 ## The cache of purity
 
 A Rythme function **changes nothing outside of it**: for the same arguments, it gives the same result as long as it reads nothing of the world. Facile builds on it: when the response to a `GET` read nothing but its path and its query — no header, no cookie, no database, no clock, no file — it is kept and given again as it is to the next requests, in tens of nanoseconds.
 
-Nothing to declare: Facile watches what the handler reads. As soon as it calls `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (a file or a web address, as in REBOL), `read_file`, `http_get`..., its response is not kept. To do without it entirely:
+Nothing to declare: Facile watches what the handler reads. As soon as it calls `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (a file or a web address, as in REBOL), `read_file`, `http_get`, `run`, `ask`..., its response is not kept. To do without it entirely:
 
 ```rythme
 app("Site") |> settings({cache: false})

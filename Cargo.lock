@@ -2694,18 +2694,45 @@ dependencies = [
 
 [[package]]
 name = "rythme"
-version = "4.0.2"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#39116c2d349919954fec13bcac28779eaf212bb4"
+version = "5.0.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#66e89202005614c8d5a7677ac2befe1a69f62283"
 dependencies = [
- "minifb",
  "rustyline",
+ "rythme-base",
+ "rythme-syntax",
+ "rythme-vm",
+]
+
+[[package]]
+name = "rythme-base"
+version = "5.0.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#66e89202005614c8d5a7677ac2befe1a69f62283"
+dependencies = [
  "rythme-macros",
 ]
 
 [[package]]
 name = "rythme-macros"
-version = "4.0.2"
-source = "git+https://github.com/maxlestage/Rythme?branch=master#39116c2d349919954fec13bcac28779eaf212bb4"
+version = "5.0.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#66e89202005614c8d5a7677ac2befe1a69f62283"
+
+[[package]]
+name = "rythme-syntax"
+version = "5.0.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#66e89202005614c8d5a7677ac2befe1a69f62283"
+dependencies = [
+ "rythme-base",
+]
+
+[[package]]
+name = "rythme-vm"
+version = "5.0.0"
+source = "git+https://github.com/maxlestage/Rythme?branch=master#66e89202005614c8d5a7677ac2befe1a69f62283"
+dependencies = [
+ "minifb",
+ "rythme-base",
+ "rythme-syntax",
+]
 
 [[package]]
 name = "same-file"

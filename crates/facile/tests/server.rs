@@ -250,6 +250,96 @@ app("REBOL") |> on_get("/lire", lire) |> on_post("/ecrire/:texte", ecrire) |> on
     });
 }
 
+/// The files and the other programs of Rythme 4.1: from the application's
+/// folder too, and never kept.
+#[test]
+fn files_and_other_programs_start_from_the_app_and_are_never_kept() {
+    const APP: &str = r#"
+fn texte(req)
+  copy_file("notes/a.txt" "notes/b.txt")?
+  read_file("notes/b.txt")
+end
+fn trouve(req) = find_files("notes" "*.txt")
+fn partout(req) = find_files("." "*.txt")
+fn deplace(req) = move_file("notes/b.txt" "c.txt")
+fn octets(req) = read_bytes("notes/a.txt")
+fn dossier(req)
+  ici = current_folder()?
+  file_exists(join_path([ici "app.ry"]))
+end
+fn compte(req) = run(["sh" "compte.sh"])
+fn dans(req) = run("cat a.txt" {folder: "notes"})
+fn somme(req) = ask(["sh" "somme.sh"] [1 2])
+fn hasard(req) = random_normal(0 1)
+app("Fichiers")
+  |> on_get("/texte" texte) |> on_get("/trouve" trouve) |> on_get("/partout" partout) |> on_get("/deplace" deplace)
+  |> on_get("/octets" octets) |> on_get("/dossier" dossier) |> on_get("/compte" compte) |> on_get("/dans" dans)
+  |> on_get("/somme" somme) |> on_get("/hasard" hasard)
+"#;
+    let files = [
+        ("app.ry", APP),
+        ("notes/a.txt", "un"),
+        ("compte.sh", "echo x >> compte.log\nwc -l < compte.log | tr -d ' '\n"),
+        ("somme.sh", "read question\necho \"{\\\"question\\\": $question}\"\n"),
+    ];
+    with_app("fichiers", &files, |rt| {
+        assert_eq!(get(rt, "/texte").body, "un");
+        assert_eq!(get(rt, "/trouve").body, r#"["notes/a.txt","notes/b.txt"]"#);
+        assert_eq!(get(rt, "/partout").body, r#"["notes/a.txt","notes/b.txt"]"#);
+        assert_eq!(get(rt, "/octets").body, "[117,110]");
+        assert_eq!(get(rt, "/deplace").status / 100, 2);
+        assert_eq!(get(rt, "/trouve").body, r#"["notes/a.txt"]"#);
+        assert_eq!(get(rt, "/partout").body, r#"["c.txt","notes/a.txt"]"#);
+        assert_eq!(get(rt, "/dossier").body, "true");
+        // The program runs again at each request.
+        assert_eq!((get(rt, "/compte").body, get(rt, "/compte").body), ("1".into(), "2".into()));
+        assert_eq!(get(rt, "/dans").body, "un");
+        assert_eq!(get(rt, "/somme").body, r#"{"question":[1,2]}"#);
+        assert_ne!(get(rt, "/hasard").body, get(rt, "/hasard").body);
+    });
+}
+
+/// The promises of Rythme 5.0 and the loops, default values and changes of a
+/// part of 4.1: a broken promise answers 500, as any error.
+#[test]
+fn promises_in_handlers() {
+    const APP: &str = r#"
+type Prix = Prix(centimes: Int) where centimes >= 0
+
+fn part(total: Int personnes: Int) -> Int
+  requires personnes > 0
+  ensures result * personnes <= total
+  total // personnes
+end
+
+fn partage(req) = "chacun {part(int(req.params.total) int(req.params.n))}"
+fn prix(req) = "prix {Prix(int(req.params.n)).centimes}"
+fn salut(nom mot = "Bonjour") = "{mot} {nom}"
+fn premier(req)
+  panier = {fruits: [] n: 0}
+  for x in 1..100 do
+    if x % 2 == 0 then continue
+    if x > 7 then break
+    panier.fruits += [x]
+    panier.n += 1
+  end
+  {salut: salut("Ada") panier: panier}
+end
+app("Promesses") |> on_get("/partage/:total/:n" partage) |> on_get("/prix/:n" prix) |> on_get("/premier" premier)
+"#;
+    with_app("promesses", &[("app.ry", APP)], |rt| {
+        assert_eq!(get(rt, "/partage/12/4").body, "chacun 3");
+        // In development, the answer says which promise.
+        let a = get(rt, "/partage/12/0");
+        assert_eq!(a.status, 500);
+        assert!(a.body.contains("E029") && a.body.contains("personnes > 0"), "{}", a.body);
+        assert_eq!(get(rt, "/partage/12/4").body, "chacun 3");
+        assert_eq!(get(rt, "/prix/250").body, "prix 250");
+        assert_eq!(get(rt, "/prix/-1").status, 500);
+        assert_eq!(get(rt, "/premier").body, r#"{"salut":"Bonjour Ada","panier":{"fruits":[1,3,5,7],"n":4}}"#);
+    });
+}
+
 #[test]
 fn middlewares_in_rythme_and_in_rust() {
     const APP: &str = r#"

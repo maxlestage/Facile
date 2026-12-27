@@ -21,7 +21,7 @@
 | `facile reference` | every function Facile adds to Rythme, as Markdown |
 | `facile version` | the versions of Facile and Rythme |
 
-`APP` is a folder holding `app.ry`, or a `.ry` file; by default, the current folder. Paths written in the application (`read`, `write`, `read_file`, `sqlite://app.db`, `memory://app.facile`, `assets`) start from its folder; a web address given to `read` stays a web address.
+`APP` is a folder holding `app.ry`, or a `.ry` file; by default, the current folder. Paths written in the application (`read`, `read_file`, `write_file`, `find_files`, `run`, `sqlite://app.db`, `memory://app.facile`, `assets`) start from its folder; a web address given to `read` stays a web address.
 
 Options: `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (the language of the messages; `settings(app {lang: "en"})` sets it for the application).
 
@@ -129,7 +129,7 @@ One line per route: its method, its path, and what it does when something says i
 
 ```sh
 facile doctor
-# facile 0.8.1 (Rythme 4.0.2)
+# facile 0.8.2 (Rythme 5.0.0)
 #
 #   ✓ the application loads: Blog, 14 route(s)
 #   ✓ the database answers: nuage, local (data)

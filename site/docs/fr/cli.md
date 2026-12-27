@@ -21,7 +21,7 @@
 | `facile reference` | toutes les fonctions que Facile ajoute à Rythme, en Markdown |
 | `facile version` | les versions de Facile et de Rythme |
 
-`APP` est un dossier qui contient `app.ry`, ou un fichier `.ry` ; par défaut, le dossier actuel. Les chemins écrits dans l'application (`read`, `write`, `read_file`, `sqlite://app.db`, `memory://app.facile`, `assets`) partent de son dossier ; une adresse web donnée à `read` reste une adresse web.
+`APP` est un dossier qui contient `app.ry`, ou un fichier `.ry` ; par défaut, le dossier actuel. Les chemins écrits dans l'application (`read`, `read_file`, `write_file`, `find_files`, `run`, `sqlite://app.db`, `memory://app.facile`, `assets`) partent de son dossier ; une adresse web donnée à `read` reste une adresse web.
 
 Options : `--port N`, `--workers N`, `--lang fr|en|es|de|pt|zh` (la langue des messages ; `settings(app {lang: "fr"})` la fixe pour l'application).
 
@@ -129,7 +129,7 @@ Une ligne par route : sa méthode, son chemin, et ce qu'elle fait quand quelque 
 
 ```sh
 facile doctor
-# facile 0.8.1 (Rythme 4.0.2)
+# facile 0.8.2 (Rythme 5.0.0)
 #
 #   ✓ l'application se charge : Blog, 14 route(s)
 #   ✓ la base de données répond : nuage, local (data)

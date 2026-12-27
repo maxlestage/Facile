@@ -69,7 +69,8 @@ pub fn items(items: &[Item]) -> Vec<Finding> {
         match item {
             Item::Stmt(s) => r.stmt(s),
             Item::Test(_, e, _) => r.expr(e),
-            Item::Type(_) | Item::Use(_) => {}
+            Item::Type(t) => t.rule.iter().for_each(|f| r.function(f)),
+            Item::Use(_) => {}
         }
     }
     r.found
@@ -100,9 +101,7 @@ impl Review {
 
     fn function(&mut self, def: &FnDef) {
         for c in &def.clauses {
-            if let Some(g) = &c.guard {
-                self.expr(g);
-            }
+            c.defaults.iter().chain(&c.guard).for_each(|e| self.expr(e));
             self.expr(&c.body);
         }
     }
@@ -117,7 +116,11 @@ impl Review {
             | ExprKind::Text(_)
             | ExprKind::Symbol(_)
             | ExprKind::Var(_)
-            | ExprKind::Ctor(_) => {}
+            | ExprKind::Ctor(_)
+            | ExprKind::Break
+            | ExprKind::Continue => {}
+            ExprKind::Promise(p) => self.expr(&p.cond),
+            ExprKind::Change(c) => c.inner().for_each(|x| self.expr(x)),
             ExprKind::Template(parts) => {
                 for p in parts {
                     if let TemplatePart::Expr(x) = p {

@@ -145,8 +145,31 @@ fn inline(s: &str, out: &mut String) {
     }
 }
 
-const KEYWORDS: &[&str] =
-    &["fn", "if", "then", "else", "match", "end", "do", "type", "test", "use", "and", "or", "not", "true", "false", "unless", "as"];
+const KEYWORDS: &[&str] = &[
+    "fn", "if", "then", "else", "match", "end", "do", "type", "test", "use", "and", "or", "not", "true", "false", "as", "for", "in",
+    "while", "return", "async", "await",
+];
+
+/// Whether `word`, between `before` and `after`, is one of the words that only
+/// have a meaning at their place: `break` alone, `requires n > 0` at the start of a
+/// line, `where n > 0` after a type. Elsewhere, they are names.
+fn word_of_its_place(word: &str, before: &[char], after: &[char]) -> bool {
+    let line = before.rsplit(|c| *c == '\n').next().unwrap_or(&[]);
+    let next = after.iter().position(|c| *c != ' ');
+    let ends = next.is_none_or(|n| matches!(after[n], '\n' | '#'));
+    // `requires = 3`, `requires(x)`, `requires.x`: a name.
+    let promises = !ends && next.is_some_and(|n| n > 0 && !matches!(after[n], '=' | '|'));
+    match word {
+        "break" | "continue" => {
+            let line: String = line.iter().collect();
+            let after: String = after.iter().skip(next.unwrap_or(0)).take(5).collect();
+            (ends || after.starts_with("else ")) && matches!(line.split_whitespace().last(), None | Some("then" | "else" | "do" | "->"))
+        }
+        "requires" | "ensures" | "invariant" => promises && line.iter().all(|c| *c == ' '),
+        "where" => promises && line.starts_with(&['t', 'y', 'p', 'e', ' ']),
+        _ => false,
+    }
+}
 
 /// Rythme code with its parts in `<span class="tok-...">`.
 pub fn highlight_rythme(code: &str, out: &mut String) {
@@ -201,7 +224,9 @@ pub fn highlight_rythme(code: &str, out: &mut String) {
             }
             let word: String = chars[i..j].iter().collect();
             let next = chars.get(j).copied();
-            if KEYWORDS.contains(&word.as_str()) {
+            // (`{type: "text"}`, `{for: "name"}`: the name of a field.)
+            let field = next == Some(':');
+            if KEYWORDS.contains(&word.as_str()) && !field || word_of_its_place(&word, &chars[..i], &chars[j..]) {
                 span(out, "keyword", &word);
             } else if word.chars().next().is_some_and(|f| f.is_uppercase()) {
                 span(out, "type", &word);
@@ -468,6 +493,22 @@ mod tests {
         assert!(html.contains("<td style=\"text-align: right\">2</td>"), "{html}");
         assert!(html.contains("&lt;script&gt;"), "{html}");
         assert!(!to_html("[x](javascript:alert(1))").contains("javascript"));
+        let colored = |code: &str| {
+            let mut out = String::new();
+            highlight_rythme(code, &mut out);
+            out.split("tok-keyword\">").skip(1).map(|s| s.split('<').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(colored("type Prix = Prix(n: Int) where n >= 0"), ["type", "where"]);
+        assert_eq!(colored("fn f(n: Int)\n  requires n > 0\n  ensures result > 0\n  n\nend"), ["fn", "requires", "ensures", "end"]);
+        assert_eq!(
+            colored("for x in xs do\n  if x then break else print(x)\n  continue\nend"),
+            ["for", "in", "do", "if", "then", "break", "else", "continue", "end"]
+        );
+        // Elsewhere, these words are names; and a field has the name it wants.
+        assert_eq!(
+            colored("requires = 3\nbreak = 4\nprint(break where requires)\nlabel({for: \"n\" type: \"t\"})\ndb.where(q)"),
+            Vec::<String>::new()
+        );
         assert_eq!(slug("Les routes et `les` paramètres"), "les-routes-et-les-parametres");
     }
 }

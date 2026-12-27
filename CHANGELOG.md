@@ -2,16 +2,28 @@
 
 ## Unreleased
 
-## 0.8.2 — 2026-12-24
+## 0.8.2 — 2026-12-27
 
 ### Added
 
+- **Rythme 5.0.** A function can say what it needs and what it gives: `requires n > 0`, `ensures
+  result >= 0`, `where value >= 0` after a type; a false promise answers 500, as any error.
+  `rythme verify` proves some of them. Also new since Rythme 4.0: `break` and `continue`, default
+  values (`fn greet(name word = "Hello")`), and changes of a part (`cart.total += 3`). An
+  application that works gives the same result.
+- **`run` and `ask` start a program in another language** (Python, Go, Shell...) from the
+  application's folder. `find_files`, `copy_file`, `move_file`, `read_bytes`, `write_bytes` and
+  `current_folder` start from there too.
 - **`auth.login(credentials)` and `auth.logout()`** log a user in and out from a handler, for an
   API that answers JSON. The rules are those of the login page: the same count of failures, the
   same two-factor codes, the same cookie, and requests of another site are refused.
 
 ### Fixed
 
+- Responses that draw with `random_normal`, `random_choice_weighted` or `train_test_split`, or
+  that write with `print_error`, are no longer kept: each request computes them again.
+- `highlight` and the code of `markdown` color `for`, `while`, `return`, `async`, `await` and the
+  words of Rythme 5.0; the name of a field (`{type: "text"}`) no longer looks like a keyword.
 - A client who connected at the very moment the server started could have its connection cut:
   the server opened its port to see if it was free, closed it, then opened it again. It now
   opens it once.

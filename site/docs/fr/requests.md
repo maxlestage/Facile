@@ -158,11 +158,31 @@ json(produits)
 
 Chaque code a sa forme : le `Redirect::to` de Paquets est `redirect(url 302)`, `Redirect::see_other` est `redirect(url)`, `Redirect::temporary` est `redirect(url 307)` et `Redirect::permanent` est `redirect(url 301)`. Un autre code est une erreur qui dit lesquels existent (`une redirection est 301, 302, 303, 307 ou 308`).
 
+## Un programme dans un autre langage
+
+`ask` envoie une valeur à un programme dans n'importe quel langage et lit sa réponse, les deux en JSON ; `run` lance un programme et donne ce qu'il écrit. Le programme démarre dans le dossier de l'application :
+
+```rythme
+fn moyenne(req)
+  nombres = req.json()?
+  ask("moyenne.py" nombres {seconds: 5})
+end
+```
+
+```python
+# moyenne.py
+import json, sys
+nombres = json.load(sys.stdin)
+print(json.dumps(sum(nombres) / len(nombres)))
+```
+
+Aucun shell ne lit la commande : ce qu'envoie un visiteur ne peut rien lancer d'autre. Donnez `seconds` : le worker attend le programme, et sans limite un programme qui ne finit jamais le retient.
+
 ## Le cache de la pureté
 
 Une fonction Rythme **ne change rien hors d'elle** : pour les mêmes arguments, elle donne le même résultat tant qu'elle ne lit rien du monde. Facile s'en sert : quand une réponse à un `GET` n'a lu que son chemin et sa requête — ni en-tête, ni cookie, ni base de données, ni horloge, ni fichier — elle est gardée et redonnée telle quelle aux requêtes suivantes, en quelques dizaines de nanosecondes.
 
-Rien à déclarer : Facile observe ce que le handler lit. Dès qu'il appelle `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (un fichier ou une adresse web, comme en REBOL), `read_file`, `http_get`..., sa réponse n'est pas gardée. Pour s'en passer complètement :
+Rien à déclarer : Facile observe ce que le handler lit. Dès qu'il appelle `req.header`, `req.session`, `req.user`, `db.all`, `now()`, `random()`, `uuid()`, `read` (un fichier ou une adresse web, comme en REBOL), `read_file`, `http_get`, `run`, `ask`..., sa réponse n'est pas gardée. Pour s'en passer complètement :
 
 ```rythme
 app("Site") |> settings({cache: false})

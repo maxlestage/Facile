@@ -255,6 +255,41 @@ pub fn stop() {
     STOP.store(true, Ordering::SeqCst);
 }
 
+/// The signals are those of `serve`.
+static SERVING: AtomicBool = AtomicBool::new(false);
+
+/// Before a handler starts another program (`run`, `ask`). The first time Rythme
+/// watches one, it takes the signals that stop a program, to pass them on: a server told
+/// to stop would then be cut in the middle of its answers. That first time is done here,
+/// with `watch_nothing`, which makes Rythme watch a program that does nothing (and says
+/// if it did); the signals are then given back to the server.
+#[cfg(unix)]
+pub fn keep_the_signals(watch_nothing: impl FnOnce() -> bool) {
+    static KEPT: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    if !SERVING.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if *kept {
+        return;
+    }
+    let signals = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+    // SAFETY: `sigaction` writes what a signal does in a place made for it.
+    let ours = signals.map(|s| unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(s, std::ptr::null(), &mut action);
+        action
+    });
+    *kept = watch_nothing();
+    for (s, action) in signals.iter().zip(&ours) {
+        // SAFETY: what `sigaction` wrote above, unchanged.
+        unsafe { libc::sigaction(*s, action, std::ptr::null_mut()) };
+    }
+}
+
+#[cfg(not(unix))]
+pub fn keep_the_signals(_: impl FnOnce() -> bool) {}
+
 /// Runs `make(worker)` on each worker thread to get its service, then
 /// serves until stopped. Returns when every worker stopped.
 pub fn serve<F>(config: Config, make: F) -> io::Result<()>
@@ -265,6 +300,7 @@ where
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         let _ = signal_hook::flag::register(sig, flag.clone());
     }
+    SERVING.store(true, Ordering::SeqCst);
     // With a certificate, SIGHUP reads its files again (after a renewal).
     let renewed = Arc::new(AtomicBool::new(false));
     if config.tls.is_some() {
