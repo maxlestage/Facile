@@ -68,6 +68,7 @@ impure!(
     http_get_ => "http_get"; http_post_ => "http_post"; http_request_ => "http_request";
     // A task runs on another thread, where what it reads is not watched.
     await_ => "await"; await_all_ => "await_all";
+    await_for_ => "await_for"; await_first_ => "await_first"; cancel_ => "cancel";
     @own find_files => "find_files"; current_folder => "current_folder"; run => "run"; ask => "ask";
 );
 

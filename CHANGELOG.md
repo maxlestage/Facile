@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Rythme 5.1.** `await_for(task seconds)` waits no longer than a given time, `await_first(tasks)`
+  takes the first answer, `cancel(task)` stops a task: a page can ask several services at once
+  and answer without the slowest. Tasks that wait no longer take the place of those that
+  compute. An application that works gives the same result.
+
 ## 0.8.2 — 2026-12-27
 
 ### Added
