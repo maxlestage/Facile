@@ -201,4 +201,13 @@ fn accueil(req) = do
 end
 ```
 
+Un service peut être lent, ou ne pas répondre. `await_for(tâche secondes)` attend au plus ce temps, puis arrête la tâche et donne `Err(message)` ; `await_first(tâches)` prend la première réponse et arrête les autres :
+
+```rythme
+fn accueil(req) = match await_for(meteo("Paris") 2)
+  Ok(Ok(temps)) -> {paris: temps}
+  _ -> {paris: "indisponible"}
+end
+```
+
 Une tâche reçoit des copies de ses arguments et peut utiliser les fonctions de Facile et la base de données, comme le handler. Une réponse qui a attendu une tâche n'est jamais gardée par le cache de la pureté : Facile ne peut pas voir ce que la tâche a lu.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.3 — 2026-12-27
+
 ### Added
 
 - **Rythme 5.1.** `await_for(task seconds)` waits no longer than a given time, `await_first(tasks)`

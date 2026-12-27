@@ -201,4 +201,13 @@ fn home(req) = do
 end
 ```
 
+A service may be slow, or never answer. `await_for(task seconds)` waits at most this long, then stops the task and gives `Err(message)`; `await_first(tasks)` takes the first answer and stops the others:
+
+```rythme
+fn home(req) = match await_for(weather("Paris") 2)
+  Ok(Ok(report)) -> {paris: report}
+  _ -> {paris: "unavailable"}
+end
+```
+
 A task gets copies of its arguments and can use Facile's functions and the database, like the handler. A response that awaited a task is never kept by the cache of purity: Facile cannot see what the task read.
