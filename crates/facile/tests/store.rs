@@ -695,7 +695,8 @@ fn the_file_of_the_database_in_memory_is_encrypted_by_a_key_of_the_environment()
     assert!(ok && out.contains("2 seeds ran"), "{out}");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.starts_with("facile-memory 1 aes-256-gcm hkdf-sha256 "), "{text}");
-    for word in ["facile_migrations", "tables", "mig_", "put"] {
+    // `put` with its quotes: base64 has none, so three letters met by chance are not taken for the word.
+    for word in ["facile_migrations", "tables", "mig_", "\"put\""] {
         assert!(!text.contains(word), "`{word}` is read in the file: {text}");
     }
     // The key again: what was written is there.

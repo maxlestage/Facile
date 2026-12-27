@@ -228,7 +228,7 @@ mod tests {
         let sealed = Sealed::new(Secret::Key([7; 32])).unwrap();
         let (head, mut lines) = sealed.start();
         let (a, b) = (lines.seal("{\"put\":1}"), lines.seal("{\"put\":2}"));
-        assert!(!a.contains("put") && a != b);
+        assert!(!a.contains("\"put\"") && a != b);
         // Read again with the key: each line in its place.
         let (_, mut again) = Sealed::open(&head, Secret::Key([7; 32]), "f").unwrap().unwrap();
         assert_eq!(again.open(&a).as_deref(), Some("{\"put\":1}"));

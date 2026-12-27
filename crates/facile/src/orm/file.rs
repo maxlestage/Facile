@@ -431,10 +431,11 @@ mod tests {
         tables.get_mut("secrets").unwrap().put(2, [("mot", Cell::Text("abracadabra".into()))]);
         j.append(&[put_line("secrets", &tables["secrets"], 2)], &tables).unwrap();
         drop(j);
-        // Nothing of the tables can be read in the file.
+        // Nothing of the tables can be read in the file. The short words have their quotes,
+        // which base64 has not: three letters met by chance are not taken for them.
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("facile-memory 1 aes-256-gcm hkdf-sha256 "), "{text}");
-        for word in ["sésame", "abracadabra", "secrets", "mot", "put"] {
+        for word in ["sésame", "abracadabra", "secrets", "\"mot\"", "\"put\""] {
             assert!(!text.contains(word), "{word} in {text}");
         }
         // Without the key, or with another one: said, and the file is left as it is.
