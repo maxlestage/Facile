@@ -345,15 +345,64 @@ fn missing(m: &Model) -> String {
     )
 }
 
+/// What a transaction changed, to change it back. Only that: the other
+/// workers write in the same tables meanwhile.
+enum Undo {
+    /// A row, before and after a write: none before it was added, none after it was deleted.
+    Row { table: String, id: i64, before: Option<Vec<Cell>>, after: Option<Vec<Cell>> },
+    /// How many columns a table had.
+    Columns { table: String, before: usize },
+}
+
+impl Undo {
+    fn run(self, tables: &mut Tables) {
+        match self {
+            Undo::Row { table, id, before, after } => {
+                let Some(t) = tables.get_mut(&table) else { return };
+                match (before, after) {
+                    (None, _) => {
+                        t.rows.remove(&id);
+                        // The id serves again, unless others were given after it.
+                        if t.next_id == id + 1 {
+                            t.next_id = id;
+                        }
+                    }
+                    (Some(before), None) => {
+                        t.rows.entry(id).or_insert(before);
+                    }
+                    (Some(before), Some(after)) => {
+                        let Some(row) = t.rows.get_mut(&id) else { return };
+                        for (i, wrote) in after.into_iter().enumerate() {
+                            // What another worker wrote there since stays.
+                            if row.get(i) == Some(&wrote) {
+                                row[i] = before.get(i).cloned().unwrap_or(Cell::Null);
+                            }
+                        }
+                    }
+                }
+            }
+            Undo::Columns { table, before } => {
+                let Some(t) = tables.get_mut(&table) else { return };
+                if t.rows.values().any(|r| r.iter().skip(before).any(|c| !matches!(c, Cell::Null))) {
+                    return;
+                }
+                t.columns.truncate(before);
+                t.key = t.key.filter(|k| *k < before);
+                t.rows.values_mut().for_each(|r| r.truncate(before));
+            }
+        }
+    }
+}
+
 /// One worker's hold on the tables of `memory://`.
 pub struct Memory {
     store: Shared,
-    /// Inside `db.transaction(...)`: the tables as they were, for each level.
-    saved: Vec<Tables>,
+    /// Inside `db.transaction(...)`: how to undo what it wrote, the last write at the end.
+    undo: Vec<Undo>,
     /// What the open transaction wrote, for the file: written when it is kept.
     pending: Vec<String>,
-    /// Where `pending` was when each level started.
-    marks: Vec<usize>,
+    /// Where `pending` and `undo` were when each level started.
+    marks: Vec<(usize, usize)>,
     /// A level was undone: the file is written again from the tables.
     undone: bool,
 }
@@ -361,11 +410,46 @@ pub struct Memory {
 impl Memory {
     /// `memory://` (no path), or `memory://file`.
     pub fn open(path: Option<&Path>) -> Result<Memory, String> {
-        Ok(Memory { store: shared(path)?, saved: Vec::new(), pending: Vec::new(), marks: Vec::new(), undone: false })
+        Ok(Memory { store: shared(path)?, undo: Vec::new(), pending: Vec::new(), marks: Vec::new(), undone: false })
     }
 
     fn lock(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Runs `write` on a table; `ids` gives the rows it is about to change.
+    /// Inside a transaction, what it changes is noted, to be undone.
+    fn write<R>(
+        &mut self,
+        m: &Model,
+        ids: impl FnOnce(&Table) -> Vec<i64>,
+        write: impl FnOnce(&mut Table) -> R,
+        lines: impl FnOnce(&Table, &R) -> Vec<String>,
+    ) -> Result<R, String> {
+        let open = !self.marks.is_empty();
+        let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let t = s.tables.get_mut(&m.table).ok_or_else(|| missing(m))?;
+        let columns = t.columns.len();
+        let before: Vec<(i64, Option<Vec<Cell>>)> = match open {
+            true => ids(t).into_iter().map(|id| (id, t.rows.get(&id).cloned())).collect(),
+            false => Vec::new(),
+        };
+        let out = write(t);
+        if open {
+            let table = || m.table.clone();
+            if t.columns.len() != columns {
+                self.undo.push(Undo::Columns { table: table(), before: columns });
+            }
+            let rows = before.into_iter().map(|(id, before)| Undo::Row { table: table(), id, before, after: t.rows.get(&id).cloned() });
+            self.undo.extend(rows);
+        }
+        if s.journal.is_some() {
+            let lines = lines(&s.tables[&m.table], &out);
+            if !lines.is_empty() {
+                log(&mut s, &mut self.pending, open, lines)?;
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -388,13 +472,13 @@ impl Backend for Memory {
     }
 
     fn migrate(&mut self, m: &Model) -> Result<(), String> {
-        let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let t = s.tables.entry(m.table.clone()).or_default();
-        let changed = t.add_columns(m);
-        if changed && s.journal.is_some() {
-            let line = file::table_line(&m.table, &s.tables[&m.table]);
-            log(&mut s, &mut self.pending, !self.saved.is_empty(), vec![line])?;
-        }
+        self.lock().tables.entry(m.table.clone()).or_default();
+        self.write(
+            m,
+            |_| Vec::new(),
+            |t| t.add_columns(m),
+            |t, changed| if *changed { vec![file::table_line(&m.table, t)] } else { Vec::new() },
+        )?;
         Ok(())
     }
 
@@ -418,14 +502,8 @@ impl Backend for Memory {
     }
 
     fn insert(&mut self, m: &Model, cols: &[String], cells: Vec<Cell>) -> Result<Row, String> {
-        let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let t = s.tables.get_mut(&m.table).ok_or_else(|| missing(m))?;
-        let (id, row) = t.insert(m, cols, cells);
-        if s.journal.is_some() {
-            let line = file::put_line(&m.table, &s.tables[&m.table], id);
-            log(&mut s, &mut self.pending, !self.saved.is_empty(), vec![line])?;
-        }
-        Ok(row)
+        self.write(m, |t| vec![t.next_id], |t| t.insert(m, cols, cells), |t, (id, _)| vec![file::put_line(&m.table, t, *id)])
+            .map(|(_, row)| row)
     }
 
     fn update(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>) -> Result<i64, String> {
@@ -434,52 +512,45 @@ impl Backend for Memory {
 
     fn adjust(&mut self, m: &Model, q: &Query, cols: &[String], cells: Vec<Cell>, adds: &[(String, Cell)]) -> Result<i64, String> {
         // Under the lock of the tables from the read to the write: no other worker comes between.
-        let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let t = s.tables.get_mut(&m.table).ok_or_else(|| missing(m))?;
-        let ids = t.adjust(q, cols, &cells, adds);
-        if s.journal.is_some() && !ids.is_empty() {
-            let t = &s.tables[&m.table];
-            let lines = ids.iter().map(|id| file::put_line(&m.table, t, *id)).collect();
-            log(&mut s, &mut self.pending, !self.saved.is_empty(), lines)?;
-        }
-        Ok(ids.len() as i64)
+        self.write(
+            m,
+            |t| t.ids(q),
+            |t| t.adjust(q, cols, &cells, adds),
+            |t, ids| ids.iter().map(|id| file::put_line(&m.table, t, *id)).collect(),
+        )
+        .map(|ids| ids.len() as i64)
     }
 
     fn delete(&mut self, m: &Model, q: &Query) -> Result<i64, String> {
-        let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let t = s.tables.get_mut(&m.table).ok_or_else(|| missing(m))?;
-        let ids = t.delete(q);
-        if s.journal.is_some() && !ids.is_empty() {
-            log(&mut s, &mut self.pending, !self.saved.is_empty(), vec![file::del_line(&m.table, &ids)])?;
-        }
-        Ok(ids.len() as i64)
+        let line = |_: &Table, ids: &Vec<i64>| if ids.is_empty() { Vec::new() } else { vec![file::del_line(&m.table, ids)] };
+        self.write(m, |t| t.ids(q), |t| t.delete(q), line).map(|ids| ids.len() as i64)
     }
 
     fn begin(&mut self, _depth: usize) -> Result<(), String> {
-        let tables = self.lock().tables.clone();
-        self.saved.push(tables);
-        self.marks.push(self.pending.len());
+        self.marks.push((self.pending.len(), self.undo.len()));
         Ok(())
     }
 
     fn finish(&mut self, _depth: usize, commit: bool) -> Result<(), String> {
-        let (Some(saved), Some(mark)) = (self.saved.pop(), self.marks.pop()) else { return Ok(()) };
+        let Some((pending, undo)) = self.marks.pop() else { return Ok(()) };
         let mut s = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if !commit {
-            s.tables = saved;
-            self.pending.truncate(mark);
+            // The last write first.
+            self.undo.drain(undo..).rev().for_each(|u| u.run(&mut s.tables));
+            self.pending.truncate(pending);
             self.undone = true;
         }
-        if !self.saved.is_empty() {
+        if !self.marks.is_empty() {
             return Ok(());
         }
         // The outermost level: what was written goes to the file now.
+        self.undo.clear();
         let lines = std::mem::take(&mut self.pending);
         let undone = std::mem::take(&mut self.undone);
         let Store { tables, journal, .. } = &mut *s;
         match journal {
-            // The tables went back to what they were, with what other workers
-            // wrote meanwhile: the file is written again from them.
+            // (Other workers may have written lines from what is undone: the
+            // file is written again from the tables.)
             Some(j) if undone => j.compact(tables),
             Some(j) if !lines.is_empty() => j.append(&lines, tables),
             _ => Ok(()),
@@ -589,6 +660,50 @@ mod tests {
         assert_eq!(db.aggregate(&v3, &all, "max", "nothing").unwrap(), Cell::Null);
         assert_eq!(db.delete(&v3, &one).unwrap(), 1);
         assert_eq!(db.select(&v1, &all).unwrap(), vec![vec![Cell::Int(2), Cell::Int(2)]]);
+    }
+
+    /// A transaction undone takes back its own writes, and nothing else.
+    #[test]
+    fn what_another_worker_writes_is_kept() {
+        let (mut one, mut two) = (Memory::open(None).unwrap(), Memory::open(None).unwrap());
+        let m = model("zz_memory_undone", &[("a", Kind::Int), ("b", Kind::Int)]);
+        one.migrate(&m).unwrap();
+        let cols: Vec<String> = ["a", "b"].map(String::from).into();
+        let row = |a: i64, b: i64| vec![Cell::Int(a), Cell::Int(b)];
+        let by = |a: i64| Query::eq("a", Cell::Int(a));
+        let set = |db: &mut Memory, a: i64, column: &str, to: i64| db.update(&m, &by(a), &[column.into()], vec![Cell::Int(to)]).unwrap();
+        let rows = |db: &mut Memory| -> Vec<Vec<i64>> {
+            let of = |r: Row| r.iter().map(|c| if let Cell::Int(n) = c { *n } else { -1 }).collect();
+            db.select(&m, &Query::default()).unwrap().into_iter().map(of).collect()
+        };
+        for a in 1..=4 {
+            one.insert(&m, &cols, row(a, 0)).unwrap();
+        }
+        one.begin(0).unwrap();
+        one.insert(&m, &cols, row(5, 0)).unwrap();
+        two.insert(&m, &cols, row(6, 0)).unwrap();
+        set(&mut one, 1, "b", 10);
+        set(&mut two, 1, "a", 100);
+        set(&mut two, 2, "b", 20);
+        one.delete(&m, &by(3)).unwrap();
+        // A level inside, undone alone.
+        one.begin(1).unwrap();
+        set(&mut one, 4, "b", 40);
+        set(&mut one, 4, "b", 41);
+        one.finish(1, false).unwrap();
+        assert_eq!(rows(&mut two), [[1, 100, 10], [2, 2, 20], [4, 4, 0], [5, 5, 0], [6, 6, 0]]);
+        // A level inside, kept, then undone with the one around it.
+        one.begin(1).unwrap();
+        set(&mut one, 4, "b", 42);
+        one.finish(1, true).unwrap();
+        one.finish(0, false).unwrap();
+        assert_eq!(rows(&mut one), [[1, 100, 0], [2, 2, 20], [3, 3, 0], [4, 4, 0], [6, 6, 0]]);
+        // The ids given are given again when nobody took one after them.
+        one.begin(0).unwrap();
+        one.insert(&m, &cols, row(7, 0)).unwrap();
+        one.insert(&m, &cols, row(8, 0)).unwrap();
+        one.finish(0, false).unwrap();
+        assert_eq!(one.insert(&m, &cols, row(9, 0)).unwrap()[0], Cell::Int(7));
     }
 
     #[test]

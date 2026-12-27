@@ -210,4 +210,21 @@ fn accueil(req) = match await_for(meteo("Paris") 2)
 end
 ```
 
-Une tâche reçoit des copies de ses arguments et peut utiliser les fonctions de Facile et la base de données, comme le handler. Une réponse qui a attendu une tâche n'est jamais gardée par le cache de la pureté : Facile ne peut pas voir ce que la tâche a lu.
+Une tâche peut aussi donner ses valeurs une par une, par un canal : `send` en met une, `for ... in` les prend pendant que la tâche travaille, et `close` dit que c'est fini :
+
+```rythme
+async fn bulletins(villes sortie) = do
+  for ville in villes do send(sortie await(meteo(ville)))
+  close(sortie)
+end
+
+fn accueil(req) = do
+  sortie = channel()
+  bulletins(["Paris" "Lyon"] sortie)
+  bons = 0
+  for bulletin in sortie do if is_ok(bulletin) then bons += 1
+  {recus: bons}
+end
+```
+
+Une tâche reçoit des copies de ses arguments et peut utiliser les fonctions de Facile et la base de données, comme le handler. Une réponse qui a attendu une tâche ou utilisé un canal n'est jamais gardée par le cache de la pureté : Facile ne peut pas voir ce que la tâche a lu.

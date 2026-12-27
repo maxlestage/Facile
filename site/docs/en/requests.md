@@ -210,4 +210,21 @@ fn home(req) = match await_for(weather("Paris") 2)
 end
 ```
 
-A task gets copies of its arguments and can use Facile's functions and the database, like the handler. A response that awaited a task is never kept by the cache of purity: Facile cannot see what the task read.
+A task can also give its values one by one, through a channel: `send` puts one in it, `for ... in` takes them while the task works, and `close` says that it is over:
+
+```rythme
+async fn reports(cities out) = do
+  for city in cities do send(out await(weather(city)))
+  close(out)
+end
+
+fn home(req) = do
+  out = channel()
+  reports(["Paris" "Lyon"] out)
+  good = 0
+  for report in out do if is_ok(report) then good += 1
+  {received: good}
+end
+```
+
+A task gets copies of its arguments and can use Facile's functions and the database, like the handler. A response that awaited a task or used a channel is never kept by the cache of purity: Facile cannot see what the task read.

@@ -34,4 +34,4 @@ pub use facile_core;
 pub use rythme;
 
 /// The stack of each worker: Rythme functions may recurse deeply.
-pub const STACK_SIZE: usize = 256 << 20;
+pub const STACK_SIZE: usize = 272 << 20;

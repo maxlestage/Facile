@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.8.4 — 2026-12-27
+
+### Added
+
+- **Rythme 5.2.** A task can give its values one by one, while it works, through a channel:
+  `channel()`, `send`, `receive`, `close` and `for x in channel`. The promises of a function
+  (`requires`, `ensures`) may be written on an `async fn` too, and `rythme verify` follows records
+  and dictionaries. A response that used a channel is never kept by the cache of purity. An
+  application that works gives the same result.
+
+### Fixed
+
+- **`memory://`: a transaction undone takes back its own writes, and nothing else.** It put all the
+  tables back as they were when it started: what another page wrote meanwhile was lost. A
+  transaction no longer copies the tables either.
+
 ## 0.8.3 — 2026-12-27
 
 ### Added

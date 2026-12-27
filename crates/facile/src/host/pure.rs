@@ -11,7 +11,7 @@
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use facile_core::util::mark_impure;
+use facile_core::util::{mark_impure, mark_lasting};
 use rythme::builtins::{lookup, Builtin};
 use rythme::diagnostic::Fallible;
 use rythme::interp::Interp;
@@ -69,8 +69,15 @@ impure!(
     // A task runs on another thread, where what it reads is not watched.
     await_ => "await"; await_all_ => "await_all";
     await_for_ => "await_for"; await_first_ => "await_first"; cancel_ => "cancel";
-    @own find_files => "find_files"; current_folder => "current_folder"; run => "run"; ask => "ask";
+    send_ => "send"; receive_ => "receive"; close_ => "close";
+    @own channel => "channel"; find_files => "find_files"; current_folder => "current_folder"; run => "run"; ask => "ask";
 );
+
+/// `channel()`: what comes out of it depends on the other tasks.
+fn channel(it: &mut Interp, a: &[Value], span: Span) -> Fallible<Value> {
+    mark_lasting();
+    original("channel", it, a, span)
+}
 
 /// `find_files("photos" "*.jpg")`: the paths found are written from the
 /// application's folder, as the one given.

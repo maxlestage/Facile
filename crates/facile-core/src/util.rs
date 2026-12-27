@@ -15,6 +15,11 @@ thread_local! {
     /// and its query do not decide (a header, the database, the clock...):
     /// the response cannot then be kept and given again.
     static IMPURE: Cell<bool> = const { Cell::new(false) };
+    /// The application is being loaded: no response is computed yet.
+    static LOADING: Cell<bool> = const { Cell::new(true) };
+    /// The application keeps a channel: `for x in it` in a handler gives
+    /// other values each time, and calls no function that could say so.
+    static LASTING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The response being computed depends on more than its path and query.
@@ -22,9 +27,25 @@ pub fn mark_impure() {
     IMPURE.with(|f| f.set(true));
 }
 
+/// The same; made while the application is loaded, no response of this
+/// application is kept.
+pub fn mark_lasting() {
+    if LOADING.get() {
+        LASTING.set(true);
+    }
+    mark_impure();
+}
+
+/// An application is about to be loaded by this thread.
+pub fn start_loading() {
+    LOADING.set(true);
+    LASTING.set(false);
+}
+
 /// Starts watching a computation; [`was_impure`] tells afterwards.
 pub fn reset_impure() {
-    IMPURE.with(|f| f.set(false));
+    LOADING.set(false);
+    IMPURE.set(LASTING.get());
 }
 
 pub fn was_impure() -> bool {

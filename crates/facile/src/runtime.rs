@@ -528,6 +528,7 @@ impl Runtime {
         let folder = entry.parent().map(|p| if p.as_os_str().is_empty() { Path::new(".") } else { p }).map(Path::to_path_buf);
         ROOT.with(|r| *r.borrow_mut() = folder.map(|f| f.canonicalize().unwrap_or(f)));
         let mut driver = Driver::new();
+        util::start_loading();
         crate::host::install(&mut driver.interp);
         rythme::tasks::on_worker_start(prepare_task_thread);
         let Some(module) = driver.load_file(entry) else {
