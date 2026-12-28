@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.8.6 — 2026-12-28
+
+### Added
+
+- **Rythme 5.4.** Function calls are faster: code made of small calls takes about a third less time.
+  `rythme verify` follows the types with several cases and the functions given to others, and
+  proves that a function which goes through a list or a tree ends. An application that works gives
+  the same result.
+
 ## 0.8.5 — 2026-12-28
 
 ### Added
