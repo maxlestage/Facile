@@ -149,7 +149,7 @@ fn demos(t) = section({class: "section" id: "essayer"} [
         island(compteur.component {depart: 0})
       ])
       div({class: "demo" "data-reveal": 1} [
-        span({class: "live"} "Rythme 5.2")
+        span({class: "live"} "Rythme 5.3")
         h3([t.demo_essai])
         p([t.demo_essai_texte])
         island(essai.component {code: essai.exemples[0][1]})

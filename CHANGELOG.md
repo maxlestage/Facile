@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.8.5 — 2026-12-28
+
+### Added
+
+- **Rythme 5.3.** Loops that compute, or that change a list or a dictionary piece by piece, are
+  about twice as fast. `rythme profile`
+  says where a program spends its time, and `rythme verify` follows texts and Options. An
+  application that works gives the same result.
+
 ## 0.8.4 — 2026-12-27
 
 ### Added
