@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Security
+
+- **`serde_json` 1.0.157**, which closes three published weaknesses (RUSTSEC-2026-0649, -0650 and
+  -0659). The bodies of the requests were never read by the code at fault; a database or a page
+  could reach it.
+
 ## 0.8.7 — 2026-12-29
 
 ### Added
