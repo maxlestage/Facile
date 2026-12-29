@@ -1,7 +1,7 @@
 //! `facile doctor`: checks what a Facile project needs, one line per check.
 //!
 //! ```text
-//! facile 0.8.6 (Rythme 5.4.0)
+//! facile 0.8.7 (Rythme 5.5.0)
 //!
 //!   ✓ the application loads: Blog, 12 routes
 //!   ✓ the database answers: nuage, local (data)

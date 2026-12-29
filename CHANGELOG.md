@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.8.7 — 2026-12-29
+
+### Added
+
+- **Rythme 5.5.** `rythme verify` proves more, with nothing to write: it follows the numbers with
+  a decimal point, and finds by itself what a loop keeps true from one turn to the next. An
+  application that works gives the same result.
+
 ## 0.8.6 — 2026-12-28
 
 ### Added
