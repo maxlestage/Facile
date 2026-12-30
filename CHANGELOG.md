@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.8.8 — 2026-12-30
+
+### Added
+
+- **Rythme 5.9**, with what 5.6, 5.7 and 5.8 brought: `rythme build --native` makes machine code of
+  a whole program, on Linux, macOS and Windows, and `rythme bench` says how long programs take. An
+  application that works gives the same result.
+
 ### Security
 
 - **`serde_json` 1.0.157**, which closes three published weaknesses (RUSTSEC-2026-0649, -0650 and
