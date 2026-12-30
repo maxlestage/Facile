@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Security
+
+- **The browser side is built again**: `facile.wasm` still carried `serde_json` 1.0.154 and Rythme
+  5.5. It now has 1.0.157 and Rythme 5.9, like the rest of 0.8.8. The 3D module, `scene.wasm`, is
+  not built again yet.
+
 ## 0.8.8 — 2026-12-30
 
 ### Added
